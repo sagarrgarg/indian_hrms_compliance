@@ -12,6 +12,7 @@ from indian_hrms_compliance.hr.utils import (
 	create_additional_leave_ledger_entry,
 	get_holiday_dates_for_employee,
 	get_leave_period,
+	notify_hr,
 	validate_active_employee,
 	validate_dates,
 	validate_overlap,
@@ -32,6 +33,15 @@ class CompensatoryLeaveRequest(Document):
 		self.validate_attendance()
 		if not self.leave_type:
 			frappe.throw(_("Leave Type is mandatory"))
+
+	def after_insert(self):
+		"""HR grants comp-off by submitting the request: tell HR when an employee asks for one."""
+		if set(frappe.get_roles()) & {"HR User", "HR Manager"}:
+			return
+		worked = format_date(self.work_from_date)
+		if getdate(self.work_end_date) != getdate(self.work_from_date):
+			worked = f"{worked} - {format_date(self.work_end_date)}"
+		notify_hr(self, _("{0} asked for comp-off for working on {1}").format(self.employee_name or self.employee, worked))
 
 	def validate_attendance(self):
 		attendance_records = frappe.get_all(

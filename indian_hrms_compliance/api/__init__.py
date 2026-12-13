@@ -328,6 +328,15 @@ def get_all_employees() -> list[dict]:
 	)
 
 
+@frappe.whitelist()
+def get_reports_to_employee_name(employee: str) -> str:
+	"""The name of the user's own manager, for the profile: an employee may not read other
+	Employee records (Frappe HR v16)."""
+	if frappe.db.get_value("Employee", get_current_employee(), "reports_to") != employee:
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+	return frappe.db.get_value("Employee", employee, "employee_name") or ""
+
+
 def get_current_employee() -> str:
 	"""The active Employee name for the current user (multi-employment aware).
 	Used by every employee-scoped API method below."""
