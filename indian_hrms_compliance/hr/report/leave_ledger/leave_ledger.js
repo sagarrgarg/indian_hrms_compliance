@@ -28,6 +28,13 @@ frappe.query_reports["Leave Ledger"] = {
 			label: __("Employee"),
 			fieldtype: "Link",
 			options: "Employee",
+			get_query: () => {
+				return {
+					filters: {
+						company: frappe.query_report.get_filter_value("company"),
+					},
+				};
+			},
 		},
 		{
 			fieldname: "status",
@@ -48,6 +55,10 @@ frappe.query_reports["Leave Ledger"] = {
 			fieldtype: "Link",
 			options: "Company",
 			default: frappe.defaults.get_user_default("Company"),
+			on_change: (report) => {
+				frappe.query_report.set_filter_value("employee", "");
+				report.refresh();
+			},
 		},
 		{
 			fieldname: "department",
@@ -59,7 +70,13 @@ frappe.query_reports["Leave Ledger"] = {
 			fieldname: "transaction_type",
 			label: __("Transaction Type"),
 			fieldtype: "Select",
-			options: ["", "Leave Allocation", "Leave Application", "Leave Encashment"],
+			options: [
+				"",
+				"Leave Allocation",
+				"Leave Application",
+				"Leave Encashment",
+				"Leave Adjustment",
+			],
 		},
 		{
 			fieldname: "transaction_name",

@@ -62,6 +62,7 @@ frappe.ui.form.on("Leave Application", {
 				args: {
 					employee: frm.doc.employee,
 					date: frm.doc.from_date || frm.doc.posting_date,
+					leave_application: frm.is_new() ? null : frm.doc.name,
 				},
 				callback: function (r) {
 					if (!r.exc && r.message["leave_allocation"]) {
@@ -223,6 +224,7 @@ frappe.ui.form.on("Leave Application", {
 					to_date: frm.doc.to_date,
 					leave_type: frm.doc.leave_type,
 					consider_all_leaves_in_the_allocation_period: 1,
+					leave_application: frm.is_new() ? null : frm.doc.name,
 				},
 				callback: function (r) {
 					if (!r.exc && r.message) {
@@ -247,6 +249,7 @@ frappe.ui.form.on("Leave Application", {
 					to_date: frm.doc.to_date,
 					half_day: frm.doc.half_day,
 					half_day_date: frm.doc.half_day_date,
+					leave_application: frm.is_new() ? null : frm.doc.name,
 				},
 				callback: function (r) {
 					if (r && r.message) {
@@ -264,6 +267,7 @@ frappe.ui.form.on("Leave Application", {
 				method: "indian_hrms_compliance.hr.doctype.leave_application.leave_application.get_leave_approver",
 				args: {
 					employee: frm.doc.employee,
+					leave_application: frm.is_new() ? null : frm.doc.name,
 				},
 				callback: function (r) {
 					if (r && r.message) {

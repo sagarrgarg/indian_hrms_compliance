@@ -47,7 +47,7 @@ def execute(filters=None):
 		frappe.throw(_("Please select a Company."))
 	weekly = bool(filters.get("weekly_breakdown"))
 	rows = _attendance_rows(filters)
-	holidays = _holiday_dates(list({r.employee for r in rows}), filters)
+	holidays = _holiday_dates(list({r.employee for r in rows}), filters, rows)
 	compoff = _compoff_dates(filters)
 	return get_columns(weekly), _compute(rows, _ot_settings(), holidays, compoff, weekly)
 
@@ -94,34 +94,28 @@ def _ot_settings():
 	)
 
 
-def _holiday_dates(employees, filters):
-	"""{employee: set('YYYY-MM-DD') holidays / weekly-offs in the period}, from each
-	employee's Holiday List (falling back to the Company default)."""
+def _holiday_dates(employees, filters, rows=()):
+	"""{employee: set('YYYY-MM-DD') holidays / weekly-offs in the period}, from the
+	holiday list in effect on each date (Holiday List Assignment, Employee, Company)."""
+	from indian_hrms_compliance.utils.holiday_list import (
+		get_holiday_list_ranges_for_employees,
+		get_holidays_in_ranges_map,
+	)
+
 	if not employees:
 		return {}
-	emp_hl, company_default = {}, {}
-	for e in employees:
-		rec = frappe.db.get_value("Employee", e, ["holiday_list", "company"], as_dict=True) or {}
-		hl = rec.get("holiday_list")
-		if not hl and rec.get("company"):
-			if rec.company not in company_default:
-				company_default[rec.company] = frappe.db.get_value(
-					"Company", rec.company, "default_holiday_list"
-				)
-			hl = company_default[rec.company]
-		emp_hl[e] = hl
+	dates = [getdate(r.attendance_date) for r in rows if r.get("attendance_date")]
+	from_date = filters.get("from_date") or (min(dates) if dates else None)
+	to_date = filters.get("to_date") or (max(dates) if dates else None)
+	if not (from_date and to_date):
+		return {e: set() for e in employees}
 
-	lists = list({v for v in emp_hl.values() if v})
-	by_list = defaultdict(set)
-	if lists:
-		conds = [["parent", "in", lists], ["parenttype", "=", "Holiday List"]]
-		if filters.get("from_date"):
-			conds.append(["holiday_date", ">=", filters.from_date])
-		if filters.get("to_date"):
-			conds.append(["holiday_date", "<=", filters.to_date])
-		for h in frappe.get_all("Holiday", filters=conds, fields=["parent", "holiday_date"]):
-			by_list[h.parent].add(str(h.holiday_date))
-	return {e: by_list.get(hl, set()) for e, hl in emp_hl.items()}
+	companies = dict(
+		frappe.get_all("Employee", filters={"name": ("in", employees)}, fields=["name", "company"], as_list=True)
+	)
+	ranges = get_holiday_list_ranges_for_employees(companies, from_date, to_date)
+	holidays = get_holidays_in_ranges_map(ranges)
+	return {e: {str(h.holiday_date) for h in holidays.get(e, [])} for e in employees}
 
 
 def _compoff_dates(filters):

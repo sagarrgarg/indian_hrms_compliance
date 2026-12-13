@@ -532,6 +532,11 @@ advance_payment_payable_doctypes = ["Leave Encashment", "Gratuity", "Employee Ad
 
 invoice_doctypes = ["Expense Claim"]
 
+# ERPNext v16 asks this for an employee's holiday list (Employee, Holiday List
+# Assignment, Company, with dates). v15 has no such hook: our own callers import
+# the resolver directly.
+employee_holiday_list = ["indian_hrms_compliance.utils.holiday_list.get_holiday_list_for_employee"]
+
 period_closing_doctypes = ["Payroll Entry"]
 
 accounting_dimension_doctypes = [

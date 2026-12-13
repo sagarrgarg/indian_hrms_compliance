@@ -10,7 +10,13 @@ def get_dashboard_for_employee(data):
 			{"label": _("Attendance"), "items": ["Attendance", "Attendance Request", "Employee Checkin"]},
 			{
 				"label": _("Leave"),
-				"items": ["Leave Application", "Leave Allocation", "Leave Policy Assignment"],
+				"items": [
+					"Leave Application",
+					"Leave Allocation",
+					"Leave Policy Assignment",
+					"Leave Adjustment",
+					"Holiday List Assignment",
+				],
 			},
 			{
 				"label": _("Lifecycle"),
@@ -53,7 +59,13 @@ def get_dashboard_for_employee(data):
 		]
 	)
 
-	data["non_standard_fieldnames"].update({"Bank Account": "party", "Employee Grievance": "raised_by"})
+	data["non_standard_fieldnames"].update(
+		{
+			"Bank Account": "party",
+			"Employee Grievance": "raised_by",
+			"Holiday List Assignment": "assigned_to",
+		}
+	)
 	data.update(
 		{
 			"heatmap": True,
@@ -68,7 +80,7 @@ def get_dashboard_for_employee(data):
 def get_dashboard_for_holiday_list(data):
 	data["non_standard_fieldnames"].update({"Leave Period": "optional_holiday_list"})
 
-	data["transactions"].append({"items": ["Leave Period", "Shift Type"]})
+	data["transactions"].append({"items": ["Leave Period", "Shift Type", "Holiday List Assignment"]})
 
 	return data
 

@@ -1,6 +1,6 @@
 # Copyright (c) 2015, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
-
+import datetime
 
 import frappe
 from frappe import _
@@ -54,21 +54,21 @@ class LeaveAllocation(Document):
 		self.validate_leave_allocation_days()
 
 	def validate_leave_allocation_days(self):
-		leave_period = get_leave_period(self.from_date, self.to_date)
 		max_leaves_allowed = frappe.db.get_value("Leave Type", self.leave_type, "max_leaves_allowed")
-
 		if max_leaves_allowed > 0:
-			leave_allocated = 0
-			if leave_period:
-				leave_allocated = get_leave_allocation_for_period(
-					self.employee,
-					self.leave_type,
-					leave_period[0].from_date,
-					leave_period[0].to_date,
-					exclude_allocation=self.name,
-				)
-			leave_allocated += flt(self.new_leaves_allocated)
-			if leave_allocated > max_leaves_allowed:
+			from_date, to_date = self.from_date, self.to_date
+			company = frappe.db.get_value("Employee", self.employee, "company")
+			for period in get_leave_period(self.from_date, self.to_date, company) or []:
+				if period.from_date <= getdate(self.from_date) and getdate(self.to_date) <= period.to_date:
+					from_date, to_date = period.from_date, period.to_date
+			leave_allocated = get_leave_allocation_for_period(
+				self.employee,
+				self.leave_type,
+				from_date,
+				to_date,
+				exclude_allocation=self.name,
+			)
+			if leave_allocated + flt(self.new_leaves_allocated) > max_leaves_allowed:
 				frappe.throw(
 					_(
 						"Total allocated leaves are more than maximum allocation allowed for {0} leave type for employee {1} in the period"
@@ -176,7 +176,7 @@ class LeaveAllocation(Document):
 			)
 
 	def validate_period(self):
-		if date_diff(self.to_date, self.from_date) <= 0:
+		if date_diff(self.to_date, self.from_date) < 0:
 			frappe.throw(_("To date cannot be before from date"))
 
 	def validate_lwp(self):
@@ -186,17 +186,19 @@ class LeaveAllocation(Document):
 			)
 
 	def validate_allocation_overlap(self):
-		leave_allocation = frappe.db.sql(
-			"""
-			SELECT
-				name
-			FROM `tabLeave Allocation`
-			WHERE
-				employee=%s AND leave_type=%s
-				AND name <> %s AND docstatus=1
-				AND to_date >= %s AND from_date <= %s""",
-			(self.employee, self.leave_type, self.name, self.from_date, self.to_date),
-		)
+		LeaveAllocation = frappe.qb.DocType("Leave Allocation")
+		leave_allocation = (
+			frappe.qb.from_(LeaveAllocation)
+			.select(LeaveAllocation.name)
+			.where(
+				(LeaveAllocation.employee == self.employee)
+				& (LeaveAllocation.leave_type == self.leave_type)
+				& (LeaveAllocation.name != self.name)
+				& (LeaveAllocation.docstatus == 1)
+				& (LeaveAllocation.to_date >= self.from_date)
+				& (LeaveAllocation.from_date <= self.to_date)
+			)
+		).run()
 
 		if leave_allocation:
 			frappe.msgprint(
@@ -212,13 +214,18 @@ class LeaveAllocation(Document):
 			)
 
 	def validate_back_dated_allocation(self):
-		future_allocation = frappe.db.sql(
-			"""select name, from_date from `tabLeave Allocation`
-			where employee=%s and leave_type=%s and docstatus=1 and from_date > %s
-			and carry_forward=1""",
-			(self.employee, self.leave_type, self.to_date),
-			as_dict=1,
-		)
+		LeaveAllocation = frappe.qb.DocType("Leave Allocation")
+		future_allocation = (
+			frappe.qb.from_(LeaveAllocation)
+			.select(LeaveAllocation.name, LeaveAllocation.from_date)
+			.where(
+				(LeaveAllocation.employee == self.employee)
+				& (LeaveAllocation.leave_type == self.leave_type)
+				& (LeaveAllocation.docstatus == 1)
+				& (LeaveAllocation.from_date > self.to_date)
+				& (LeaveAllocation.carry_forward == 1)
+			)
+		).run(as_dict=True)
 
 		if future_allocation:
 			frappe.throw(
@@ -228,7 +235,7 @@ class LeaveAllocation(Document):
 				BackDatedAllocationError,
 			)
 
-	@frappe.whitelist()
+	@frappe.whitelist(methods=["POST"])
 	def set_total_leaves_allocated(self):
 		self.unused_leaves = flt(
 			get_carry_forwarded_leaves(self.employee, self.leave_type, self.from_date, self.carry_forward),
@@ -316,8 +323,8 @@ class LeaveAllocation(Document):
 		)
 		create_leave_ledger_entry(self, args, submit)
 
-	@frappe.whitelist()
-	def allocate_leaves_manually(self, new_leaves, from_date=None):
+	@frappe.whitelist(methods=["POST"])
+	def allocate_leaves_manually(self, new_leaves: str | float, from_date: str | datetime.date | None = None):
 		if from_date and not (getdate(self.from_date) <= getdate(from_date) <= getdate(self.to_date)):
 			frappe.throw(
 				_("Cannot allocate leaves outside the allocation period {0} - {1}").format(
@@ -394,6 +401,56 @@ class LeaveAllocation(Document):
 		)
 
 		return _get_monthly_earned_leave(doj, annual_allocation, frequency, rounding)
+
+	@frappe.whitelist(methods=["POST"])
+	def create_leave_adjustment(
+		self,
+		adjustment_type: str,
+		leaves_to_adjust: str | float,
+		posting_date: str | datetime.date,
+		reason_for_adjustment: str | None = None,
+	) -> None:
+		leave_adjustment = frappe.new_doc(
+			"Leave Adjustment",
+			employee=self.employee,
+			leave_type=self.leave_type,
+			adjustment_type=adjustment_type,
+			leaves_to_adjust=leaves_to_adjust,
+			posting_date=posting_date,
+			leave_allocation=self.name,
+			reason_for_adjustment=reason_for_adjustment,
+		)
+		leave_adjustment.save()
+		leave_adjustment.submit()
+		frappe.msgprint(_("Adjustment Created Successfully"), indicator="green", alert=True)
+
+	@frappe.whitelist(methods=["POST"])
+	def retry_failed_allocations(self, failed_allocations: list) -> None:
+		if not frappe.has_permission(doctype="Leave Allocation", ptype="write", user=frappe.session.user):
+			frappe.throw(_("You do not have permission to complete this action"), frappe.PermissionError)
+
+		from indian_hrms_compliance.hr.utils import update_previous_leave_allocation
+
+		leave_type = frappe.get_cached_doc("Leave Type", self.leave_type)
+		annual_allocation = frappe.get_value(
+			"Leave Policy Detail",
+			{"parent": self.leave_policy, "leave_type": self.leave_type},
+			"annual_allocation",
+		)
+		requested_dates = {getdate(row["allocation_date"]) for row in failed_allocations}
+		self.reload()
+		for row in self.earned_leave_schedule:
+			if not (row.failed and row.attempted and getdate(row.allocation_date) in requested_dates):
+				continue
+			update_previous_leave_allocation(
+				self,
+				annual_allocation,
+				leave_type,
+				row.number_of_leaves,
+				row.allocation_date,
+				allocated_via="Manually",
+			)
+		self.reload()
 
 
 def get_previous_allocation(from_date, leave_type, employee):
@@ -497,7 +554,7 @@ def show_expire_leave_dialog(expired_leaves, leave_type):
 	)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def expire_carried_forward_allocation():
 	if frappe.has_permission(doctype="Leave Allocation", ptype="submit", user=frappe.session.user):
 		process_expired_allocation()

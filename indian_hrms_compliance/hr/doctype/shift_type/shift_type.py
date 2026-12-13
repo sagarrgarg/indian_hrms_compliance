@@ -19,7 +19,7 @@ from frappe.utils import (
 	time_diff,
 )
 
-from erpnext.setup.doctype.employee.employee import get_holiday_list_for_employee
+from indian_hrms_compliance.utils.holiday_list import get_holiday_list_for_employee
 from erpnext.setup.doctype.holiday_list.holiday_list import is_holiday
 
 from indian_hrms_compliance.hr.doctype.attendance.attendance import mark_attendance
@@ -30,7 +30,7 @@ from indian_hrms_compliance.hr.doctype.employee_checkin.employee_checkin import 
 )
 from indian_hrms_compliance.hr.doctype.shift_assignment.shift_assignment import get_employee_shift, get_shift_details
 from indian_hrms_compliance.utils import get_date_range
-from indian_hrms_compliance.utils.holiday_list import get_holiday_dates_between
+from indian_hrms_compliance.utils.holiday_list import get_holiday_dates_between, get_holiday_dates_between_range
 
 EMPLOYEE_CHUNK_SIZE = 50
 
@@ -291,8 +291,13 @@ class ShiftType(Document):
 		date_range = get_date_range(start_date, end_date)
 
 		# skip marking absent on holidays
-		holiday_list = self.get_holiday_list(employee)
-		holiday_dates = get_holiday_dates_between(holiday_list, start_date, end_date)
+		if self.holiday_list:
+			holiday_dates = get_holiday_dates_between(self.holiday_list, start_date, end_date)
+		else:
+			# the employee's list can change inside the range (Holiday List Assignment)
+			holiday_dates = get_holiday_dates_between_range(
+				employee, start_date, end_date, raise_exception_for_holiday_list=False
+			)
 		# skip dates with attendance
 		marked_attendance_dates = self.get_marked_attendance_dates_between(employee, start_date, end_date)
 
@@ -368,8 +373,8 @@ class ShiftType(Document):
 
 		return list(set(assigned_employees) - set(inactive_employees))
 
-	def get_holiday_list(self, employee: str) -> str:
-		holiday_list_name = self.holiday_list or get_holiday_list_for_employee(employee, False)
+	def get_holiday_list(self, employee: str, date=None) -> str:
+		holiday_list_name = self.holiday_list or get_holiday_list_for_employee(employee, False, as_on=date)
 		return holiday_list_name
 
 	def should_mark_attendance(self, employee: str, attendance_date: str) -> bool:
@@ -379,7 +384,7 @@ class ShiftType(Document):
 			# since attendance should be marked on all days
 			return True
 
-		holiday_list = self.get_holiday_list(employee)
+		holiday_list = self.get_holiday_list(employee, attendance_date)
 		if is_holiday(holiday_list, attendance_date):
 			return False
 		return True

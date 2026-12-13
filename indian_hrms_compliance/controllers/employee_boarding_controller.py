@@ -7,7 +7,7 @@ from frappe.desk.form import assign_to
 from frappe.model.document import Document
 from frappe.utils import add_days, flt, unique
 
-from erpnext.setup.doctype.employee.employee import get_holiday_list_for_employee
+from indian_hrms_compliance.utils.holiday_list import get_holiday_list_for_employee
 from erpnext.setup.doctype.holiday_list.holiday_list import is_holiday
 
 
@@ -101,10 +101,10 @@ class EmployeeBoardingController(Document):
 
 	def get_holiday_list(self):
 		if self.doctype == "Employee Separation":
-			return get_holiday_list_for_employee(self.employee)
+			return get_holiday_list_for_employee(self.employee, as_on=self.get("boarding_begins_on"))
 		else:
 			if self.employee:
-				return get_holiday_list_for_employee(self.employee)
+				return get_holiday_list_for_employee(self.employee, as_on=self.get("boarding_begins_on"))
 			else:
 				if not self.holiday_list:
 					frappe.throw(_("Please set the Holiday List."), frappe.MandatoryError)

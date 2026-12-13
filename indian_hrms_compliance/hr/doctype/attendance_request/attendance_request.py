@@ -7,7 +7,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import add_days, date_diff, format_date, get_link_to_form, getdate
 
-from erpnext.setup.doctype.employee.employee import is_holiday
+from indian_hrms_compliance.utils.holiday_list import is_holiday
 
 import indian_hrms_compliance
 from indian_hrms_compliance.hr.utils import validate_active_employee, validate_dates

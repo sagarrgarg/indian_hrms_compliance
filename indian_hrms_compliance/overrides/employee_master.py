@@ -966,9 +966,10 @@ def get_employee_readiness(employee: str) -> dict:
 		return bool(frappe.db.exists(doctype, filters))
 
 	emp_filter = {"employee": employee, "docstatus": ("<", 2)}
-	holiday_ok = bool(emp.holiday_list) or bool(
-		frappe.db.get_value("Company", emp.company, "default_holiday_list")
-	)
+	# Employee / Company list, or a Holiday List Assignment to either
+	from indian_hrms_compliance.utils.holiday_list import get_holiday_list_for_employee
+
+	holiday_ok = bool(get_holiday_list_for_employee(employee, raise_exception=False))
 	# KRAs/Tasks for this role: an Active HRMS Task targeting all-active or the
 	# employee's designation, or a Task Instance already assigned to them.
 	role_tasks = has("HRMS Task", {"company": emp.company, "status": "Active", "applicable_to_all_active": 1}) or (
@@ -1107,10 +1108,26 @@ def get_employee_readiness_summary(company: str | None = None) -> dict:
 	has_la = field_set("leave_approver")
 	bank = field_set("bank_ac_no") & field_set("ifsc_code")
 
-	if company and frappe.db.get_value("Company", company, "default_holiday_list"):
-		has_holiday = set(emps)
-	else:
-		has_holiday = field_set("holiday_list")
+	# a holiday list on the Employee or its Company, or a Holiday List Assignment to either
+	assigned_to = set(
+		frappe.get_all("Holiday List Assignment", filters={"docstatus": 1}, pluck="assigned_to", distinct=True)
+	)
+	companies_with_list = {
+		c.name
+		for c in frappe.get_all("Company", fields=["name", "default_holiday_list"])
+		if c.default_holiday_list or c.name in assigned_to
+	}
+	has_holiday = (
+		field_set("holiday_list")
+		| (emps & assigned_to)
+		| set(
+			frappe.get_all(
+				"Employee",
+				filters={**emp_filter, "company": ("in", list(companies_with_list) or [""])},
+				pluck="name",
+			)
+		)
+	)
 
 	with_lpa = emps & set(frappe.get_all("Leave Policy Assignment", filters={"docstatus": ("<", 2)}, pluck="employee"))
 	with_ssa = emps & set(frappe.get_all("Salary Structure Assignment", filters={"docstatus": ("<", 2)}, pluck="employee"))

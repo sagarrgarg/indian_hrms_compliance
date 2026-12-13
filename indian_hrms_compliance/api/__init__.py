@@ -5,7 +5,7 @@ from frappe.model.workflow import get_workflow_name
 from frappe.query_builder import Order
 from frappe.utils import add_days, cint, date_diff, flt, getdate, now_datetime, strip_html
 
-from erpnext.setup.doctype.employee.employee import get_holiday_list_for_employee
+from indian_hrms_compliance.utils.holiday_list import get_holiday_list_for_employee
 
 from indian_hrms_compliance.compat import agg
 from indian_hrms_compliance.overrides.employee_master import resolve_employee_approver
@@ -510,14 +510,12 @@ def get_attendance_for_calendar(employee: str, from_date: str, to_date: str) -> 
 
 
 def get_holidays_for_calendar(employee: str, from_date: str, to_date: str) -> list[str]:
-	if holiday_list := get_holiday_list_for_employee(employee, raise_exception=False):
-		return frappe.get_all(
-			"Holiday",
-			filters={"parent": holiday_list, "holiday_date": ["between", [from_date, to_date]]},
-			pluck="holiday_date",
-		)
+	from indian_hrms_compliance.utils.holiday_list import get_holiday_dates_between_range
 
-	return []
+	# the list in effect on each date: a Holiday List Assignment can change it mid-range
+	return get_holiday_dates_between_range(
+		employee, from_date, to_date, raise_exception_for_holiday_list=False
+	)
 
 
 @frappe.whitelist()
