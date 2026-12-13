@@ -211,10 +211,9 @@ def _apply_auto_gratuity_line(doc):
 		)
 		return
 
-	# Find a Gratuity Rule for this Company (or the first one in the DB).
-	rule = frappe.db.get_value(
-		"Gratuity Rule", {"company": doc.company}, "name"
-	) or frappe.db.get_value("Gratuity Rule", {}, "name")
+	# The Gratuity Rule in use: rules are not per company (the doctype has no company field,
+	# and filtering on one failed the whole statement), so the oldest enabled rule.
+	rule = frappe.db.get_value("Gratuity Rule", {"disable": 0}, "name", order_by="creation asc")
 	if not rule:
 		# No rule configured — skip silently. HR can add manually.
 		return

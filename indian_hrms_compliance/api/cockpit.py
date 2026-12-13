@@ -113,7 +113,7 @@ def _build_coverage(ctx):
 	from indian_hrms_compliance.hr.doctype.hrms_task.hrms_task import resolve_assigned_employees
 
 	kra_filters = {"status": "Active"}
-	task_filters = {"status": "Active", "is_group": 0}
+	task_filters = {"status": "Active"}
 	if ctx["company"]:
 		kra_filters["company"] = ctx["company"]
 		task_filters["company"] = ctx["company"]
