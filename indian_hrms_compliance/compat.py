@@ -168,3 +168,14 @@ def money_in_words(number, main_currency=None, fraction_currency=None):
 def commit_is_ignored() -> bool:
 	"""True inside v16 doc_events handlers, where frappe.db.commit() and rollback() do nothing."""
 	return bool(getattr(frappe.local.db, "_disable_transaction_control", 0))
+
+
+def ledger_tracks_gl_advances() -> bool:
+	"""True when ERPNext writes an Advance Payment Ledger row for every GL row that names
+	advance_voucher_type / advance_voucher_no (v16, and v15 builds that ship
+	get_advance_ledger_entry). Employee Advance.set_total_advance_paid() rebuilds the paid
+	and returned amounts from that ledger, so anything that recovers an advance must reach
+	it. Older v15 builds lack it and keep return_amount by hand."""
+	from erpnext.accounts import utils as erpnext_accounts_utils
+
+	return hasattr(erpnext_accounts_utils, "get_advance_ledger_entry")

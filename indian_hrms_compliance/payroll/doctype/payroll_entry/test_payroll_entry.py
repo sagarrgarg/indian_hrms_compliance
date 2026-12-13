@@ -582,7 +582,16 @@ class TestPayrollEntry(FrappeTestCase):
 					self.assertEqual(account.party_type, None)
 					self.assertEqual(account.party, None)
 
-	def test_advance_deduction_in_accrual_journal_entry(self):
+	def test_advance_recovery_through_salary_slip(self):
+		"""An advance recovered through Additional Salary posts on the salary slip's own GL
+		with an Advance Payment Ledger row, so rebuilding the advance from the ledger (as a
+		cash return or new payment does) keeps the recovery, and cancelling the slip gives
+		it back."""
+		from indian_hrms_compliance import compat
+
+		if not compat.ledger_tracks_gl_advances():
+			self.skipTest("this ERPNext does not keep Advance Payment Ledger rows for GL rows")
+
 		company_doc = frappe.get_doc("Company", "_Test Company")
 		employee = make_employee("test_employee@payroll.com", company=company_doc.name)
 
@@ -619,25 +628,46 @@ class TestPayrollEntry(FrappeTestCase):
 			cost_center="Main - _TC",
 		)
 
-		# check advance deduction entry correctly mapped in accrual entry
+		# the slip itself credits Employee Advances against the advance — no accrual JE
+		slip = frappe.get_all(
+			"Salary Slip", filters={"employee": employee, "docstatus": 1}, pluck="name", limit=1
+		)[0]
 		deduction_entry = frappe.get_all(
-			"Journal Entry Account",
+			"GL Entry",
 			fields=["account", "party", "debit", "credit"],
 			filters={
-				"reference_type": "Employee Advance",
-				"reference_name": advance.name,
-				"is_advance": "Yes",
+				"voucher_type": "Salary Slip",
+				"voucher_no": slip,
+				"against_voucher_type": "Employee Advance",
+				"against_voucher": advance.name,
+				"is_cancelled": 0,
 			},
 		)[0]
-
 		expected_entry = {
 			"account": "Employee Advances - _TC",
 			"party": employee,
 			"debit": 0.0,
 			"credit": advance.paid_amount,
 		}
-
 		self.assertEqual(deduction_entry, expected_entry)
+		self.assertTrue(
+			frappe.db.exists(
+				"Advance Payment Ledger Entry",
+				{"voucher_type": "Salary Slip", "voucher_no": slip, "against_voucher_no": advance.name, "delinked": 0},
+			)
+		)
+
+		# recovered on submit, and still recovered after a rebuild from the ledger
+		advance.reload()
+		self.assertEqual(advance.return_amount, advance.paid_amount)
+		advance.set_total_advance_paid()
+		advance.reload()
+		self.assertEqual(advance.return_amount, advance.paid_amount)
+
+		# cancelling the slip gives the recovery back
+		frappe.get_doc("Salary Slip", slip).cancel()
+		advance.reload()
+		self.assertEqual(advance.return_amount, 0)
 
 	@change_settings("Payroll Settings", {"process_payroll_accounting_entry_based_on_employee": 1})
 	def test_employee_wise_bank_entry_with_cost_centers(self):

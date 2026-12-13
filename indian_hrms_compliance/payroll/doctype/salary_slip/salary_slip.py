@@ -259,17 +259,18 @@ class SalarySlip(AccountsController):
 			self.set_status()
 			self.update_status(self.name)
 
-			# Recovery of an Employee Advance is only real now — when the slip
-			# carrying the deduction is submitted — not when the Additional
-			# Salary was created.
-			self._update_recovered_advances()
-
 			make_loan_repayment_entry(self)
 
 			# Post this slip's own GL directly on submit — Dr salary expense,
 			# Cr statutory payables / Employee Advances, Cr Payroll Payable (net),
 			# plus employer provisions. No separate accrual Journal Entry.
 			self.create_gl_entries()
+
+			# Recovery of an Employee Advance is only real now — when the slip
+			# carrying the deduction is submitted — not when the Additional
+			# Salary was created. Runs after the GL, which writes the recovery's
+			# Advance Payment Ledger row the advance is rebuilt from.
+			self._update_recovered_advances()
 
 			if not frappe.flags.via_payroll_entry and not frappe.flags.in_patch:
 				# Ad-hoc slips (not submitted through the Payroll Entry batch) email
@@ -304,11 +305,35 @@ class SalarySlip(AccountsController):
 			# recomputed map. The split/cost-centre is derived from live external
 			# data (Salary Structure Assignment) that could drift between submit and
 			# cancel; reversing the stored rows keeps the ledger exactly net-zero.
-			make_reverse_gl_entries(voucher_type=self.doctype, voucher_no=self.name)
+			make_reverse_gl_entries(
+				gl_entries=self._posted_gl_entries() or None,
+				voucher_type=self.doctype,
+				voucher_no=self.name,
+			)
 			return
 		gl = self.get_gl_entries()
 		if gl:
 			make_gl_entries(gl, merge_entries=False)
+
+	def _posted_gl_entries(self):
+		"""The GL rows this slip posted, locked, exactly as make_reverse_gl_entries would
+		load them — with advance-recovery rows re-tagged with advance_voucher_type/no.
+		GL Entry does not store those two fields, and ERPNext needs them on the reversal
+		to unlink the recovery's Advance Payment Ledger row."""
+		gle = frappe.qb.DocType("GL Entry")
+		rows = (
+			frappe.qb.from_(gle)
+			.select("*")
+			.where(gle.voucher_type == self.doctype)
+			.where(gle.voucher_no == self.name)
+			.where(gle.is_cancelled == 0)
+			.for_update()
+		).run(as_dict=True)
+		for row in rows:
+			if row.against_voucher_type == "Employee Advance" and row.against_voucher:
+				row.advance_voucher_type = row.against_voucher_type
+				row.advance_voucher_no = row.against_voucher
+		return rows
 
 	def make_gl_entries(self, cancel: bool = False):
 		"""Entry point for ERPNext's Repost Accounting Ledger (Salary Slip is listed
@@ -383,9 +408,12 @@ class SalarySlip(AccountsController):
 				if not a:
 					continue
 				if advance:
+					# advance_voucher_* makes ERPNext write the Advance Payment Ledger
+					# row that Employee Advance rebuilds its returned amount from.
 					gl.append(self._gl_row(acct, credit=a, cost_center=cc, against=payable_account,
 						party_type="Employee", party=self.employee,
-						against_voucher_type="Employee Advance", against_voucher=advance, is_advance="Yes"))
+						against_voucher_type="Employee Advance", against_voucher=advance, is_advance="Yes",
+						advance_voucher_type="Employee Advance", advance_voucher_no=advance))
 				else:
 					gl.append(self._gl_row(acct, credit=a, cost_center=cc, against=payable_account))
 			payable -= amt
@@ -425,7 +453,8 @@ class SalarySlip(AccountsController):
 		return gl
 
 	def _gl_row(self, account, debit=0.0, credit=0.0, cost_center=None, against=None,
-		party_type=None, party=None, against_voucher_type=None, against_voucher=None, is_advance=None):
+		party_type=None, party=None, against_voucher_type=None, against_voucher=None, is_advance=None,
+		advance_voucher_type=None, advance_voucher_no=None):
 		args = {
 			"account": account,
 			"debit": flt(debit),
@@ -441,6 +470,8 @@ class SalarySlip(AccountsController):
 			args.update({"against_voucher_type": against_voucher_type, "against_voucher": against_voucher})
 		if is_advance:
 			args["is_advance"] = is_advance
+		if advance_voucher_no:
+			args.update({"advance_voucher_type": advance_voucher_type, "advance_voucher_no": advance_voucher_no})
 		return self.get_gl_dict(args, item=self)
 
 	def _gl_split(self, amt, cost_centers):
@@ -582,7 +613,15 @@ class SalarySlip(AccountsController):
 		Employee Advance — on slip submit (add to return_amount) or cancel
 		(reverse). A recovery deduction is a Salary Detail row whose source
 		Additional Salary points at an Employee Advance. Uses the ACTUAL amount
-		deducted on the slip, so partial/prorated recoveries are exact."""
+		deducted on the slip, so partial/prorated recoveries are exact.
+
+		Where ERPNext keeps an Advance Payment Ledger row for the slip's recovery GL
+		row (see compat.ledger_tracks_gl_advances), the advance is rebuilt from that
+		ledger, as every other advance event rebuilds it. Adding to return_amount by
+		hand there would be thrown away by the next rebuild (a cash return, a new
+		payment), and the employee would look as if they still owed the amount."""
+		from_ledger = compat.ledger_tracks_gl_advances()
+		rebuild = set()
 		for d in self.get("deductions") or []:
 			if not d.get("additional_salary"):
 				continue
@@ -593,10 +632,16 @@ class SalarySlip(AccountsController):
 				continue
 			if not frappe.db.exists("Employee Advance", ref.ref_docname):
 				continue
+			if from_ledger:
+				rebuild.add(ref.ref_docname)
+				continue
 			advance = frappe.get_doc("Employee Advance", ref.ref_docname)
 			delta = -flt(d.amount) if cancel else flt(d.amount)
 			advance.db_set("return_amount", flt(advance.return_amount) + delta, update_modified=False)
 			advance.set_status(update=True)
+
+		for name in rebuild:
+			frappe.get_doc("Employee Advance", name).set_total_advance_paid()
 
 	def publish_update(self):
 		employee_user = frappe.db.get_value("Employee", self.employee, "user_id", cache=True)
