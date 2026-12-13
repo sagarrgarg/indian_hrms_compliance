@@ -52,7 +52,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Employee Journey",
-   "link_count": 2,
+   "link_count": 3,
    "onboard": 0,
    "type": "Card Break"
   },
@@ -75,6 +75,17 @@
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "link_count": 0,
+   "link_type": "DocType",
+   "type": "Link",
+   "label": "Asset Request",
+   "link_to": "Asset Request",
+   "onboard": 0,
+   "is_query_report": 0,
+   "dependencies": ""
   },
   {
    "hidden": 0,
@@ -249,7 +260,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-14 03:30:00.000000",
+ "modified": "2026-12-14 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Employee Lifecycle",

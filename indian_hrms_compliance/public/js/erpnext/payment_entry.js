@@ -51,7 +51,7 @@ frappe.ui.form.on("Payment Entry", {
 				child.reference_doctype == "Employee Advance" ||
 				child.reference_doctype == "Leave Encashment"
 			) {
-				filters["status"] = "Unpaid";
+				filters["status"] = ["in", ["Unpaid", "Partially Paid"]];
 			}
 
 			return {

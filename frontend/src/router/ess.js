@@ -117,6 +117,16 @@ const routes = [
 		},
 	},
 	{
+		name: "MyDocuments",
+		path: "/my-documents",
+		component: () => import("@/views/documents/Dashboard.vue"),
+	},
+	{
+		name: "AssetRequests",
+		path: "/asset-requests",
+		component: () => import("@/views/asset_request/Dashboard.vue"),
+	},
+	{
 		name: "TaxDeclaration",
 		path: "/tax-declaration",
 		component: () => import("@/views/tax/Declaration.vue"),

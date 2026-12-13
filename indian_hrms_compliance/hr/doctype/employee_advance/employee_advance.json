@@ -140,7 +140,7 @@
    "fieldtype": "Select",
    "label": "Status",
    "no_copy": 1,
-   "options": "Draft\nPaid\nUnpaid\nClaimed\nReturned\nPartly Claimed and Returned\nCancelled",
+   "options": "Draft\nPaid\nPartially Paid\nUnpaid\nClaimed\nReturned\nPartly Claimed and Returned\nCancelled",
    "read_only": 1
   },
   {
@@ -311,7 +311,7 @@
  "grid_page_length": 50,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-08-05 12:00:00.000000",
+ "modified": "2026-12-14 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Employee Advance",
@@ -376,6 +376,10 @@
   {
    "color": "Red",
    "title": "Cancelled"
+  },
+  {
+   "color": "Blue",
+   "title": "Partially Paid"
   }
  ],
  "title_field": "employee_name",

@@ -35,6 +35,7 @@ from frappe.utils import (
 	get_datetime,
 	getdate,
 	now_datetime,
+	today,
 )
 
 HR_ROLES = ("HR Manager", "HR User", "System Manager")
@@ -1157,9 +1158,10 @@ def mark_converted(application: str, employee: str):
 	# find them on the Employee form rather than chasing back to the application.
 	_attach_documents_to_employee(app, employee)
 
-	# Copy the candidate's documents child table onto the Employee's matching
-	# table as-is (same type + file + notes), so the structured list survives on
-	# the Employee form alongside the loose File attachments above.
+	# Copy the candidate's documents child table onto Employee.documents (same
+	# type + file + notes, Verified: HR verified the application), so the
+	# structured list survives on the Employee form alongside the loose File
+	# attachments above.
 	_copy_documents_table_to_employee(app, employee)
 	_copy_family_members_to_employee(app, employee)
 
@@ -1251,15 +1253,20 @@ def _attach_documents_to_employee(app, employee: str):
 
 
 def _copy_documents_table_to_employee(app, employee: str):
-	"""Mirror app.documents onto Employee.employee_documents row-for-row.
+	"""Mirror app.documents onto Employee.documents (Employee Document) row-for-row.
 
+	HR verified the application before converting it, so the documents arrive Verified.
 	Uses low-level child-row inserts rather than a full emp.save(): by the time
 	mark_converted runs the in_new_employee_setup flag is already cleared, so a
 	save would re-fire the Employee activation hooks (leave setup, policy acks).
-	Idempotent — a (document_type, document) pair already present is skipped, so
+	Idempotent — a (document_type, attachment) pair already present is skipped, so
 	re-running conversion never duplicates rows."""
-	if not frappe.get_meta("Employee").has_field("employee_documents"):
-		return  # add_employee_documents_table patch hasn't run on this site yet
+	from indian_hrms_compliance.hr.doctype.employee_document_type.employee_document_type import (
+		ensure_document_type,
+	)
+
+	if not frappe.get_meta("Employee").has_field("documents"):
+		return  # sync_custom_fields hasn't run on this site yet
 	src_rows = app.get("documents") or []
 	if not src_rows:
 		return
@@ -1267,35 +1274,41 @@ def _copy_documents_table_to_employee(app, employee: str):
 	table_filters = {
 		"parent": employee,
 		"parenttype": "Employee",
-		"parentfield": "employee_documents",
+		"parentfield": "documents",
 	}
 	existing = {
-		(r.document_type, r.document)
+		(r.document_type, r.attachment)
 		for r in frappe.get_all(
-			"Employee Onboarding Document",
+			"Employee Document",
 			filters=table_filters,
-			fields=["document_type", "document"],
+			fields=["document_type", "attachment"],
 		)
 	}
-	idx = frappe.db.count("Employee Onboarding Document", table_filters)
+	idx = frappe.db.count("Employee Document", table_filters)
+	verified_on = getdate(app.get("verified_on") or today())
 
 	for row in src_rows:
-		key = (row.document_type, row.document)
+		if not row.document:
+			continue
+		document_type = ensure_document_type(row.document_type or "Other")
+		key = (document_type, row.document)
 		if key in existing:
 			continue
 		idx += 1
 		frappe.get_doc(
 			{
-				"doctype": "Employee Onboarding Document",
+				"doctype": "Employee Document",
 				"parenttype": "Employee",
 				"parent": employee,
-				"parentfield": "employee_documents",
+				"parentfield": "documents",
 				"idx": idx,
-				"document_type": row.document_type,
-				"document": row.document,
-				"notes": row.get("notes"),
+				"document_type": document_type,
+				"attachment": row.document,
+				"status": "Verified",
+				"verified_on": verified_on,
+				"remarks": row.get("notes"),
 			}
-		).insert(ignore_permissions=True)
+		).db_insert()  # the files are attached to the Employee above, not to the row
 		existing.add(key)
 
 

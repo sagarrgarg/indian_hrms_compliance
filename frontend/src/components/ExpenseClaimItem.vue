@@ -57,6 +57,7 @@ const statusMap = {
 	Submitted: "blue",
 	Cancelled: "red",
 	Paid: "green",
+	"Partially Paid": "blue",
 	Unpaid: "orange",
 	"Approved & Draft": "gray",
 	"Approved & Unpaid": "orange",

@@ -1,6 +1,7 @@
 [pre_model_sync]
 indian_hrms_compliance.patches.v15_0.nativize_hr_settings_drop_stale_custom_fields #2026-07-13
 indian_hrms_compliance.patches.v15_0.check_version_compatibility_with_frappe #2023-06-27
+indian_hrms_compliance.patches.v15_0.rename_identification_document_type #2026-12-14
 
 [post_model_sync]
 indian_hrms_compliance.patches.v15_0.nativize_hr_settings_seed #2026-07-13
@@ -124,3 +125,8 @@ indian_hrms_compliance.patches.v15_0.delete_job_offer_print_format #2026-12-14
 indian_hrms_compliance.patches.v15_0.set_draft_status_in_job_offer #2026-12-14
 indian_hrms_compliance.patches.v15_0.move_appointment_letter_terms_to_letter_body #2026-12-14
 indian_hrms_compliance.patches.v15_0.create_default_appointment_letter_template #2026-12-14
+indian_hrms_compliance.patches.v15_0.update_partially_paid_employee_advance_status #2026-12-14
+indian_hrms_compliance.patches.v15_0.update_partially_paid_expense_claim_status #2026-12-14
+indian_hrms_compliance.patches.v15_0.seed_employee_document_types #2026-12-14
+indian_hrms_compliance.patches.v15_0.migrate_employee_documents_table #2026-12-14
+indian_hrms_compliance.patches.v15_0.add_asset_request_to_ess_user_type #2026-12-14

@@ -230,7 +230,13 @@ def remove_deprecated_custom_fields():
 	Company.default_leave_period is derived from the Fiscal Year now, so the
 	stored field is dropped to avoid a redundant, drift-prone second source."""
 	# Appointment Letter.employee is a standard field since the Frappe HR v16 letter.
-	for name in ("Company-default_leave_period", "Appointment Letter-employee"):
+	# Employee.employee_documents moved to Employee.documents (migrate_employee_documents_table).
+	for name in (
+		"Company-default_leave_period",
+		"Appointment Letter-employee",
+		"Employee-employee_documents",
+		"Employee-employee_documents_section",
+	):
 		if frappe.db.exists("Custom Field", name):
 			frappe.delete_doc("Custom Field", name, ignore_permissions=True)
 
@@ -690,6 +696,21 @@ def get_custom_fields():
 				"fieldtype": "Data",
 				"label": _("Health Insurance No"),
 				"insert_after": "health_insurance_provider",
+			},
+			# Identity and statutory documents (Frappe HR v16). Onboarding copies the candidate's
+			# documents here, the employee uploads more from the app, and HR verifies them.
+			{
+				"fieldname": "documents_section",
+				"fieldtype": "Section Break",
+				"label": _("Documents"),
+				"insert_after": "health_insurance_no",
+			},
+			{
+				"fieldname": "documents",
+				"fieldtype": "Table",
+				"options": "Employee Document",
+				"label": _("Documents"),
+				"insert_after": "documents_section",
 			},
 			{
 				"fieldname": "father_or_husband_name",
@@ -1850,6 +1871,8 @@ def get_user_types_data():
 				"Employee Grievance": ["read", "write", "create", "delete"],
 				"Employee Referral": ["read", "write", "create", "delete"],
 				"Travel Request": ["read", "write", "create", "delete"],
+				"Asset Request": ["read", "write", "create", "delete"],
+				"Employee Document Type": ["read"],
 			},
 		}
 	}

@@ -268,7 +268,7 @@
    "in_list_view": 1,
    "label": "Status",
    "no_copy": 1,
-   "options": "Draft\nPaid\nUnpaid\nRejected\nSubmitted\nCancelled",
+   "options": "Draft\nPaid\nPartially Paid\nUnpaid\nRejected\nSubmitted\nCancelled",
    "print_hide": 1,
    "read_only": 1
   },
@@ -390,7 +390,7 @@
  "idx": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2024-12-16 16:16:47.975814",
+ "modified": "2026-12-14 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Expense Claim",
@@ -513,6 +513,10 @@
   {
    "color": "Red",
    "title": "Rejected"
+  },
+  {
+   "color": "Blue",
+   "title": "Partially Paid"
   }
  ],
  "timeline_field": "employee",
