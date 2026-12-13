@@ -132,6 +132,11 @@ class AppointmentLetter(Document):
 			"grade": offer.grade or employee.grade,
 			"date_of_joining": format_date(employee.date_of_joining),
 			"relieving_date": format_date(employee.relieving_date),
+			"probation_extended_till": format_date(
+				frappe.db.get_value("Probation Review", self.get("probation_review"), "new_scheduled_confirmation_date")
+				if self.get("probation_review")
+				else None
+			),
 			"warning_summary": self.get_warning_summary(),
 			"appointment_date": format_date(self.appointment_date),
 			"letter_date": format_date(self.letter_date),

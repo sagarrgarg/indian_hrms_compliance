@@ -67,7 +67,7 @@ def seed_letter_templates():
 	from indian_hrms_compliance.patches.v15_0.add_exit_letter_types import EXIT_LETTER_TEMPLATES
 	from indian_hrms_compliance.patches.v15_0.add_warning_letter_type import WARNING_LETTER_TEMPLATE
 
-	for tmpl in [*EXIT_LETTER_TEMPLATES, WARNING_LETTER_TEMPLATE]:
+	for tmpl in [*EXIT_LETTER_TEMPLATES, WARNING_LETTER_TEMPLATE, *PROBATION_LETTER_TEMPLATES]:
 		if frappe.db.exists("Appointment Letter Template", tmpl["name"]):
 			continue
 		frappe.db.savepoint("seed_letter_template")
@@ -84,6 +84,60 @@ def seed_letter_templates():
 		except Exception:
 			frappe.db.rollback(save_point="seed_letter_template")
 			frappe.log_error(f"Letter template seed failed: {tmpl['name']}")
+
+
+# Letters a Probation Review creates (Confirm / Extend Probation / Release). The letter's
+# date of effect is the review date; HR finalises the draft before issuing it.
+PROBATION_LETTER_TEMPLATES = [
+	{
+		"name": "Confirmation Letter Template",
+		"letter_type": "Confirmation",
+		"introduction": (
+			"Dear {{ employee_name }},\n\n"
+			"Further to the review of your performance during the probation period, we are "
+			"pleased to confirm your services with {{ doc.company }} with effect from "
+			"{{ appointment_date }}."
+		),
+		"terms_html": (
+			"<p>All other terms and conditions of your appointment remain unchanged. From this "
+			"date, the notice period applicable to confirmed employees applies to you.</p>"
+			"<p>We appreciate your contribution and look forward to a long association.</p>"
+		),
+		"closing_notes": "For {{ doc.company }}\n\n\nAuthorised Signatory\nHuman Resources",
+	},
+	{
+		"name": "Probation Extension Letter Template",
+		"letter_type": "Probation Extension",
+		"introduction": (
+			"Dear {{ employee_name }},\n\n"
+			"Your performance during the probation period has been reviewed. The management "
+			"has decided to extend your probation up to "
+			"{{ probation_extended_till }}."
+		),
+		"terms_html": (
+			"<p>Your performance will be reviewed again at the end of the extended period, and "
+			"your confirmation will be considered then. All other terms and conditions of your "
+			"appointment remain unchanged.</p>"
+		),
+		"closing_notes": "For {{ doc.company }}\n\n\nAuthorised Signatory\nHuman Resources",
+	},
+	{
+		"name": "Release Letter Template",
+		"letter_type": "Release",
+		"introduction": (
+			"Dear {{ employee_name }},\n\n"
+			"Further to the review of your performance during the probation period, we regret "
+			"to inform you that your services are not being confirmed."
+		),
+		"terms_html": (
+			"<p>Your services with {{ doc.company }} will end on completion of the notice period "
+			"applicable during probation, as per the terms of your appointment.</p>"
+			"<p>Please complete the handover and the exit formalities with Human Resources. Your "
+			"full and final settlement will be processed as per company policy.</p>"
+		),
+		"closing_notes": "For {{ doc.company }}\n\n\nAuthorised Signatory\nHuman Resources",
+	},
+]
 
 
 def sync_custom_fields():
