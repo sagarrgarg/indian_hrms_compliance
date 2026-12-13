@@ -1811,6 +1811,9 @@ def submit_salary_slips_for_employees(payroll_entry, salary_slips, publish_progr
 		unsubmitted = []
 		frappe.flags.via_payroll_entry = True
 		count = 0
+		# a slip that fails half way (say in its own GL posting) must leave nothing behind:
+		# the commit below would otherwise keep its partial writes (Frappe HR v16)
+		savepoint = "before_salary_slip_submission"
 
 		for entry in salary_slips:
 			salary_slip = frappe.get_doc("Salary Slip", entry[0])
@@ -1818,9 +1821,11 @@ def submit_salary_slips_for_employees(payroll_entry, salary_slips, publish_progr
 				unsubmitted.append(entry[0])
 			else:
 				try:
+					frappe.db.savepoint(savepoint)
 					salary_slip.submit()
 					submitted.append(salary_slip)
 				except frappe.ValidationError:
+					frappe.db.rollback(save_point=savepoint)
 					unsubmitted.append(entry[0])
 
 			count += 1

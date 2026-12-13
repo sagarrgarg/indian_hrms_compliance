@@ -115,8 +115,7 @@ def _slips_in_period(company, period_start, period_end):
 		filters={
 			"company": company,
 			"docstatus": 1,
-			"start_date": (">=", period_start),
-			"start_date": ("<=", period_end),
+			"start_date": ("between", [period_start, period_end]),
 		},
 		fields=["name", "employee", "employee_name", "start_date", "end_date"],
 		order_by="employee, start_date",

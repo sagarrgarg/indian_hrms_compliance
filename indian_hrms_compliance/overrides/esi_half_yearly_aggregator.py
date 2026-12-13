@@ -64,8 +64,7 @@ def aggregate_esi_half_yearly(esi_hy_name):
 		"ESI Monthly Contribution",
 		filters={
 			"company": doc.company,
-			"wage_month": (">=", period_start),
-			"wage_month": ("<=", period_end),
+			"wage_month": ("between", [period_start, period_end]),
 			"filing_status": ("!=", "Cancelled"),
 		},
 		fields=[

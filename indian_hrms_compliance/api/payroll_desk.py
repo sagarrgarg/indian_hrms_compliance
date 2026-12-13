@@ -55,11 +55,11 @@ def _kpis(company, today):
 	)
 	month_start, month_end = get_first_day(today), get_last_day(today)
 	slips_month = frappe.db.count(
-		"Salary Slip", {"company": company, "start_date": (">=", month_start), "start_date": ("<=", month_end)}
+		"Salary Slip", {"company": company, "start_date": ("between", [month_start, month_end])}
 	)
 	draft_slips = frappe.db.count(
 		"Salary Slip",
-		{"company": company, "docstatus": 0, "start_date": (">=", month_start), "start_date": ("<=", month_end)},
+		{"company": company, "docstatus": 0, "start_date": ("between", [month_start, month_end])},
 	)
 	return [
 		{"key": "active", "label": "Active Employees", "value": active, "tone": "brand"},
