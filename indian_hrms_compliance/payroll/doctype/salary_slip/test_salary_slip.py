@@ -1432,10 +1432,6 @@ class TestSalarySlip(FrappeTestCase):
 		# Submit proof for total 120000
 		data["proof"] = create_proof_submission(employee, payroll_period, 120000)
 
-		# Submit benefit claim for total 50000
-		data["benefit-1"] = create_benefit_claim(employee, payroll_period, 15000, "Medical Allowance")
-		data["benefit-2"] = create_benefit_claim(employee, payroll_period, 35000, "Leave Travel Allowance")
-
 		frappe.db.sql("""delete from `tabSalary Slip` where employee=%s""", (employee))
 		data["deducted_dates"] = create_salary_slips_for_payroll_period(
 			employee, salary_structure.name, payroll_period
@@ -2506,7 +2502,9 @@ def make_earning_salary_component(
 					"abbr": "B",
 					"is_flexible_benefit": 1,
 					"type": "Earning",
-					"pay_against_benefit_claim": 1,
+					"payout_method": "Accrue per cycle, pay only on claim",
+					"accrual_component": 1,
+					"final_cycle_accrual_payout": 1,
 					"max_benefit_amount": 100000,
 					"depends_on_payment_days": 0,
 				},
@@ -2514,7 +2512,7 @@ def make_earning_salary_component(
 					"salary_component": "Medical Allowance",
 					"abbr": "B",
 					"is_flexible_benefit": 1,
-					"pay_against_benefit_claim": 0,
+					"payout_method": "Pay every payroll cycle",
 					"type": "Earning",
 					"max_benefit_amount": 15000,
 					"depends_on_payment_days": 1,
@@ -2638,19 +2636,6 @@ def create_proof_submission(employee, payroll_period, amount):
 	return submission_date
 
 
-def create_benefit_claim(employee, payroll_period, amount, component):
-	claim_date = add_months(payroll_period.start_date, random.randint(0, 11))
-	frappe.get_doc(
-		{
-			"doctype": "Employee Benefit Claim",
-			"employee": employee,
-			"claimed_amount": amount,
-			"claim_date": claim_date,
-			"earning_component": component,
-			"currency": erpnext.get_default_currency(),
-		}
-	).submit()
-	return claim_date
 
 
 def create_tax_slab(
@@ -2730,7 +2715,6 @@ def create_salary_slips_for_payroll_period(
 			posting_date = add_months(posting_date, 1)
 		if i == 11:
 			slip.deduct_tax_for_unsubmitted_tax_exemption_proof = 1
-			slip.deduct_tax_for_unclaimed_employee_benefits = 1
 		if deduct_random and not random.randint(0, 2):
 			slip.deduct_tax_for_unsubmitted_tax_exemption_proof = 1
 			deducted_dates.append(posting_date)

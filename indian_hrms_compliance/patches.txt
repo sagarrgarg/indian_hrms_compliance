@@ -113,3 +113,7 @@ indian_hrms_compliance.patches.v15_0.allow_salary_slip_repost #2026-09-30
 indian_hrms_compliance.patches.v15_0.backfill_salary_slip_advance_ledger #2026-12-14
 indian_hrms_compliance.patches.v15_0.remove_deprecated_work_summary_and_upload_attendance #2026-12-14
 indian_hrms_compliance.patches.v15_0.fix_duplicate_salary_component_accounts #2026-12-14
+indian_hrms_compliance.patches.v15_0.migrate_flexible_benefits_to_payout_method #2026-12-14
+indian_hrms_compliance.patches.v15_0.backfill_salary_structure_assignment_ctc #2026-12-14
+indian_hrms_compliance.patches.v15_0.set_arrear_component_on_standard_earnings #2026-12-14
+indian_hrms_compliance.patches.v15_0.set_current_payroll_period_in_salary_slip #2026-12-14

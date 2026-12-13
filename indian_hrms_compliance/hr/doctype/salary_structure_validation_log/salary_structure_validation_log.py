@@ -41,7 +41,7 @@ def record_issue(salary_structure, severity, code, message):
 			"message": message,
 			"triggered_by": frappe.session.user,
 		}
-		doc = frappe.get_doc(payload)
+		doc = _new_log(payload)
 		doc.insert(ignore_permissions=True)
 		if compat.commit_is_ignored():
 			# v16 ignores commit() inside doc_events. If the save then rolls back, write the row
@@ -68,5 +68,13 @@ def _requeue_log(payload):
 	)
 
 
+def _new_log(payload):
+	doc = frappe.get_doc(payload)
+	# the structure being validated may not be in the database: a new one is not inserted
+	# yet, and a save that throws is rolled back. The audit row must still be written.
+	doc.flags.ignore_links = True
+	return doc
+
+
 def insert_log(payload):
-	frappe.get_doc(payload).insert(ignore_permissions=True)
+	_new_log(payload).insert(ignore_permissions=True)

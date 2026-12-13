@@ -35,6 +35,7 @@
   "password_policy",
   "other_settings_section",
   "process_payroll_accounting_entry_based_on_employee",
+  "mandatory_benefit_application",
   "column_break_zi9y"
  ],
  "fields": [
@@ -113,6 +114,13 @@
    "fieldname": "process_payroll_accounting_entry_based_on_employee",
    "fieldtype": "Check",
    "label": "Process Payroll Accounting Entry based on Employee"
+  },
+  {
+   "default": "0",
+   "description": "If checked, flexible benefits are paid only to employees with a submitted Employee Benefit Application for the payroll period. Otherwise the benefits on the Salary Structure Assignment apply.",
+   "fieldname": "mandatory_benefit_application",
+   "fieldtype": "Check",
+   "label": "Mandatory Benefit Application"
   },
   {
    "fieldname": "column_break_6",
@@ -237,7 +245,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-09-09 00:00:00.000000",
+ "modified": "2026-12-14 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "Payroll Settings",

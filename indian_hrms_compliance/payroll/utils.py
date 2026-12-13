@@ -1,5 +1,8 @@
 import frappe
 
+# Salary Component.type -> the structure / slip table holding its rows.
+COMPONENT_TYPE_TO_PARENTFIELD = {"Earning": "earnings", "Deduction": "deductions"}
+
 
 def sanitize_expression(string: str | None = None) -> str | None:
 	"""
@@ -94,3 +97,30 @@ def get_years() -> str:
 		year_list = [getdate().year]
 
 	return "\n".join(str(year) for year in year_list)
+
+
+def cancel_linked_additional_salaries(ref_doctype: str, ref_docname: str) -> None:
+	"""Cancel the Additional Salaries a document created (Arrear, Payroll Correction,
+	Employee Benefit Claim). Refuses when a submitted Salary Slip already paid one:
+	cancel that slip first, or the payment would stay without its source."""
+	from frappe import _
+
+	names = frappe.get_all(
+		"Additional Salary",
+		filters={"ref_doctype": ref_doctype, "ref_docname": ref_docname, "docstatus": 1},
+		pluck="name",
+	)
+	for name in names:
+		slip = frappe.db.get_value(
+			"Salary Detail",
+			{"additional_salary": name, "parenttype": "Salary Slip", "docstatus": 1},
+			"parent",
+		)
+		if slip:
+			frappe.throw(
+				_("Additional Salary {0} was already paid in Salary Slip {1}. Cancel the salary slip first.").format(
+					frappe.bold(name), frappe.bold(slip)
+				),
+				title=_("Already Paid"),
+			)
+		frappe.get_doc("Additional Salary", name).cancel()

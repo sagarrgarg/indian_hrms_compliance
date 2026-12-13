@@ -11,6 +11,9 @@ from indian_hrms_compliance.payroll.doctype.payroll_period.payroll_period import
 from indian_hrms_compliance.payroll.utils import full_month_period
 
 
+PERIODS_PER_YEAR = {"Monthly": 12, "Fortnightly": 26, "Bimonthly": 24, "Weekly": 52, "Daily": 365}
+
+
 class DuplicateAssignment(frappe.ValidationError):
 	pass
 
@@ -28,6 +31,66 @@ class SalaryStructureAssignment(Document):
 
 		self.validate_cost_centers()
 		self.warn_about_missing_opening_entries()
+		self.set_employee_benefits()
+		from indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure import (
+			validate_max_benefit_for_flexible_benefit,
+		)
+
+		validate_max_benefit_for_flexible_benefit(self.employee_benefits, self.max_benefits)
+		self.calculate_ctc_and_gross()
+
+	def set_employee_benefits(self):
+		"""Start from the structure's flexible benefits; HR can then tailor them per employee."""
+		if self.employee_benefits or not self.salary_structure:
+			return
+		structure = frappe.get_cached_doc("Salary Structure", self.salary_structure)
+		if not self.max_benefits:
+			self.max_benefits = structure.max_benefits
+		for row in structure.get("employee_benefits") or []:
+			self.append("employee_benefits", {"salary_component": row.salary_component, "amount": row.amount})
+
+	def calculate_ctc_and_gross(self):
+		"""Annual gross = payable earnings for a full cycle x cycles per year. CTC adds
+		employer contributions (statistical earnings such as Employer PF / ESI /
+		Gratuity, unless marked Exclude from CTC) and the yearly flexible benefits."""
+		if not (self.salary_structure and (flt(self.base) or flt(self.variable))):
+			self.annual_gross_earning = 0
+			self.ctc = 0
+			return
+
+		frequency = frappe.get_cached_value("Salary Structure", self.salary_structure, "payroll_frequency")
+		periods = PERIODS_PER_YEAR.get(frequency, 12)
+		try:
+			preview = preview_salary(
+				self.salary_structure,
+				base=self.base,
+				variable=self.variable,
+				employee=self.employee,
+				income_tax_slab=self.income_tax_slab,
+			)
+		except Exception:
+			frappe.clear_last_message()
+			frappe.msgprint(
+				_("CTC could not be calculated: check the salary structure formulas with Preview Salary Slip."),
+				indicator="orange",
+				alert=True,
+			)
+			return
+
+		excluded_from_ctc = set()
+		if frappe.get_meta("Salary Component").has_field("exclude_from_ctc"):
+			excluded_from_ctc = set(frappe.get_all("Salary Component", {"exclude_from_ctc": 1}, pluck="name"))
+
+		gross = flt(preview.get("gross")) + flt(preview.get("bonus_advance"))
+		employer = sum(
+			flt(e["amount"])
+			for e in preview.get("earnings") or []
+			if e.get("statistical") and e.get("component") not in excluded_from_ctc
+		)
+		benefits = sum(flt(d.amount) for d in self.employee_benefits or [])
+
+		self.annual_gross_earning = flt(gross * periods, self.precision("annual_gross_earning"))
+		self.ctc = flt((gross + employer) * periods + benefits, self.precision("ctc"))
 
 	def validate_branch(self):
 		"""The employee must have a branch, and a branch-specific structure must

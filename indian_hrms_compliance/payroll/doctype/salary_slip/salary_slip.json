@@ -30,11 +30,11 @@
   "column_break_ptcc",
   "salary_structure",
   "payroll_entry",
+  "current_payroll_period",
   "mode_of_payment",
   "column_break_wyhp",
   "salary_slip_based_on_timesheet",
   "section_break_gerh",
-  "deduct_tax_for_unclaimed_employee_benefits",
   "deduct_tax_for_unsubmitted_tax_exemption_proof",
   "payment_days_tab",
   "total_working_days",
@@ -60,6 +60,8 @@
   "column_break_k1jz",
   "deductions",
   "employer_provisions",
+  "accrued_benefits_section",
+  "accrued_benefits",
   "totals",
   "gross_pay",
   "gross_wages",
@@ -192,6 +194,15 @@
    "fieldtype": "Link",
    "label": "Payroll Entry",
    "options": "Payroll Entry",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "current_payroll_period",
+   "fieldtype": "Link",
+   "hidden": 1,
+   "label": "Current Payroll Period",
+   "options": "Payroll Period",
    "read_only": 1,
    "search_index": 1
   },
@@ -333,12 +344,6 @@
   },
   {
    "default": "0",
-   "fieldname": "deduct_tax_for_unclaimed_employee_benefits",
-   "fieldtype": "Check",
-   "label": "Deduct Tax For Unclaimed Employee Benefits"
-  },
-  {
-   "default": "0",
    "fieldname": "deduct_tax_for_unsubmitted_tax_exemption_proof",
    "fieldtype": "Check",
    "label": "Deduct Tax For Unsubmitted Tax Exemption Proof"
@@ -360,14 +365,30 @@
    "options": "Salary Detail"
   },
   {
+   "description": "Employer statistical components not shown on the slip (e.g. Gratuity). Booked as Dr expense / Cr payable provisions; never part of gross or net.",
    "fieldname": "employer_provisions",
    "fieldtype": "Table",
+   "hidden": 1,
    "label": "Employer Provisions",
    "options": "Salary Detail",
-   "hidden": 1,
    "print_hide": 1,
-   "read_only": 1,
-   "description": "Employer statistical components not shown on the slip (e.g. Gratuity). Booked as Dr expense / Cr payable provisions; never part of gross or net."
+   "read_only": 1
+  },
+  {
+   "collapsible": 1,
+   "depends_on": "eval:doc.accrued_benefits && doc.accrued_benefits.length",
+   "fieldname": "accrued_benefits_section",
+   "fieldtype": "Section Break",
+   "label": "Accrued Benefits"
+  },
+  {
+   "description": "Accrued this cycle, paid later (benefit claim, year-end payout or Additional Salary).",
+   "fieldname": "accrued_benefits",
+   "fieldtype": "Table",
+   "label": "Accrued Benefits",
+   "options": "Employee Benefit Detail",
+   "print_hide": 1,
+   "read_only": 1
   },
   {
    "fieldname": "totals",
@@ -805,7 +826,7 @@
  "idx": 9,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-09-30 19:00:00.000000",
+ "modified": "2026-12-14 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "Salary Slip",

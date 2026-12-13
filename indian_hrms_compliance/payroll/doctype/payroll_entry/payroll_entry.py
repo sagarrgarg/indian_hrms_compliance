@@ -304,7 +304,6 @@ class PayrollEntry(Document):
 					"end_date": self.end_date,
 					"company": self.company,
 					"posting_date": self.posting_date,
-					"deduct_tax_for_unclaimed_employee_benefits": self.deduct_tax_for_unclaimed_employee_benefits,
 					"deduct_tax_for_unsubmitted_tax_exemption_proof": self.deduct_tax_for_unsubmitted_tax_exemption_proof,
 					"payroll_entry": self.name,
 					"exchange_rate": self.exchange_rate,
@@ -387,7 +386,6 @@ class PayrollEntry(Document):
 				"end_date": self.end_date,
 				"company": self.company,
 				"posting_date": self.posting_date,
-				"deduct_tax_for_unclaimed_employee_benefits": self.deduct_tax_for_unclaimed_employee_benefits,
 				"deduct_tax_for_unsubmitted_tax_exemption_proof": self.deduct_tax_for_unsubmitted_tax_exemption_proof,
 				"payroll_entry": self.name,
 				"exchange_rate": self.exchange_rate,
@@ -1165,39 +1163,24 @@ class PayrollEntry(Document):
 
 		for salary_detail in salary_details:
 			if salary_detail.parentfield == "earnings":
-				(
-					is_flexible_benefit,
-					only_tax_impact,
-					create_separate_je,
-					statistical_component,
-				) = frappe.db.get_value(
+				is_flexible_benefit, only_tax_impact, statistical_component = frappe.db.get_value(
 					"Salary Component",
 					salary_detail.salary_component,
-					(
-						"is_flexible_benefit",
-						"only_tax_impact",
-						"create_separate_payment_entry_against_benefit_claim",
-						"statistical_component",
-					),
+					("is_flexible_benefit", "only_tax_impact", "statistical_component"),
 					cache=True,
 				)
 
-				if only_tax_impact != 1 and statistical_component != 1:
-					if is_flexible_benefit == 1 and create_separate_je == 1:
-						self.set_accounting_entries_for_bank_entry(
+				# a perquisite (flexible benefit, tax impact only) is never paid in cash
+				perquisite = is_flexible_benefit == 1 and only_tax_impact == 1
+				if not perquisite and statistical_component != 1:
+					if employee_wise_accounting_enabled:
+						self.set_employee_based_payroll_payable_entries(
+							"earnings",
+							salary_detail.employee,
 							salary_detail.amount,
-							salary_detail.salary_component,
-							employee_wise_accounting_enabled,
+							salary_detail.salary_structure,
 						)
-					else:
-						if employee_wise_accounting_enabled:
-							self.set_employee_based_payroll_payable_entries(
-								"earnings",
-								salary_detail.employee,
-								salary_detail.amount,
-								salary_detail.salary_structure,
-							)
-						salary_slip_total += salary_detail.amount
+					salary_slip_total += salary_detail.amount
 
 			if salary_detail.parentfield == "deductions":
 				statistical_component = frappe.db.get_value(

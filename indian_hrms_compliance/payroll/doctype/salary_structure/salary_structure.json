@@ -31,6 +31,7 @@
   "earning_deduction",
   "earnings",
   "deductions",
+  "employee_benefits",
   "conditions_and_formula_variable_and_example",
   "net_pay_detail",
   "total_earning",
@@ -162,7 +163,8 @@
   {
    "fieldname": "max_benefits",
    "fieldtype": "Currency",
-   "label": "Max Benefits (Amount)",
+   "label": "Max Benefits (Yearly)",
+   "non_negative": 1,
    "options": "currency"
   },
   {
@@ -189,6 +191,13 @@
    "oldfieldname": "deduction_details",
    "oldfieldtype": "Table",
    "options": "Salary Detail"
+  },
+  {
+   "description": "Yearly amount of each flexible benefit. Employees can re-allocate within Max Benefits through an Employee Benefit Application.",
+   "fieldname": "employee_benefits",
+   "fieldtype": "Table",
+   "label": "Flexible Benefits",
+   "options": "Employee Benefit Detail"
   },
   {
    "fieldname": "net_pay_detail",
@@ -268,19 +277,19 @@
    "search_index": 1
   },
   {
+   "allow_on_submit": 1,
+   "description": "Branches whose employees may be assigned this structure. Leave empty for a structure valid at every branch.",
    "fieldname": "applicable_branches",
    "fieldtype": "Table MultiSelect",
    "label": "Applicable Branches",
-   "options": "Salary Structure Branch",
-   "allow_on_submit": 1,
-   "description": "Branches whose employees may be assigned this structure. Leave empty for a structure valid at every branch."
+   "options": "Salary Structure Branch"
   }
  ],
  "icon": "fa fa-file-text",
  "idx": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-09-30 20:00:00.000000",
+ "modified": "2026-12-14 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "Salary Structure",

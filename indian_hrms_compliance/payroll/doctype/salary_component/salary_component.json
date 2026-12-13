@@ -23,11 +23,13 @@
   "exempted_from_income_tax",
   "round_to_the_nearest_integer",
   "statistical_component",
+  "accrual_component",
   "show_on_salary_slip",
   "exclude_from_ctc",
   "do_not_include_in_total",
   "do_not_include_in_accounts",
   "remove_if_zero_valued",
+  "arrear_component",
   "disabled",
   "section_break_5",
   "accounts",
@@ -41,11 +43,11 @@
   "help",
   "flexible_benefits_tab",
   "is_flexible_benefit",
+  "payout_method",
+  "final_cycle_accrual_payout",
   "max_benefit_amount",
   "column_break_9",
-  "pay_against_benefit_claim",
-  "only_tax_impact",
-  "create_separate_payment_entry_against_benefit_claim"
+  "only_tax_impact"
  ],
  "fields": [
   {
@@ -85,7 +87,8 @@
    "fieldname": "depends_on_payment_days",
    "fieldtype": "Check",
    "label": "Depends on Payment Days",
-   "print_hide": 1
+   "print_hide": 1,
+   "read_only_depends_on": "eval:doc.arrear_component && !doc.amount_based_on_formula"
   },
   {
    "default": "0",
@@ -125,6 +128,15 @@
   },
   {
    "default": "0",
+   "depends_on": "eval:doc.type==\"Earning\"",
+   "description": "Accrue the amount every payroll cycle without adding it to earnings (e.g. a bonus or flexible benefit paid later). The balance is tracked in the Employee Benefit Ledger and paid out later through Additional Salary or a benefit claim.",
+   "fieldname": "accrual_component",
+   "fieldtype": "Check",
+   "label": "Accrual Component",
+   "read_only_depends_on": "eval:doc.is_flexible_benefit==1;"
+  },
+  {
+   "default": "0",
    "depends_on": "eval:doc.statistical_component",
    "description": "Statistical components are normally hidden from the salary slip. Enable this to also display this component on the slip as an information row (e.g. Employer PF / ESI, so the employee sees the full cost-to-company) without affecting gross or net pay. Leave off for provisions the employee need not see (e.g. Gratuity).",
    "fieldname": "show_on_salary_slip",
@@ -147,9 +159,28 @@
   },
   {
    "depends_on": "is_flexible_benefit",
+   "description": "Pay every payroll cycle: a share of the yearly amount each cycle.<br>Accrue and payout at end of payroll period: paid in the last cycle of the year.<br>Accrue per cycle, pay only on claim: paid against bills through Employee Benefit Claim.<br>Allow claim for full benefit amount: the whole yearly amount can be claimed at any time.",
+   "fieldname": "payout_method",
+   "fieldtype": "Select",
+   "label": "Payout Method",
+   "mandatory_depends_on": "is_flexible_benefit",
+   "options": "\nPay every payroll cycle\nAccrue and payout at end of payroll period\nAccrue per cycle, pay only on claim\nAllow claim for full benefit amount"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:(doc.is_flexible_benefit && doc.payout_method==\"Accrue per cycle, pay only on claim\")",
+   "description": "Unclaimed balance is paid in the last cycle of the payroll period and taxed as salary.",
+   "fieldname": "final_cycle_accrual_payout",
+   "fieldtype": "Check",
+   "label": "Payout Unclaimed Amount in Final Payroll Cycle"
+  },
+  {
+   "depends_on": "is_flexible_benefit",
+   "description": "If greater than zero, the most any employee can be given in a year",
    "fieldname": "max_benefit_amount",
    "fieldtype": "Currency",
-   "label": "Max Benefit Amount (Yearly)"
+   "label": "Max Benefit Amount (Yearly)",
+   "non_negative": 1
   },
   {
    "fieldname": "column_break_9",
@@ -158,23 +189,10 @@
   {
    "default": "0",
    "depends_on": "is_flexible_benefit",
-   "fieldname": "pay_against_benefit_claim",
-   "fieldtype": "Check",
-   "label": "Pay Against Benefit Claim"
-  },
-  {
-   "default": "0",
-   "depends_on": "eval:doc.is_flexible_benefit == 1 & doc.create_separate_payment_entry_against_benefit_claim !=1",
+   "description": "A perquisite: taxed as salary but never paid out in cash.",
    "fieldname": "only_tax_impact",
    "fieldtype": "Check",
    "label": "Only Tax Impact (Cannot Claim But Part of Taxable Income)"
-  },
-  {
-   "default": "0",
-   "depends_on": "eval:doc.is_flexible_benefit == 1 & doc.only_tax_impact !=1",
-   "fieldname": "create_separate_payment_entry_against_benefit_claim",
-   "fieldtype": "Check",
-   "label": "Create Separate Payment Entry Against Benefit Claim"
   },
   {
    "default": "0",
@@ -284,6 +302,14 @@
   },
   {
    "default": "0",
+   "description": "Include this component when an Arrear or Payroll Correction recalculates past salary slips.",
+   "fieldname": "arrear_component",
+   "fieldtype": "Check",
+   "label": "Arrear Component",
+   "read_only_depends_on": "variable_based_on_taxable_salary"
+  },
+  {
+   "default": "0",
    "depends_on": "eval:doc.do_not_include_in_total",
    "description": "If enabled, the amount will be excluded from accounting entries during Journal Entry creation.",
    "fieldname": "do_not_include_in_accounts",
@@ -294,7 +320,7 @@
  "icon": "fa fa-flag",
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-07-12 10:00:00.000000",
+ "modified": "2026-12-14 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "Salary Component",

@@ -22,8 +22,10 @@
   "currency",
   "section_break_7",
   "base",
+  "annual_gross_earning",
   "column_break_9",
   "variable",
+  "ctc",
   "amended_from",
   "column_break_kjvm",
   "leave_encashment_amount_per_day",
@@ -31,6 +33,9 @@
   "taxable_earnings_till_date",
   "column_break_20",
   "tax_deducted_till_date",
+  "employee_benefits_section",
+  "max_benefits",
+  "employee_benefits",
   "section_break_17",
   "payroll_cost_centers"
  ],
@@ -114,6 +119,14 @@
    "options": "currency"
   },
   {
+   "description": "Gross earnings for a full year, from the salary structure at this base and variable.",
+   "fieldname": "annual_gross_earning",
+   "fieldtype": "Currency",
+   "label": "Annual Gross Earning",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
    "fieldname": "column_break_9",
    "fieldtype": "Column Break"
   },
@@ -122,6 +135,15 @@
    "fieldtype": "Currency",
    "label": "Variable",
    "options": "currency"
+  },
+  {
+   "allow_on_submit": 1,
+   "description": "Annual gross plus employer contributions (Employer PF, ESI, Gratuity and other statistical earnings).",
+   "fieldname": "ctc",
+   "fieldtype": "Currency",
+   "label": "Total Cost To Company (CTC)",
+   "options": "currency",
+   "read_only": 1
   },
   {
    "fieldname": "amended_from",
@@ -191,6 +213,27 @@
    "options": "currency"
   },
   {
+   "collapsible": 1,
+   "fieldname": "employee_benefits_section",
+   "fieldtype": "Section Break",
+   "label": "Flexible Benefits"
+  },
+  {
+   "fetch_from": "salary_structure.max_benefits",
+   "fetch_if_empty": 1,
+   "fieldname": "max_benefits",
+   "fieldtype": "Currency",
+   "label": "Max Benefits (Yearly)",
+   "non_negative": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "employee_benefits",
+   "fieldtype": "Table",
+   "label": "Flexible Benefits",
+   "options": "Employee Benefit Detail"
+  },
+  {
    "fieldname": "column_break_20",
    "fieldtype": "Column Break"
   },
@@ -220,7 +263,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-01-09 11:52:07.106968",
+ "modified": "2026-12-14 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "Salary Structure Assignment",

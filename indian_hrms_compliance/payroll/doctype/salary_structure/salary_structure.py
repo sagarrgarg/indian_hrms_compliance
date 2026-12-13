@@ -24,7 +24,8 @@ class SalaryStructure(Document):
 	def validate(self):
 		self.set_missing_values()
 		self.validate_amount()
-		self.validate_max_benefits_with_flexi()
+		validate_max_benefit_for_flexible_benefit(self.employee_benefits, self.max_benefits)
+		self.validate_flexible_benefit_rows()
 		self.validate_component_based_on_tax_slab()
 		self.validate_payment_days_based_dependent_component()
 		self.validate_timesheet_component()
@@ -167,30 +168,24 @@ class SalaryStructure(Document):
 
 		self.db_update_all()
 
-	def validate_max_benefits_with_flexi(self):
-		have_a_flexi = False
-		if self.earnings:
-			flexi_amount = 0
-			for earning_component in self.earnings:
-				if earning_component.is_flexible_benefit == 1:
-					have_a_flexi = True
-					max_of_component = frappe.db.get_value(
-						"Salary Component", earning_component.salary_component, "max_benefit_amount"
-					)
-					flexi_amount += max_of_component
-
-			if have_a_flexi and flt(self.max_benefits) == 0:
-				frappe.throw(_("Max benefits should be greater than zero to dispense benefits"))
-			if have_a_flexi and flexi_amount and flt(self.max_benefits) > flexi_amount:
+	def validate_flexible_benefit_rows(self):
+		"""Flexible benefits are allocated in the Flexible Benefits table (yearly
+		amounts), not as earning rows."""
+		for row in self.earnings:
+			if frappe.get_cached_value("Salary Component", row.salary_component, "is_flexible_benefit"):
 				frappe.throw(
 					_(
-						"Total flexible benefit component amount {0} should not be less than max benefits {1}"
-					).format(flexi_amount, self.max_benefits)
+						"Row {0}: {1} is a flexible benefit. Add it to the Flexible Benefits table with its yearly amount instead of Earnings."
+					).format(row.idx, frappe.bold(row.salary_component)),
+					title=_("Flexible Benefit in Earnings"),
 				)
-		if not have_a_flexi and flt(self.max_benefits) > 0:
-			frappe.throw(
-				_("Salary Structure should have flexible benefit component(s) to dispense benefit amount")
-			)
+		for row in self.employee_benefits:
+			if not frappe.get_cached_value("Salary Component", row.salary_component, "is_flexible_benefit"):
+				frappe.throw(
+					_("Row {0}: {1} is not a flexible benefit component.").format(
+						row.idx, frappe.bold(row.salary_component)
+					)
+				)
 
 	def get_employees(self, **kwargs):
 		conditions, values = [], []
@@ -544,6 +539,7 @@ def make_salary_slip(
 	print_format=None,
 	for_preview=0,
 	ignore_permissions=False,
+	lwp_days_corrected=None,
 ):
 	def postprocess(source, target):
 		if employee:
@@ -551,7 +547,9 @@ def make_salary_slip(
 			if posting_date:
 				target.posting_date = posting_date
 
-		target.run_method("process_salary_structure", for_preview=for_preview)
+		target.run_method(
+			"process_salary_structure", for_preview=for_preview, lwp_days_corrected=lwp_days_corrected
+		)
 
 	doc = get_mapped_doc(
 		"Salary Structure",
@@ -676,3 +674,43 @@ def get_salary_component(doctype, txt, searchfield, start, page_len, filters):
 				accounts.append((component.name, component.account, component.company))
 
 	return accounts
+
+
+def validate_max_benefit_for_flexible_benefit(employee_benefits, max_benefits=None):
+	"""Each component at most once, within its own yearly cap, and in total within
+	the structure's / assignment's Max Benefits."""
+	from frappe.utils import get_link_to_form
+
+	if not employee_benefits:
+		return
+
+	benefit_total = 0
+	benefit_components = []
+	for benefit in employee_benefits:
+		if benefit.salary_component in benefit_components:
+			frappe.throw(
+				_("Salary Component {0} cannot be selected more than once in Employee Benefits").format(
+					benefit.salary_component
+				)
+			)
+
+		benefit_total += flt(benefit.amount)
+		max_of_component = frappe.db.get_value("Salary Component", benefit.salary_component, "max_benefit_amount")
+		if max_of_component and max_of_component > 0 and flt(benefit.amount) > max_of_component:
+			frappe.throw(
+				_(
+					"Benefit amount {0} for Salary Component {1} should not be greater than maximum benefit amount {2} set in {3}"
+				).format(
+					benefit.amount,
+					benefit.salary_component,
+					max_of_component,
+					get_link_to_form("Salary Component", benefit.salary_component),
+				)
+			)
+		benefit_components.append(benefit.salary_component)
+
+	if max_benefits and benefit_total > flt(max_benefits):
+		frappe.throw(
+			_("Total of all employee benefits cannot be greater that Max Benefits Amount {0}").format(max_benefits),
+			title=_("Invalid Benefit Amounts"),
+		)

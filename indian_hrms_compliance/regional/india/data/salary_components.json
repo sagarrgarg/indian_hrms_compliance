@@ -18,14 +18,16 @@
   "salary_component": "House Rent Allowance",
   "description": "House Rent Allowance",
   "type": "Earning",
-  "is_tax_applicable": 1
+  "is_tax_applicable": 1,
+  "arrear_component": 1
  },
  {
   "doctype": "Salary Component",
   "salary_component": "Basic",
   "description": "Basic",
   "type": "Earning",
-  "is_tax_applicable": 1
+  "is_tax_applicable": 1,
+  "arrear_component": 1
  },
  {
   "doctype": "Salary Component",
@@ -46,7 +48,8 @@
   "salary_component": "Conveyance Allowance",
   "description": "Conveyance / Transport Allowance",
   "type": "Earning",
-  "is_tax_applicable": 1
+  "is_tax_applicable": 1,
+  "arrear_component": 1
  },
  {
   "doctype": "Salary Component",
@@ -72,7 +75,7 @@
  {
   "doctype": "Salary Component",
   "salary_component": "Employer Provident Fund",
-  "description": "Employer PF contribution (12% of Basic, capped) \u2014 CTC component, not paid in net",
+  "description": "Employer PF contribution (12% of Basic, capped) — CTC component, not paid in net",
   "type": "Earning",
   "statistical_component": 1,
   "show_on_salary_slip": 1
@@ -80,7 +83,7 @@
  {
   "doctype": "Salary Component",
   "salary_component": "Employer ESI",
-  "description": "Employer ESI contribution (3.25% of gross up to ESI ceiling) \u2014 CTC component",
+  "description": "Employer ESI contribution (3.25% of gross up to ESI ceiling) — CTC component",
   "type": "Earning",
   "statistical_component": 1,
   "show_on_salary_slip": 1

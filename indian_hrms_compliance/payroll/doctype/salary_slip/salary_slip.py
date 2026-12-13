@@ -39,12 +39,9 @@ from indian_hrms_compliance import compat
 from indian_hrms_compliance.compat import agg
 from indian_hrms_compliance.hr.utils import validate_active_employee
 from indian_hrms_compliance.payroll.doctype.additional_salary.additional_salary import get_additional_salaries
-from indian_hrms_compliance.payroll.doctype.employee_benefit_application.employee_benefit_application import (
-	get_benefit_component_amount,
-)
-from indian_hrms_compliance.payroll.doctype.employee_benefit_claim.employee_benefit_claim import (
-	get_benefit_claim_amount,
-	get_last_payroll_period_benefits,
+from indian_hrms_compliance.payroll.doctype.employee_benefit_ledger.employee_benefit_ledger import (
+	create_employee_benefit_ledger_entry,
+	delete_employee_benefit_ledger_entry,
 )
 from indian_hrms_compliance.payroll.doctype.payroll_entry.payroll_entry import get_salary_withholdings, get_start_end_dates
 from indian_hrms_compliance.payroll.doctype.payroll_period.payroll_period import (
@@ -204,6 +201,9 @@ class SalarySlip(AccountsController):
 
 		self.set_salary_structure_assignment()
 		self.calculate_net_pay()
+		if self.payroll_period and not self.current_payroll_period:
+			self.current_payroll_period = self.payroll_period.name
+		self.validate_payroll_period_for_benefits()
 		self.compute_year_to_date()
 		self.compute_month_to_date()
 		self.compute_component_wise_year_to_date()
@@ -271,6 +271,7 @@ class SalarySlip(AccountsController):
 			# Salary was created. Runs after the GL, which writes the recovery's
 			# Advance Payment Ledger row the advance is rebuilt from.
 			self._update_recovered_advances()
+			self.create_benefits_ledger_entry()
 
 			if not frappe.flags.via_payroll_entry and not frappe.flags.in_patch:
 				# Ad-hoc slips (not submitted through the Payroll Entry batch) email
@@ -604,9 +605,43 @@ class SalarySlip(AccountsController):
 		# Reverse this slip's own GL, then its advance recovery — atomically.
 		self.create_gl_entries(cancel=True)
 		self._update_recovered_advances(cancel=True)
+		delete_employee_benefit_ledger_entry("salary_slip", self.name)
 
 		cancel_loan_repayment_entry(self)
 		self.publish_update()
+
+	def validate_payroll_period_for_benefits(self):
+		"""Accruals and their payouts are tracked per Payroll Period in the Employee
+		Benefit Ledger. Without a period they would be held back from pay and recorded
+		nowhere, so stop here instead."""
+		components = getattr(self, "benefit_ledger_components", None)
+		if not components or self.payroll_period:
+			return
+		frappe.throw(
+			_(
+				"No Payroll Period covers {0} to {1} for company {2}. Create one: {3} are accrued or paid out through the Employee Benefit Ledger, which is kept per payroll period."
+			).format(
+				formatdate(self.start_date),
+				formatdate(self.end_date),
+				frappe.bold(self.company),
+				", ".join(sorted({frappe.bold(c["salary_component"]) for c in components})),
+			),
+			title=_("Payroll Period Missing"),
+		)
+
+	def create_benefits_ledger_entry(self):
+		"""Record this slip's benefit accruals and payouts (flexible benefits, accrual
+		components, benefit-claim payouts) in the Employee Benefit Ledger."""
+		if getattr(self, "benefit_ledger_components", None) and self.payroll_period:
+			create_employee_benefit_ledger_entry(
+				self,
+				{
+					"payroll_period": self.payroll_period.name,
+					"benefit_ledger_components": self.benefit_ledger_components,
+					"benefit_details_parent": getattr(self, "benefit_details_parent", None),
+					"benefit_details_doctype": getattr(self, "benefit_details_doctype", None),
+				},
+			)
 
 	def _update_recovered_advances(self, cancel: bool = False):
 		"""Reflect advance-recovery deductions on this slip against the linked
@@ -665,6 +700,7 @@ class SalarySlip(AccountsController):
 		# own ledger rows here (it is Draft — no rows — or Cancelled — reversed rows).
 		for dt in ("GL Entry", "Payment Ledger Entry", "Advance Payment Ledger Entry"):
 			frappe.db.delete(dt, {"voucher_type": "Salary Slip", "voucher_no": self.name})
+		delete_employee_benefit_ledger_entry("salary_slip", self.name)
 
 	def get_status(self):
 		if self.docstatus == 2:
@@ -842,7 +878,7 @@ class SalarySlip(AccountsController):
 
 		make_salary_slip(self._salary_structure_doc.name, self)
 
-	def get_working_days_details(self, lwp=None, for_preview=0):
+	def get_working_days_details(self, lwp=None, for_preview=0, lwp_days_corrected=None):
 		payroll_settings = frappe.get_cached_value(
 			"Payroll Settings",
 			None,
@@ -973,6 +1009,14 @@ class SalarySlip(AccountsController):
 		self.grace_days = self._get_granted_grace_days()
 		if flt(self.grace_days) > 0:
 			self.payment_days = flt(self.payment_days) + flt(self.grace_days)
+
+		# Arrear previews of a past month add back the LWP days a submitted Payroll
+		# Correction already reversed, so the difference is not paid twice.
+		if lwp_days_corrected and flt(lwp_days_corrected) > 0:
+			if verify_lwp_days_corrected(self.employee, self.start_date, self.end_date, lwp_days_corrected):
+				self.payment_days = min(
+					flt(self.payment_days) + flt(lwp_days_corrected), flt(self.total_working_days)
+				)
 
 	def _get_unauthorised_absence_factor(self) -> float:
 		"""Per-company multiplier for UNNOTIFIED absence (marked/unmarked Absent with
@@ -1657,15 +1701,13 @@ class SalarySlip(AccountsController):
 
 		self.compute_current_and_future_taxable_earnings()
 
-		# Deduct taxes forcefully for unsubmitted tax exemption proof and unclaimed benefits in the last period
+		# Deduct taxes forcefully for unsubmitted tax exemption proof in the last period
 		if self.payroll_period.end_date <= getdate(self.end_date):
 			self.deduct_tax_for_unsubmitted_tax_exemption_proof = 1
-			self.deduct_tax_for_unclaimed_employee_benefits = 1
 
-		# Get taxable unclaimed benefits
+		# Flexible benefits are taxed when paid (a claim on a taxable component, or the
+		# year-end payout of an unclaimed balance); nothing is held back for year end.
 		self.unclaimed_taxable_benefits = 0
-		if self.deduct_tax_for_unclaimed_employee_benefits:
-			self.unclaimed_taxable_benefits = self.calculate_unclaimed_taxable_benefits()
 
 		# Total exemption amount based on tax exemption declaration
 		self.total_exemption_amount = self.get_total_exemption_amount()
@@ -1917,6 +1959,11 @@ class SalarySlip(AccountsController):
 		return tax_deducted
 
 	def calculate_component_amounts(self, component_type):
+		if component_type == "earnings":
+			# rebuilt on every earnings pass, like the rows they mirror
+			self.set("accrued_benefits", [])
+			self.benefit_ledger_components = []
+
 		if not getattr(self, "_salary_structure_doc", None):
 			self.set_salary_structure_doc()
 
@@ -1943,6 +1990,12 @@ class SalarySlip(AccountsController):
 			self.set("employer_provisions", [])
 
 		for struct_row in self._salary_structure_doc.get(component_type):
+			if component_type == "earnings" and frappe.get_cached_value(
+				"Salary Component", struct_row.salary_component, "is_flexible_benefit"
+			):
+				# a flexible benefit left as an earning row by a v15 structure: it is paid
+				# from the benefits table (add_employee_benefits), never from this row
+				continue
 			self.add_structure_component(struct_row, component_type)
 
 	def add_structure_component(self, struct_row, component_type):
@@ -1953,7 +2006,11 @@ class SalarySlip(AccountsController):
 			return
 
 		amount = self.eval_condition_and_formula(struct_row, self.data, condition_data=self.default_data)
-		if struct_row.statistical_component:
+		if component_type == "earnings" and frappe.get_cached_value(
+			"Salary Component", struct_row.salary_component, "accrual_component"
+		):
+			self.add_accrual_component(struct_row, amount)
+		elif struct_row.statistical_component:
 			# update statitical component amount in reference data based on payment days
 			# since row for statistical component is not added to salary slip
 
@@ -2005,6 +2062,38 @@ class SalarySlip(AccountsController):
 					default_amount=default_amount,
 					remove_if_zero_valued=remove_if_zero_valued,
 				)
+
+	def add_accrual_component(self, struct_row, amount):
+		"""An accrual earning (e.g. a bonus paid at year end) is not paid on this slip:
+		its prorated amount is accrued in the Employee Benefit Ledger and paid later
+		through Additional Salary (see the Accrued Earnings report)."""
+		if amount is None:  # condition false for this slip
+			return
+
+		self.default_data[struct_row.abbr] = flt(amount)
+		if struct_row.depends_on_payment_days:
+			amount = (
+				flt(amount) * flt(self.payment_days) / cint(self.total_working_days)
+				if self.total_working_days
+				else 0
+			)
+		amount = flt(amount, struct_row.precision("amount"))
+		self.data[struct_row.abbr] = amount
+		if not amount or struct_row.is_flexible_benefit:
+			# flexible benefits accrue from the employee's benefit allocation instead
+			return
+
+		self.append("accrued_benefits", {"salary_component": struct_row.salary_component, "amount": amount})
+		self.benefit_ledger_components.append(
+			{
+				"salary_component": struct_row.salary_component,
+				"amount": amount,
+				"is_accrual": 1,
+				"transaction_type": "Accrual",
+				"flexible_benefit": 0,
+				"remarks": "Accrual Component assigned via salary structure",
+			}
+		)
 
 	def add_employer_provision_row(self, struct_row, amount):
 		self.append(
@@ -2133,48 +2222,207 @@ class SalarySlip(AccountsController):
 			raise
 
 	def add_employee_benefits(self):
-		for struct_row in self._salary_structure_doc.get("earnings"):
-			if struct_row.is_flexible_benefit == 1:
-				if (
-					frappe.db.get_value(
-						"Salary Component",
-						struct_row.salary_component,
-						"pay_against_benefit_claim",
-						cache=True,
-					)
-					!= 1
-				):
-					benefit_component_amount = get_benefit_component_amount(
-						self.employee,
-						self.start_date,
-						self.end_date,
-						struct_row.salary_component,
-						self._salary_structure_doc,
-						self.payroll_frequency,
-						self.payroll_period,
-					)
-					if benefit_component_amount:
-						self.update_component_row(struct_row, benefit_component_amount, "earnings")
-				else:
-					benefit_claim_amount = get_benefit_claim_amount(
-						self.employee, self.start_date, self.end_date, struct_row.salary_component
-					)
-					if benefit_claim_amount:
-						self.update_component_row(struct_row, benefit_claim_amount, "earnings")
+		"""Flexible benefits (v16 model). The yearly allocation comes from the
+		employee's Benefit Application, else the Salary Structure Assignment. Each
+		cycle a share is paid or accrued according to the component's payout method;
+		both are recorded in the Employee Benefit Ledger on submit."""
+		if not self.payroll_period:
+			return
 
-		self.adjust_benefits_in_last_payroll_period(self.payroll_period)
+		if not hasattr(self, "_salary_structure_assignment"):
+			self.set_salary_structure_assignment()
+		if not getattr(self, "_salary_structure_assignment", None):
+			return
 
-	def adjust_benefits_in_last_payroll_period(self, payroll_period):
-		if payroll_period:
-			if getdate(payroll_period.end_date) <= getdate(self.end_date):
-				last_benefits = get_last_payroll_period_benefits(
-					self.employee, self.start_date, self.end_date, payroll_period, self._salary_structure_doc
+		self.benefit_details_parent, self.benefit_details_doctype = get_benefits_details_parent(
+			self.employee, self.payroll_period.name, self._salary_structure_assignment.name
+		)
+		if not self.benefit_details_parent:
+			return
+
+		SalaryComponent = frappe.qb.DocType("Salary Component")
+		EmployeeBenefitDetail = frappe.qb.DocType(self.benefit_details_doctype)
+		employee_benefits = (
+			frappe.qb.from_(EmployeeBenefitDetail)
+			.join(SalaryComponent)
+			.on(EmployeeBenefitDetail.salary_component == SalaryComponent.name)
+			.select(
+				EmployeeBenefitDetail.salary_component,
+				EmployeeBenefitDetail.amount.as_("yearly_amount"),
+				SalaryComponent.payout_method,
+				SalaryComponent.depends_on_payment_days,
+				SalaryComponent.round_to_the_nearest_integer,
+				SalaryComponent.final_cycle_accrual_payout,
+			)
+			.where(EmployeeBenefitDetail.parent == self.benefit_details_parent)
+			.where(EmployeeBenefitDetail.parenttype.isin(["Salary Structure Assignment", "Employee Benefit Application"]))
+			.where(SalaryComponent.is_flexible_benefit == 1)
+			.where(
+				SalaryComponent.payout_method.isin(
+					[
+						"Pay every payroll cycle",
+						"Accrue and payout at end of payroll period",
+						"Accrue per cycle, pay only on claim",
+					]
 				)
-				if last_benefits:
-					for last_benefit in last_benefits:
-						last_benefit = frappe._dict(last_benefit)
-						amount = last_benefit.amount
-						self.update_component_row(frappe._dict(last_benefit.struct_row), amount, "earnings")
+			)
+			.run(as_dict=True)
+		)
+
+		if employee_benefits:
+			employee_benefits = self.get_current_period_employee_benefit_amounts(employee_benefits)
+			self.add_current_period_employee_benefits(employee_benefits)
+
+	def add_current_period_employee_benefits(self, employee_benefits):
+		"""Paid shares go to earnings, accrued shares to Accrued Benefits; both are
+		queued for the Employee Benefit Ledger."""
+		for benefit in employee_benefits:
+			if benefit.amount <= 0:
+				continue
+
+			earning_component = get_salary_component_data(benefit.salary_component)
+			if not earning_component.is_flexible_benefit:
+				continue
+			# the share is already prorated above: the row must not be prorated again
+			earning_component = frappe._dict(earning_component, depends_on_payment_days=0)
+
+			if benefit.is_accrual:
+				self.append(
+					"accrued_benefits", {"salary_component": benefit.salary_component, "amount": benefit.amount}
+				)
+			else:
+				row = self.update_component_row(earning_component, benefit.amount, "earnings")
+				if row and benefit.get("unclaimed_payout"):
+					# Indian FBP: a balance paid without bills is salary, so it is taxed
+					# even when the component (claimed against bills) is exempt.
+					row.is_tax_applicable = 1
+
+			if benefit.is_accrual:
+				transaction_type, remarks = "Accrual", "Pro rata flexible benefit accrual"
+			elif benefit.get("unclaimed_payout"):
+				transaction_type, remarks = "Payout", "Unclaimed flexible benefit paid in the final payroll cycle"
+			else:
+				transaction_type, remarks = "Payout", "Flexible benefit payout"
+
+			self.benefit_ledger_components.append(
+				{
+					"salary_component": benefit.salary_component,
+					"is_accrual": benefit.is_accrual,
+					"amount": flt(benefit.amount),
+					"transaction_type": transaction_type,
+					"flexible_benefit": 1,
+					"yearly_benefit": benefit.get("yearly_amount", 0),
+					"remarks": remarks,
+				}
+			)
+			if benefit.get("unclaimed_payout") and benefit.get("accrued_this_cycle"):
+				# the final cycle's own share is accrued too, so accrued == paid at year end
+				self.benefit_ledger_components.append(
+					{
+						"salary_component": benefit.salary_component,
+						"is_accrual": 1,
+						"amount": flt(benefit.accrued_this_cycle),
+						"transaction_type": "Accrual",
+						"flexible_benefit": 1,
+						"yearly_benefit": benefit.get("yearly_amount", 0),
+						"remarks": "Pro rata flexible benefit accrual",
+					}
+				)
+
+	def get_current_period_employee_benefit_amounts(self, employee_benefits):
+		"""Share of each yearly benefit for this slip, by payout method."""
+		# the year's last cycle, or the employee's own last one (relieved in this slip):
+		# accrued benefits are settled now, there is no later slip to pay them
+		is_last_payroll_cycle = bool(
+			self.payroll_period and getdate(self.payroll_period.end_date) <= getdate(self.end_date)
+		) or bool(self.relieving_date and getdate(self.relieving_date) <= getdate(self.end_date))
+		total_sub_periods = get_period_factor(
+			self.employee, self.start_date, self.end_date, self.payroll_frequency, self.payroll_period
+		)[0]
+		ledger_map = self._get_benefit_ledger_entries(employee_benefits)
+		precision = frappe.get_precision("Employee Benefit Detail", "amount")
+
+		for benefit in employee_benefits:
+			current_period_benefit = flt(benefit.yearly_amount) / total_sub_periods if total_sub_periods else 0
+			if benefit.depends_on_payment_days:
+				current_period_benefit = (
+					flt(current_period_benefit) * flt(self.payment_days) / cint(self.total_working_days)
+					if cint(self.total_working_days)
+					else 0
+				)
+
+			total_accrued = ledger_map[benefit.salary_component].get("Accrual", 0)
+			total_paid = ledger_map[benefit.salary_component].get("Payout", 0)
+
+			current_period_benefit, is_accrual = self._get_benefit_amount_and_transaction_type(
+				benefit, current_period_benefit, total_accrued, total_paid, is_last_payroll_cycle
+			)
+
+			current_period_benefit = flt(current_period_benefit, precision)
+			if benefit.round_to_the_nearest_integer:
+				current_period_benefit = rounded(current_period_benefit or 0)
+			benefit.is_accrual = is_accrual
+			benefit.amount = current_period_benefit
+
+		return employee_benefits
+
+	def _get_benefit_ledger_entries(self, employee_benefits):
+		"""Accrued and paid totals so far this payroll period, by component and type."""
+		from collections import defaultdict
+
+		ledger_entries = frappe.get_all(
+			"Employee Benefit Ledger",
+			filters={
+				"employee": self.employee,
+				"salary_component": ["in", [benefit.salary_component for benefit in employee_benefits]],
+				"payroll_period": self.payroll_period.name,
+				"salary_slip": ["!=", self.name or ""],
+			},
+			fields=["salary_component", "transaction_type", "amount"],
+		)
+		benefit_ledger_map = defaultdict(lambda: defaultdict(float))
+		for entry in ledger_entries:
+			benefit_ledger_map[entry["salary_component"]][entry["transaction_type"]] += entry["amount"]
+
+		return benefit_ledger_map
+
+	def _claimed_this_cycle(self, salary_component):
+		"""Benefit-claim payouts landing on this slip through Additional Salary."""
+		return sum(
+			flt(row.amount)
+			for row in self.earnings
+			if row.salary_component == salary_component and row.get("additional_salary")
+		)
+
+	def _get_benefit_amount_and_transaction_type(
+		self, benefit, current_period_benefit, total_accrued, total_paid, is_last_payroll_cycle
+	):
+		yearly = flt(benefit.yearly_amount)
+		remaining = yearly - total_accrued
+		if 0 <= remaining < current_period_benefit:
+			current_period_benefit = max(remaining, 0)  # never past the yearly allocation
+
+		if benefit.payout_method == "Pay every payroll cycle":
+			if 0 <= yearly - total_paid < current_period_benefit:
+				current_period_benefit = max(yearly - total_paid, 0)
+			return current_period_benefit, 0
+
+		claimed = self._claimed_this_cycle(benefit.salary_component)
+		total_paid += claimed
+
+		if benefit.payout_method == "Accrue per cycle, pay only on claim":
+			if total_paid > total_accrued + current_period_benefit:
+				# claimed ahead of accrual: the excess comes out of this cycle's accrual
+				current_period_benefit = max(current_period_benefit - (total_paid - total_accrued), 0)
+			if not (is_last_payroll_cycle and benefit.final_cycle_accrual_payout):
+				return current_period_benefit, 1
+		elif not is_last_payroll_cycle:  # Accrue and payout at end of payroll period
+			return current_period_benefit, 1
+
+		# final cycle: pay out everything accrued (including this cycle) and unpaid
+		benefit.accrued_this_cycle = current_period_benefit
+		benefit.unclaimed_payout = 1
+		return max(total_accrued + current_period_benefit - total_paid, 0), 0
 
 	def add_additional_salary_components(self, component_type):
 		additional_salaries = get_additional_salaries(
@@ -2195,6 +2443,28 @@ class SalarySlip(AccountsController):
 				additional_salary,
 				is_recurring=additional_salary.is_recurring,
 			)
+
+			if component_type == "earnings" and flt(additional_salary.amount) and (
+				(additional_salary.ref_doctype == "Employee Benefit Claim" and component_data.is_flexible_benefit)
+				or component_data.accrual_component
+			):
+				# a payout against an earlier accrual: record it in the Employee Benefit Ledger
+				if additional_salary.ref_doctype == "Employee Benefit Claim":
+					remarks = f"Payout against Employee Benefit Claim {additional_salary.ref_docname}"
+					flexible_benefit = 1
+				else:
+					remarks = "Accrual Component payout via Additional Salary"
+					flexible_benefit = 0
+				self.benefit_ledger_components.append(
+					{
+						"salary_component": additional_salary.component,
+						"amount": additional_salary.amount,
+						"is_accrual": 0,
+						"transaction_type": "Payout",
+						"flexible_benefit": flexible_benefit,
+						"remarks": remarks,
+					}
+				)
 
 	def add_tax_components(self):
 		# Calculate variable_based_on_taxable_salary after all components updated in salary slip
@@ -2358,6 +2628,7 @@ class SalarySlip(AccountsController):
 				"do_not_include_in_accounts",
 				"is_tax_applicable",
 				"is_flexible_benefit",
+				"accrual_component",
 				"variable_based_on_taxable_salary",
 				"exempted_from_income_tax",
 			):
@@ -2387,10 +2658,23 @@ class SalarySlip(AccountsController):
 
 		component_row.amount = amount
 
-		self.update_component_amount_based_on_payment_days(component_row, remove_if_zero_valued)
+		# Already-final amounts are not prorated again: Arrear / Payroll Correction pay
+		# for days of earlier cycles, a benefit claim may cover several cycles, and an
+		# accrual payout releases what earlier cycles accrued.
+		skip_payment_days_adjustment = (
+			additional_salary
+			and additional_salary.get("ref_doctype") in ("Arrear", "Payroll Correction", "Employee Benefit Claim")
+		) or component_row.get("accrual_component")
+		if skip_payment_days_adjustment:
+			# final amount: keep tax projections from prorating it again
+			component_row.depends_on_payment_days = 0
+		else:
+			self.update_component_amount_based_on_payment_days(component_row, remove_if_zero_valued)
 
 		if data:
 			data[component_row.abbr] = component_row.amount
+
+		return component_row
 
 	def update_component_amount_based_on_payment_days(self, component_row, remove_if_zero_valued=None):
 		component_row.amount = self.get_amount_based_on_payment_days(component_row)[0]
@@ -2575,7 +2859,6 @@ class SalarySlip(AccountsController):
 		taxable_earnings = 0
 		additional_income = 0
 		additional_income_with_full_tax = 0
-		flexi_benefits = 0
 		amount_exempted_from_income_tax = 0
 
 		for earning in self.earnings:
@@ -2588,20 +2871,17 @@ class SalarySlip(AccountsController):
 					amount, additional_amount = earning.default_amount or 0, earning.additional_amount or 0
 
 			if earning.is_tax_applicable:
-				if earning.is_flexible_benefit:
-					flexi_benefits += amount
-				else:
-					taxable_earnings += amount - additional_amount
-					additional_income += additional_amount
+				taxable_earnings += amount - additional_amount
+				additional_income += additional_amount
 
-					# Get additional amount based on future recurring additional salary
-					if additional_amount and earning.is_recurring_additional_salary:
-						additional_income += self.get_future_recurring_additional_amount(
-							earning.additional_salary, earning.additional_amount
-						)  # Used earning.additional_amount to consider the amount for the full month
+				# Get additional amount based on future recurring additional salary
+				if additional_amount and earning.is_recurring_additional_salary:
+					additional_income += self.get_future_recurring_additional_amount(
+						earning.additional_salary, earning.additional_amount
+					)  # Used earning.additional_amount to consider the amount for the full month
 
-					if earning.deduct_full_tax_on_selected_payroll_date:
-						additional_income_with_full_tax += additional_amount
+				if earning.deduct_full_tax_on_selected_payroll_date:
+					additional_income_with_full_tax += additional_amount
 
 		if allow_tax_exemption:
 			for ded in self.deductions:
@@ -2625,7 +2905,6 @@ class SalarySlip(AccountsController):
 				"additional_income": additional_income,
 				"amount_exempted_from_income_tax": amount_exempted_from_income_tax,
 				"additional_income_with_full_tax": additional_income_with_full_tax,
-				"flexi_benefits": flexi_benefits,
 			}
 		)
 
@@ -2714,34 +2993,6 @@ class SalarySlip(AccountsController):
 			amount, additional_amount = rounded(amount or 0), rounded(additional_amount or 0)
 
 		return amount, additional_amount
-
-	def calculate_unclaimed_taxable_benefits(self):
-		# get total sum of benefits paid
-		total_benefits_paid = self.get_salary_slip_details(
-			self.payroll_period.start_date,
-			self.start_date,
-			parentfield="earnings",
-			is_tax_applicable=1,
-			is_flexible_benefit=1,
-		)
-
-		# get total benefits claimed
-		BenefitClaim = frappe.qb.DocType("Employee Benefit Claim")
-		total_benefits_claimed = (
-			frappe.qb.from_(BenefitClaim)
-			.select(Sum(BenefitClaim.claimed_amount))
-			.where(
-				(BenefitClaim.docstatus == 1)
-				& (BenefitClaim.employee == self.employee)
-				& (BenefitClaim.claim_date.between(self.payroll_period.start_date, self.end_date))
-			)
-		).run()
-		total_benefits_claimed = flt(total_benefits_claimed[0][0]) if total_benefits_claimed else 0
-
-		unclaimed_taxable_benefits = (
-			total_benefits_paid - total_benefits_claimed
-		) + self.current_taxable_earnings_for_payment_days.flexi_benefits
-		return unclaimed_taxable_benefits
 
 	def get_total_exemption_amount(self):
 		total_exemption_amount = 0
@@ -2852,12 +3103,12 @@ class SalarySlip(AccountsController):
 			status = self.get_status()
 		self.db_set("status", status)
 
-	def process_salary_structure(self, for_preview=0):
+	def process_salary_structure(self, for_preview=0, lwp_days_corrected=None):
 		"""Calculate salary after salary structure details have been updated"""
 		if self.payroll_frequency:
 			self.get_date_details()
 		self.pull_emp_details()
-		self.get_working_days_details(for_preview=for_preview)
+		self.get_working_days_details(for_preview=for_preview, lwp_days_corrected=lwp_days_corrected)
 		self.calculate_net_pay()
 
 	def pull_emp_details(self):
@@ -3030,6 +3281,54 @@ class SalarySlip(AccountsController):
 				)
 
 
+def get_benefits_details_parent(employee, payroll_period, salary_structure_assignment):
+	"""Where an employee's flexible-benefit allocation lives: their submitted
+	Employee Benefit Application for the payroll period, else (unless Payroll
+	Settings make the application mandatory) the Salary Structure Assignment."""
+	employee_benefit_application = frappe.db.get_value(
+		"Employee Benefit Application",
+		{"employee": employee, "payroll_period": payroll_period, "docstatus": 1},
+		"name",
+	)
+	if employee_benefit_application:
+		return employee_benefit_application, "Employee Benefit Application Detail"
+
+	if frappe.db.get_single_value("Payroll Settings", "mandatory_benefit_application"):
+		return None, None
+
+	return salary_structure_assignment, "Employee Benefit Detail"
+
+
+def verify_lwp_days_corrected(employee, start_date, end_date, lwp_days_corrected):
+	"""The LWP days an arrear preview adds back must equal what submitted Payroll
+	Corrections actually reversed for that slip period."""
+	PayrollCorrection = frappe.qb.DocType("Payroll Correction")
+	SalarySlip = frappe.qb.DocType("Salary Slip")
+	actual_days_reversed = (
+		frappe.qb.from_(PayrollCorrection)
+		.join(SalarySlip)
+		.on(PayrollCorrection.salary_slip_reference == SalarySlip.name)
+		.select(Sum(PayrollCorrection.days_to_reverse))
+		.where(
+			(PayrollCorrection.employee == employee)
+			& (PayrollCorrection.docstatus == 1)
+			& (SalarySlip.start_date == start_date)
+			& (SalarySlip.end_date == end_date)
+		)
+	).run()
+	actual_total = flt(actual_days_reversed[0][0]) if actual_days_reversed else 0.0
+
+	if flt(lwp_days_corrected) != actual_total:
+		frappe.throw(
+			_(
+				"LWP Days Reversed ({0}) does not match actual Payroll Corrections total ({1}) for employee {2} from {3} to {4}"
+			).format(lwp_days_corrected, actual_total, employee, start_date, end_date),
+			title=_("Invalid LWP Days Reversed"),
+		)
+
+	return True
+
+
 def unlink_ref_doc_from_salary_slip(doc, method=None):
 	"""Unlinks accrual Journal Entry from Salary Slips on cancellation"""
 	linked_ss = frappe.get_all(
@@ -3174,7 +3473,12 @@ def get_salary_component_data(component):
 			"do_not_include_in_total",
 			"is_tax_applicable",
 			"is_flexible_benefit",
+			"accrual_component",
 			"variable_based_on_taxable_salary",
+			"do_not_include_in_accounts",
+			"exempted_from_income_tax",
+			"deduct_full_tax_on_selected_payroll_date",
+			"round_to_the_nearest_integer",
 		),
 		as_dict=1,
 		cache=True,

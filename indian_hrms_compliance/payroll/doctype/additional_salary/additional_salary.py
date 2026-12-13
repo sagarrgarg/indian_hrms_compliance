@@ -10,6 +10,20 @@ from frappe.utils import comma_and, date_diff, flt, formatdate, get_link_to_form
 from indian_hrms_compliance.hr.utils import validate_active_employee
 
 
+# Documents that create their own Additional Salary on submit; they are the approval.
+APPROVAL_EXEMPT_SOURCES = (
+	"Arrear",
+	"Payroll Correction",
+	"Employee Benefit Claim",
+	"Employee Advance",
+	"Gratuity",
+	"Leave Encashment",
+	"Retention Bonus",
+	"Employee Incentive",
+	"Employee Referral",
+)
+
+
 class AdditionalSalary(Document):
 	def before_validate(self):
 		if self.payroll_date and self.is_recurring:
@@ -39,12 +53,18 @@ class AdditionalSalary(Document):
 			)
 
 	def _is_approval_exempt(self) -> bool:
-		"""Grants created by another system document (they carry ref_doctype) or a
-		controlled backfill skip the manual approval gate — the parent is the
-		control."""
-		return bool(self.get("ref_doctype")) or bool(
-			frappe.flags.get("ignore_additional_salary_approval")
-		)
+		"""Grants created by another system document or a controlled backfill skip
+		the manual approval gate — the parent document is the control. Only a real,
+		submitted parent of a known source doctype counts: a reference typed in by
+		hand (or set by a report) must not bypass approval."""
+		if frappe.flags.get("ignore_additional_salary_approval"):
+			return True
+		if self.get("ref_doctype") not in APPROVAL_EXEMPT_SOURCES or not self.get("ref_docname"):
+			return False
+		docstatus = frappe.db.get_value(self.ref_doctype, self.ref_docname, "docstatus")
+		if docstatus is None:
+			return False
+		return not frappe.get_meta(self.ref_doctype).is_submittable or docstatus == 1
 
 	def _set_default_approval_status(self):
 		"""Exempt grants are born Approved; user-created grants start Draft and must
@@ -84,9 +104,25 @@ class AdditionalSalary(Document):
 		self.validate_employee_referral()
 		self.validate_duplicate_additional_salary()
 		self.validate_tax_component_overwrite()
+		self.validate_accrual_component()
 
 		if flt(self.amount) < 0:
 			frappe.throw(_("Amount should not be less than zero"))
+
+	def validate_accrual_component(self):
+		# A manual payout of an accrual component (e.g. the year-end bonus) settles
+		# its accrued balance; the slip records it as a payout in the benefit ledger.
+		if self.ref_doctype or not frappe.get_cached_value(
+			"Salary Component", self.salary_component, "accrual_component"
+		):
+			return
+		frappe.msgprint(
+			_(
+				"{0} is an accrual component: this amount will be recorded as a payout in the Employee Benefit Ledger"
+			).format(frappe.bold(self.salary_component)),
+			title=_("Accrual Payout"),
+			indicator="orange",
+		)
 
 	def is_grace_days_only(self) -> bool:
 		"""A days-only grant: Grace Days with no Salary Component. Adds paid days
@@ -430,6 +466,8 @@ def get_additional_salaries(employee, start_date, end_date, component_type):
 			additional_sal.is_recurring,
 			overwrite_field,
 			additional_sal.deduct_full_tax_on_selected_payroll_date,
+			additional_sal.ref_doctype,
+			additional_sal.ref_docname,
 		)
 		.where(
 			(additional_sal.employee == employee)
