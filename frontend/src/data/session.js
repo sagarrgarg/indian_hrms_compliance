@@ -15,14 +15,11 @@ export function sessionUser() {
 
 function handleLogin(response) {
 	if (response.message === "Logged In") {
-		userResource.reload()
-		employeeResource.reload()
-
 		session.user = sessionUser()
-		// Reload once in: the page still carries the guest session's CSRF token, and
-		// any page rendered for the new session (another tab, the desk) makes the
-		// server expect a new one, failing every save here until a reload.
-		router.replace({ path: "/" }).then(() => window.location.reload())
+		// Load the app afresh: this page still carries the guest session's CSRF token, and
+		// any page rendered for the new session (another tab, the desk) makes the server
+		// expect a new one, failing every save here until a reload.
+		window.location.replace(router.resolve({ path: "/" }).href)
 	}
 }
 

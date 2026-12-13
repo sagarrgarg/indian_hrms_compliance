@@ -1121,29 +1121,40 @@ def upload_base64_file(content, filename, dt=None, dn=None, fieldname=None):
 	if content_type not in ALLOWED_MIMETYPES:
 		frappe.throw(_("You can only upload JPG, PNG, PDF, TXT or Microsoft documents."))
 
+	from pypdf.errors import PyPdfError
+
+	# a damaged or half-sent file gets a message the employee can act on, not a server error
+	unreadable = _("{0} could not be read. Upload it again, as a clear photo or PDF.").format(filename)
+
 	if content_type.startswith("image/jpeg"):
 		# transpose the image according to the orientation tag, and remove the orientation data
-		with Image.open(io.BytesIO(decoded_content)) as image:
-			transpose_img = ImageOps.exif_transpose(image)
-			# convert the image back to bytes
-			file_content = io.BytesIO()
-			transpose_img.save(file_content, format="JPEG")
-			file_content = file_content.getvalue()
+		try:
+			with Image.open(io.BytesIO(decoded_content)) as image:
+				transpose_img = ImageOps.exif_transpose(image)
+				# convert the image back to bytes
+				file_content = io.BytesIO()
+				transpose_img.save(file_content, format="JPEG")
+				file_content = file_content.getvalue()
+		except OSError:  # includes PIL.UnidentifiedImageError and truncated images
+			frappe.throw(unreadable, title=_("Unreadable File"))
 	else:
 		file_content = decoded_content
 
-	return frappe.get_doc(
-		{
-			"doctype": "File",
-			"attached_to_doctype": dt,
-			"attached_to_name": dn,
-			"attached_to_field": fieldname,
-			"folder": "Home",
-			"file_name": filename,
-			"content": file_content,
-			"is_private": 1,
-		}
-	).insert()
+	try:
+		return frappe.get_doc(
+			{
+				"doctype": "File",
+				"attached_to_doctype": dt,
+				"attached_to_name": dn,
+				"attached_to_field": fieldname,
+				"folder": "Home",
+				"file_name": filename,
+				"content": file_content,
+				"is_private": 1,
+			}
+		).insert()
+	except PyPdfError:  # Frappe reads a PDF to sanitise it
+		frappe.throw(unreadable, title=_("Unreadable File"))
 
 
 @frappe.whitelist()
