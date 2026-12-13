@@ -1195,7 +1195,7 @@
   {
    "fieldname": "ai_assistant_help",
    "fieldtype": "HTML",
-   "options": "<p class='text-muted'>Uses the AI Interface app to analyse this organisation's HR configuration against current Indian labour law, surfacing compliance gaps and employee-retention suggestions. Results are written below.</p>"
+   "options": "<p class='text-muted'>Uses a Frappe Flow AI model (set one up under Flow Provider / Flow Model) to analyse this organisation's HR configuration against current Indian labour law, surfacing compliance gaps and employee-retention suggestions. Results are written below.</p>"
   },
   {
    "fieldname": "run_ai_compliance_analysis",
@@ -1537,7 +1537,7 @@
  "idx": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-09-30 14:20:48.510731",
+ "modified": "2026-12-14 15:30:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HR Settings",

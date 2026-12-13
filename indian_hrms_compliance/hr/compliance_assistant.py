@@ -7,7 +7,8 @@ Two operator actions:
   * apply_indian_statutory_defaults — re-applies the app's India-law-aligned
     defaults (statutory HR Settings, States/PT slabs, notification templates) by
     re-running the idempotent seeders.
-  * run_ai_compliance_analysis — asks the AI Interface app to review the current
+  * run_ai_compliance_analysis — asks a Frappe Flow model (Frappe v16.65+: Flow
+    Provider holds the API key, Flow Model names the model) to review the current
     HR configuration against Indian labour law and suggest retention measures,
     writing the result into HR Settings.ai_remarks / last_ran.
 """
@@ -26,10 +27,16 @@ STATUTORY_SEEDERS = (
 	("Labour Code defaults", "indian_hrms_compliance.patches.v15_0.seed_labour_code_defaults"),
 	("Exit & Gratuity defaults", "indian_hrms_compliance.patches.v15_0.seed_exit_settlement_defaults"),
 	("Statutory return defaults", "indian_hrms_compliance.patches.v15_0.seed_phase6b2_defaults"),
-	("Compliance calendar defaults", "indian_hrms_compliance.patches.v15_0.seed_compliance_calendar_defaults"),
+	(
+		"Compliance calendar defaults",
+		"indian_hrms_compliance.patches.v15_0.seed_compliance_calendar_defaults",
+	),
 	("General HR Settings defaults", "indian_hrms_compliance.patches.v15_0.seed_hr_settings_defaults"),
 	("Indian States & PT slabs", "indian_hrms_compliance.patches.v15_0.seed_indian_states"),
-	("Default notification templates", "indian_hrms_compliance.patches.v15_0.update_leave_notification_templates"),
+	(
+		"Default notification templates",
+		"indian_hrms_compliance.patches.v15_0.update_leave_notification_templates",
+	),
 )
 
 
@@ -90,29 +97,62 @@ def apply_recommended_policy_settings():
 
 @frappe.whitelist()
 def run_ai_compliance_analysis():
-	"""Ask the AI Interface app to review HR compliance + retention.
+	"""Ask a Frappe Flow model to review HR compliance + retention.
 
 	Writes the response to HR Settings.ai_remarks and stamps last_ran.
 	"""
 	frappe.only_for(("HR Manager", "System Manager"))
 
-	if "ai_interface" not in frappe.get_installed_apps():
-		frappe.throw(_("The AI Interface app is not installed on this site."))
-
-	from ai_interface.services.ai_client import call_ai
-
-	prompt = _build_analysis_prompt()
-	response = call_ai(
-		prompt=prompt,
-		calling_app="indian_hrms_compliance",
-		function_type="Generation",
-		sync=True,
-	)
+	response = _ask_flow_model(_build_analysis_prompt())
 
 	ran_at = now()
 	frappe.db.set_single_value("HR Settings", {"ai_remarks": response, "last_ran": ran_at})
 	frappe.db.commit()
 	return {"last_ran": ran_at}
+
+
+def _flow_model() -> str:
+	"""The Flow Model to use: Frappe Flow's own Assistant agent's model, else the first enabled chat model."""
+	if not frappe.db.exists("DocType", "Flow Model"):
+		frappe.throw(
+			_("AI analysis needs Frappe Flow (Frappe v16.65 or later) with a Flow Provider and a Flow Model.")
+		)
+	model = None
+	if frappe.db.exists("DocType", "Flow Agent"):
+		model = frappe.db.get_value(
+			"Flow Agent", {"title": ["in", ["Assistant", "frappe/Assistant"]]}, "model"
+		)
+	if model and frappe.db.get_value("Flow Model", model, "enabled"):
+		return model
+	model = frappe.db.get_value("Flow Model", {"enabled": 1, "embedding": 0}, "name", order_by="creation asc")
+	if not model:
+		frappe.throw(_("No AI model is set up: add a Flow Provider with an API key and enable a Flow Model."))
+	return model
+
+
+def _ask_flow_model(prompt: str) -> str:
+	"""One synchronous completion on a Flow Model, through LiteLLM (as Frappe Flow reaches every vendor)."""
+	import litellm
+
+	from frappe.flow.lib.model import litellm_route, model_config
+
+	# The caller is already limited to HR Manager / System Manager, who may not hold Flow Model read access.
+	config = model_config(_flow_model(), check_permission=False)
+	model_id, api_base = litellm_route(config["model"], config.get("api_base"))
+	kwargs = {
+		**(config.get("model_params") or {}),
+		"model": model_id,
+		"api_key": config.get("api_key"),
+		"messages": [{"role": "user", "content": prompt}],
+		"timeout": 180,
+	}
+	if api_base:
+		kwargs["api_base"] = api_base
+	try:
+		response = litellm.completion(**kwargs)
+	except Exception as e:
+		frappe.throw(_("The AI model could not answer: {0}").format(str(e)[:300] or type(e).__name__))
+	return response.choices[0].message.content or ""
 
 
 def _build_analysis_prompt() -> str:
