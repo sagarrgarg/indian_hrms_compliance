@@ -1,0 +1,104 @@
+<div class="print-format-body">
+<div>
+{% with %}<div style="height:20px"></div>{% endwith %}
+</div>
+<div>
+{% with %}<div style="text-align:right">
+<span>{{ frappe.utils.global_date_format(doc.offer_date,format='long') }}</span>
+
+</div>{% endwith %}
+{% with %}<div style="height:30px"></div>{% endwith %}
+{% with %}<div style="text-align:center;font-weight:700;font-size:16px">JOB OFFER LETTER</div>{% endwith %}
+{% with %}<div style="height:20px"></div>{% endwith %}
+</div>
+<div style="padding:0px 0px 0px 0px">
+{% with %}<div style="text-align:justify">
+<p>Dear {{doc.applicant_name}},</p>
+<p>We are pleased to offer you employment with {{ doc.company }} in the position of <b>{{ doc.designation }}</b>{% if doc.date_of_joining %}, with joining date of {{ frappe.utils.global_date_format(doc.date_of_joining,format="medium") }}{% endif %}. This letter sets out the terms and conditions of our offer in full.</p>
+
+</div>{% endwith %}
+</div>
+<div style="margin:10px 0px 0px 0px">
+{% with %}<div style="font-weight:700;font-size:14px;margin:10px 0px">COMPENSATION</div>{% endwith %}
+{% with %}{% if doc.get('ctc_breakup') %}<div style="margin-bottom:10px"><table style="width:100%;border-collapse:collapse;"><thead><tr style="border-bottom:1px solid #1f272e;background:#f4f5f6;"><th style="text-align:left;padding:6px 4px;">{{ _("Fixed Components") }}</th><th style="text-align:right;padding:6px 4px;">{{ _("Per Cycle") }}</th><th style="text-align:right;padding:6px 4px;">{{ _("Yearly") }}</th></tr></thead><tbody>{% for row in doc.get('ctc_breakup') %}<tr style="border-bottom:1px solid #e2e6e9;{% if row.get('is_summary') %}font-weight:700;{% endif %}"><td style="text-align:left;padding:6px 4px;">{{ row.get('fixed_components') or '' }}</td><td style="text-align:right;padding:6px 4px;">{{ frappe.utils.fmt_money(row.get('per_cycle') or 0, currency=row.get('currency') or doc.currency) }}</td><td style="text-align:right;padding:6px 4px;">{{ frappe.utils.fmt_money(row.get('yearly') or 0, currency=row.get('currency') or doc.currency) }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}{% endwith %}
+</div>
+<div style="margin:10px 0px 0px 0px">
+{% with %}<div style="font-weight:700;font-size:14px;margin:10px 0px">LEAVE AND HOLIDAYS</div>{% endwith %}
+{% with %}<div style="text-align:justify">
+{%- set ns = namespace(total_paid_leaves=0) -%}
+{%- for row in doc.leave_allocations %}
+      {%- set ns.total_paid_leaves = ns.total_paid_leaves + (row.annual_allocation or 0) %}
+{%- endfor %}
+{%- if doc.leave_allocations or doc.total_public_holidays or doc.weekly_off_days %}
+
+
+{%- if doc.weekly_off_days or doc.total_public_holidays %}
+<p>{% if doc.weekly_off_days %}Your weekly off will fall on {{ " and ".join(doc.weekly_off_days.rsplit(", ", 1)) }}.{% endif %}{% if doc.total_public_holidays %} You will also be entitled to {{ doc.total_public_holidays }} public holidays in each calendar year.{% endif %}</p>
+{%- endif %}
+{%- if doc.leave_allocations %}
+<p>You will be entitled to a total of {{ns.total_paid_leaves}} leaves in each calendar year, in accordance with the Company's leave policy. The breakdown of leaves is as follows</p>
+{%- endif %}
+{%- endif -%}
+
+</div>{% endwith %}
+{% with %}{% if doc.get('leave_allocations') %}<div><table style="width:100%;border-collapse:collapse;"><thead><tr style="border-bottom:1px solid #1f272e;background:#f4f5f6;"><th style="text-align:left;padding:6px 4px;">{{ _("Leave Type") }}</th><th style="text-align:right;padding:6px 4px;">{{ _("Annual Allocation") }}</th></tr></thead><tbody>{% for row in doc.get('leave_allocations') %}<tr style="border-bottom:1px solid #e2e6e9;{% if row.get('is_summary') %}font-weight:700;{% endif %}"><td style="text-align:left;padding:6px 4px;">{{ row.get('leave_type') or '' }}</td><td style="text-align:right;padding:6px 4px;">{{ '%g' % (row.get('annual_allocation') or 0) }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}{% endwith %}
+{% with %}<div style="color:#808080; font-size:12px; text-align:justify">
+{%- if doc.leave_allocations %}
+<p>Allocation of leaves will be pro-rated for employees joining mid year</p>
+{%- endif %}
+
+
+</div>{% endwith %}
+</div>
+{% if (doc.department or doc.branch or doc.reports_to or doc.employment_type or doc.working_hours or doc.probation_period_days or doc.notice_number_of_days) %}<div style="margin:10px 0px 0px 0px">
+{% with %}<div style="font-weight:700;font-size:14px;margin:10px 0px">TERMS OF EMPLOYMENT</div>{% endwith %}
+{% with %}<div style="text-align:justify">
+{%- macro num(v) -%}{{ v|int if v == v|int else v }}{%- endmacro -%}
+{%- set department = frappe.db.get_value("Department", doc.department, "department_name") if doc.department else None -%}
+{%- set manager = frappe.db.get_value("Employee", doc.reports_to, "employee_name") if doc.reports_to else None -%}
+{%- if department or doc.branch or manager or doc.employment_type or doc.working_hours %}
+<p>{% if department %}You will be part of the {{ department }} department.{% endif %}{% if doc.branch %} Your place of work will be {{ doc.branch }}.{% endif %}{% if manager %} You will report to {{ manager }}.{% endif %}{% if doc.employment_type %} Your employment type will be {{ doc.employment_type }}.{% endif %}{% if doc.working_hours %} Your working hours will be {{ num(doc.working_hours) }} hours per day.{% endif %}</p>
+{%- endif %}
+{%- if doc.probation_period_days %}
+<p>You will be on probation for the first {{ doc.probation_period_days }} days of your employment. {% if doc.notice_period_during_probation %}During probation, either party may end the employment by giving {{ doc.notice_period_during_probation }} days' notice.{% else %}During probation, either party may end the employment without notice.{% endif %}{% if doc.notice_number_of_days %} After confirmation, the notice period will be {{ doc.notice_number_of_days }} days.{% endif %}</p>
+{%- elif doc.notice_number_of_days %}
+<p>Either party may end the employment by giving {{ doc.notice_number_of_days }} days' notice.</p>
+{%- endif %}
+
+</div>{% endwith %}
+</div>{% endif %}
+<div style="margin:10px 0px 0px 0px">
+{% with %}<div style="font-weight:700;font-size:14px;margin:10px 0px">EMPLOYMENT POLICIES</div>{% endwith %}
+{% with %}<div style="text-align:justify">
+<p>Your employment will be governed by the policies, rules and procedures of the Company, as amended from time to time. These will be made available to you upon joining, and you will be required to comply with them throughout your employment.</p>
+<p>This offer is made subject to the satisfactory verification of your credentials, references and background, to your submission of the documents we request, and to your furnishing proof of your eligibility to work in the country of employment. We will share the list of documents required before your date of joining.</p>
+
+</div>{% endwith %}
+</div>
+{% if (doc.terms and doc.terms.replace('<div class="ql-editor read-mode">', '').replace('</div>', '').replace('<p><br></p>', '').strip()) %}<div style="margin:10px 0px 0px 0px">
+{% with %}{% if (doc.terms and doc.terms.replace('<div class="ql-editor read-mode">', '').replace('</div>', '').replace('<p><br></p>', '').strip()) %}<div style="font-weight:700;font-size:14px;margin:10px 0px">ADDITIONAL TERMS</div>{% endif %}{% endwith %}
+{% with %}{% if doc.terms %}<div>{{ doc.terms }}</div>{% endif %}{% endwith %}
+</div>{% endif %}
+<div style="margin:10px 0px 0px 0px">
+{% with %}<div style="font-weight:700;font-size:14px;margin:10px 0px">ACCEPTANCE</div>{% endwith %}
+{% with %}<div style="text-align:justify">
+{%- if doc.offer_valid_till %}
+<p>This offer will remain open until <b>{{ frappe.utils.global_date_format(doc.offer_valid_till, format="medium") }}</b>. Please confirm your acceptance in writing on or before that date. If we do not receive your acceptance by then, this offer will lapse.</p>
+{%- else %}
+<p>Please confirm your acceptance of this offer in writing.</p>
+{%- endif %}
+<p>We look forward to welcoming you to {{ doc.company }}.</p>
+
+</div>{% endwith %}
+{% with %}<div style="height:30px"></div>{% endwith %}
+{% with %}<div style="text-align:justify">
+<p>Sincerely,</p>
+</div>{% endwith %}
+{% with %}<div style="height:10px"></div>{% endwith %}
+{% with %}{% if doc.signature %}<div><img src="{{ doc.signature }}" style="width:59px;max-width:100%"></div>{% endif %}{% endwith %}
+{% with %}<div style="text-align:justify">
+<p>{{doc.owner}},<br>{{ doc.company }}</p>
+
+</div>{% endwith %}
+</div>
+</div>

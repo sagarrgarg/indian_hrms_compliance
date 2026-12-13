@@ -2696,7 +2696,7 @@ def get_my_exit_documents() -> dict:
 				"date": row.appointment_date,
 				"print_url": (
 					f"/printview?doctype=Appointment%20Letter&name={frappe.utils.quote(row.name)}"
-					"&format=Standard%20Appointment%20Letter&trigger_print=1"
+					"&format=Employee%20Letter&trigger_print=1"
 				),
 			}
 		)

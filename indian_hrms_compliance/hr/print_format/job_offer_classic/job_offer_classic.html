@@ -1,0 +1,141 @@
+<div class="print-format-body">
+<div>
+{% with %}<div style="height:20px"></div>{% endwith %}
+</div>
+<div>
+{% with %}<div style="text-align:center;font-weight:700;font-size:20px;letter-spacing:0.12em;margin-bottom:18px">JOB OFFER LETTER</div>{% endwith %}
+{% with %}<div style="border-bottom:1px solid #d5dae0;margin:10px 0 14px;border-bottom:2px solid #1f272e"></div>{% endwith %}
+</div>
+<div>
+{% with %}<div>
+<span>{{ frappe.utils.global_date_format(doc.offer_date,format='long') }}</span>
+
+</div>{% endwith %}
+{% with %}<div style="margin:20px 0px 20px 0px; text-align:justify; font-weight:700">
+Subject: Offer of Employment - {{ doc.designation }}
+
+</div>{% endwith %}
+{% with %}<div style="text-align:justify">
+<p>Dear {{ doc.applicant_name }},</p>
+<p>Further to our recent discussions, we are pleased to offer you employment with {{ doc.company }} in the position of <b>{{ doc.designation }}</b>. This letter sets out the principal terms and conditions of our offer.</p>
+
+</div>{% endwith %}
+</div>
+<div>
+{% with %}<div style="font-size:15px;font-weight:700;margin:10px 0px">
+1. Position and Reporting
+</div>{% endwith %}
+{% with %}<div style="text-align:justify">
+{%- set department = frappe.db.get_value("Department", doc.department, "department_name") if doc.department else None -%}
+{%- set manager = frappe.db.get_value("Employee", doc.reports_to, "employee_name") if doc.reports_to else None -%}
+<p>You will be employed as {{ doc.designation }}{% if department %} in the {{ department }} department{% endif %}{% if doc.branch %}, based at {{ doc.branch }}{% endif %}.{% if manager %} You will report to {{ manager }}.{% endif %}{% if doc.employment_type %} Your engagement will be on a {{ doc.employment_type|lower }} basis.{% endif %}{% if doc.date_of_joining %} Your employment will commence on {{ frappe.utils.global_date_format(doc.date_of_joining, format="medium") }}.{% endif %}</p>
+
+</div>{% endwith %}
+</div>
+{% if (doc.ctc) %}<div>
+{% with %}<div style="font-size:15px;font-weight:700;margin:10px 0px">
+2. Compensation
+</div>{% endwith %}
+{% with %}<div style="text-align:justify">
+{%- set frequency = (frappe.db.get_value("Salary Structure", doc.salary_structure, "payroll_frequency") or "monthly")|lower if doc.salary_structure else "monthly" -%}
+{%- macro money(v) -%}{{ frappe.utils.fmt_money(v or 0, currency=doc.currency) }}{%- endmacro -%}
+{%- set last_row = doc.ctc_breakup[-1] if doc.ctc_breakup else None -%}
+{%- set take_home = last_row.per_cycle if last_row and last_row.is_summary else None -%}
+<p>Your total cost to company will be <b>{{ money(doc.ctc) }}</b> per annum.{% if take_home %} Your estimated {{ frequency }} take-home, before the deduction of income tax, will be {{ money(take_home) }}.{% endif %}</p>
+{%- if doc.variable %}
+<p>In addition, a variable component of {{ money(doc.variable) }} per annum will be payable, subject to your performance and that of the Company.</p>
+{%- endif %}
+<p>Your remuneration will be subject to all deductions required under applicable law, and will be reviewed in accordance with the Company's compensation practices.</p>
+
+</div>{% endwith %}
+</div>{% endif %}
+<div>
+{% with %}<div style="font-size:15px;font-weight:700;margin:10px 0px">
+{{ 3 if doc.ctc else 2 }}. Tenure and Notice
+</div>{% endwith %}
+{% with %}<div style="text-align:justify">
+{%- if doc.probation_period_days %}
+<p>You will serve a probationary period of {{ doc.probation_period_days }} days from your date of joining.{% if doc.notice_period_during_probation %} During probation, either party may terminate the employment by giving {{ doc.notice_period_during_probation }} days of written notice.{% else %} No notice period is required during probation.{% endif %}{% if doc.notice_number_of_days %} Upon confirmation of your employment, the notice period will be {{ doc.notice_number_of_days }} days by either party.{% endif %}</p>
+{%- elif doc.notice_number_of_days %}
+<p>Either party may terminate the employment by giving {{ doc.notice_number_of_days }} days of written notice.</p>
+{%- else %}
+<p>The notice period will be governed by the Company's policies.</p>
+{%- endif %}
+
+</div>{% endwith %}
+</div>
+<div>
+{% with %}<div style="font-size:15px;font-weight:700;margin:10px 0px">
+{{ 4 if doc.ctc else 3 }}. Working Hours, Leave and Holidays
+</div>{% endwith %}
+{% with %}<div style="text-align:justify">
+{%- macro num(v) -%}{{ v|int if v == v|int else v }}{%- endmacro -%}
+{%- if doc.working_hours or doc.weekly_off_days or doc.total_public_holidays %}
+<p>{% if doc.working_hours %}Your normal working day will be {{ num(doc.working_hours) }} hours.{% endif %}{% if doc.weekly_off_days %} Your weekly off will fall on {{ " and ".join(doc.weekly_off_days.rsplit(", ", 1)) }}.{% endif %}{% if doc.total_public_holidays %} You will be entitled to {{ doc.total_public_holidays }} public holidays in each calendar year.{% endif %}</p>
+{%- endif %}
+{%- if doc.leave_allocations %}
+<p>You will be entitled to {% for row in doc.leave_allocations %}{{ num(row.annual_allocation) }} days of {{ row.leave_type }}{% if loop.revindex == 2 %} and {% elif not loop.last %}, {% endif %}{% endfor %} per annum, without deduction of pay, in accordance with the Company's leave policy. Leave entitlement in your first year will be calculated on a pro-rata basis from your date of joining.</p>
+{%- else %}
+<p>You will be entitled to paid leave in accordance with the Company's leave policy as applicable to your position and location.</p>
+{%- endif %}
+
+</div>{% endwith %}
+</div>
+<div>
+{% with %}<div style="font-size:15px;font-weight:700;margin:10px 0px">
+{{ 5 if doc.ctc else 4 }}. Employment Policies
+</div>{% endwith %}
+{% with %}<div style="text-align:justify">
+<p>Your employment will be governed by the policies, rules and procedures of the Company, as amended from time to time. These will be made available to you upon joining, and you will be required to comply with them throughout your employment.</p>
+<p>This offer is made subject to the satisfactory verification of your credentials, references and background, to your submission of the documents we request, and to your furnishing proof of your eligibility to work in the country of employment. We will share the list of documents required before your date of joining.</p>
+
+</div>{% endwith %}
+</div>
+{% if (doc.terms and doc.terms.replace('<div class="ql-editor read-mode">', '').replace('</div>', '').replace('<p><br></p>', '').strip()) %}<div>
+{% with %}<div style="font-size:15px;font-weight:700;margin:10px 0px">
+{{ (6 if doc.ctc else 5) }}. Additional Terms and Conditions
+</div>{% endwith %}
+{% with %}{% if doc.terms %}<div style="text-align:justify">{{ doc.terms }}</div>{% endif %}{% endwith %}
+</div>{% endif %}
+<div>
+{% with %}<div style="font-size:15px;font-weight:700;margin:10px 0px">
+{{ (6 if doc.ctc else 5) + (1 if (doc.terms and doc.terms.replace('<div class="ql-editor read-mode">', '').replace('</div>', '').replace('<p><br></p>', '').strip()) else 0) }}. Acceptance
+</div>{% endwith %}
+{% with %}<div style="text-align:justify">
+{%- if doc.offer_valid_till %}
+<p>This offer will remain open until <b>{{ frappe.utils.global_date_format(doc.offer_valid_till, format="medium") }}</b>. Please confirm your acceptance by signing and returning a copy of this letter on or before that date. If we do not receive your acceptance by then, this offer will lapse.</p>
+{%- else %}
+<p>Please confirm your acceptance by signing and returning a copy of this letter.</p>
+{%- endif %}
+<p>We look forward to welcoming you to {{ doc.company }}.</p>
+
+</div>{% endwith %}
+{% with %}<div style="height:30px"></div>{% endwith %}
+{% with %}<div style="text-align:justify">
+<p>Sincerely,</p>
+</div>{% endwith %}
+{% with %}{% if doc.signature %}<div><img src="{{ doc.signature }}" style="width:69px;max-width:100%"></div>{% endif %}{% endwith %}
+{% with %}<div style="text-align:justify">
+{%- set signatory = frappe.db.get_value("Employee", {"user_id": doc.owner}, "employee_name") or frappe.get_fullname(doc.owner) -%}
+<p>{{ signatory }}<br>{{ doc.company }}</p>
+
+</div>{% endwith %}
+</div>
+<div style="page-break-inside:avoid">
+{% with %}<div style="border-bottom:1px solid #d5dae0;margin:18px 0 12px;border-bottom-color:#d5dae0"></div>{% endwith %}
+{% with %}<div style="font-weight:700;font-size:15px;margin:10px 0px">Declaration of Acceptance</div>{% endwith %}
+{% with %}<div style="text-align:justify">
+<p>I have read and understood the terms and conditions set out in this letter, and I accept the offer of employment on the terms stated.</p>
+
+</div>{% endwith %}
+</div>
+<div style="page-break-inside:avoid">
+<table style="width:100%;border-collapse:collapse;"><tr><td style="vertical-align:top;width:50%;">{% with %}<div style="height:40px"></div>{% endwith %}
+{% with %}<div style="border-bottom:1px solid #d5dae0;margin:0 0 4px;border-bottom-color:#1f272e"></div>{% endwith %}
+{% with %}<div style="font-size:12px;color:#6b7681">Signature</div>{% endwith %}
+{% with %}<div style="height:8px"></div>{% endwith %}
+{% with %}{% if doc.applicant_name %}<div style="color:#6b7681">{{ doc.get_formatted('applicant_name') }}</div>{% endif %}{% endwith %}</td><td style="vertical-align:top;width:50%;">{% with %}<div style="height:40px"></div>{% endwith %}
+{% with %}<div style="border-bottom:1px solid #d5dae0;margin:0 0 4px;border-bottom-color:#1f272e"></div>{% endwith %}
+{% with %}<div style="font-size:12px;color:#6b7681">Date</div>{% endwith %}</td></tr></table>
+</div>
+</div>

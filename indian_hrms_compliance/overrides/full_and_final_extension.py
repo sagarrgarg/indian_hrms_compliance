@@ -538,7 +538,6 @@ def generate_exit_letters_from_fnf(fnf_name):
 		doc = frappe.get_doc(
 			{
 				"doctype": "Appointment Letter",
-				"job_applicant": "",  # exit letters bypass this — pattern from Probation Review
 				"applicant_name": employee_name,
 				"appointment_date": fnf.relieving_date,
 				"company": fnf.company,

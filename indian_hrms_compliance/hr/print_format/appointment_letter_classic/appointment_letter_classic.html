@@ -1,0 +1,91 @@
+<div class="print-format-body">
+<div>
+{% with %}<div style="height:20px"></div>{% endwith %}
+</div>
+<div>
+{% with %}<div style="text-align:center;font-weight:700;font-size:20px;letter-spacing:0.12em;margin-bottom:18px">LETTER OF APPOINTMENT</div>{% endwith %}
+{% with %}<div style="border-bottom:1px solid #d5dae0;margin:10px 0 14px;border-bottom:2px solid #1f272e"></div>{% endwith %}
+</div>
+<div>
+{% with %}<div>
+<p style="text-align:right;">{{ frappe.utils.global_date_format(doc.letter_date or doc.creation, format='long') }}</p>
+<p style="margin-top:16px;">To,<br><b>{{ doc.applicant_name }}</b>{% for line in (doc.address or "").splitlines() %}<br>{{ line|e }}{% endfor %}{% if doc.employee %}<br>Employee ID: {{ doc.employee }}{% endif %}</p>
+
+</div>{% endwith %}
+{% with %}<div style="margin:20px 0px 20px 0px; text-align:justify; font-weight:700">
+{%- set offer = frappe.get_cached_doc("Job Offer", doc.job_offer) if doc.job_offer else {} -%}
+Subject: Letter of Appointment{% if offer.designation %} - {{ offer.designation }}{% endif %}
+
+</div>{% endwith %}
+{% with %}<div style="text-align:justify">
+<p>Dear {{ doc.applicant_name }},</p>
+</div>{% endwith %}
+</div>
+<div>
+{% with %}<div style="text-align:justify">
+{{ doc.letter_body }}
+</div>{% endwith %}
+</div>
+<div>
+{% with %}<div>
+{%- set offer = frappe.get_cached_doc("Job Offer", doc.job_offer) if doc.job_offer else {} -%}
+{%- macro money(v) -%}{{ frappe.utils.fmt_money(v or 0, currency=offer.currency) }}{%- endmacro -%}
+{%- set frequency = (frappe.db.get_value("Salary Structure", offer.salary_structure, "payroll_frequency") or "Monthly") if offer.salary_structure else "Monthly" -%}
+{%- if offer.ctc_breakup %}
+<div style="margin-top:20px;page-break-inside:avoid;">
+<p style="text-align:center;font-size:13px;font-weight:700;letter-spacing:0.08em;">ANNEXURE A - REMUNERATION</p>
+<p>Total cost to company: {{ money(offer.ctc) }} per annum</p>
+<table style="width:100%;border-collapse:collapse;margin-top:10px;">
+<thead><tr style="border-bottom:1px solid #1f272e;"><th style="text-align:left;padding:6px 4px;">Component</th><th style="text-align:right;padding:6px 4px;">{{ frequency }}</th><th style="text-align:right;padding:6px 4px;">Annual</th></tr></thead>
+<tbody>
+{%- for row in offer.ctc_breakup %}
+<tr style="border-bottom:1px solid #d5dae0;{% if row.is_summary %}font-weight:700;{% endif %}"><td style="padding:6px 4px;">{{ row.fixed_components }}</td><td style="text-align:right;padding:6px 4px;">{{ money(row.per_cycle) }}</td><td style="text-align:right;padding:6px 4px;">{{ money(row.yearly) }}</td></tr>
+{%- endfor %}
+</tbody></table>
+<p style="color:#6b7681;font-size:12px;margin-top:10px;">Income tax is deducted as per applicable law and is not shown above.</p>
+</div>
+{%- endif %}
+
+</div>{% endwith %}
+</div>
+<div style="page-break-inside:avoid">
+{% with %}<div style="font-size:15px;font-weight:700;margin:10px 0px">
+Acceptance
+</div>{% endwith %}
+{% with %}<div style="text-align:justify">
+<p>Please sign and return the duplicate copy of this letter as a token of your acceptance of these terms.</p>
+<p>We welcome you to {{ doc.company }} and wish you a rewarding career with us.</p>
+
+</div>{% endwith %}
+</div>
+<div>
+{% with %}<div style="height:30px"></div>{% endwith %}
+{% with %}<div style="text-align:justify">
+<p>For {{ doc.company }},</p>
+
+</div>{% endwith %}
+{% with %}{% if doc.signature %}<div><img src="{{ doc.signature }}" style="width:69px;max-width:100%"></div>{% endif %}{% endwith %}
+{% with %}<div style="text-align:justify">
+{%- set signatory = frappe.db.get_value("Employee", {"user_id": doc.owner}, "employee_name") or frappe.get_fullname(doc.owner) -%}
+<p>{{ signatory }}<br>{{ doc.company }}</p>
+
+</div>{% endwith %}
+</div>
+<div style="page-break-inside:avoid">
+{% with %}<div style="border-bottom:1px solid #d5dae0;margin:18px 0 12px;border-bottom-color:#d5dae0"></div>{% endwith %}
+{% with %}<div style="font-weight:700;margin:10px 0px">Declaration of Acceptance</div>{% endwith %}
+{% with %}<div style="text-align:justify">
+<p>I, {{ doc.applicant_name }}, have read and understood the terms and conditions of this letter of appointment, and I agree to be bound by them.</p>
+
+</div>{% endwith %}
+{% with %}<div style="height:40px"></div>{% endwith %}
+{% with %}<div style="border-bottom:1px solid #d5dae0;margin:0 0 4px;border-bottom-color:#1f272e"></div>{% endwith %}
+{% with %}<div style="color:#6b7681">
+<p>{{ doc.applicant_name }}</p>
+
+</div>{% endwith %}
+{% with %}<div style="height:30px"></div>{% endwith %}
+{% with %}<div style="border-bottom:1px solid #d5dae0;margin:0 0 4px;border-bottom-color:#1f272e"></div>{% endwith %}
+{% with %}<div style="color:#6b7681">Date and Place</div>{% endwith %}
+</div>
+</div>

@@ -2,8 +2,8 @@
 # See license.txt
 
 # import frappe
-from frappe.tests.utils import FrappeTestCase
+from indian_hrms_compliance.tests.utils import HRMSTestSuite
 
 
-class TestJobOfferTermTemplate(FrappeTestCase):
+class TestJobOfferTermTemplate(HRMSTestSuite):
 	pass

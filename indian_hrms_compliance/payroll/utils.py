@@ -124,3 +124,91 @@ def cancel_linked_additional_salaries(ref_doctype: str, ref_docname: str) -> Non
 				title=_("Already Paid"),
 			)
 		frappe.get_doc("Additional Salary", name).cancel()
+
+
+# CTC solver (Frappe HR v16): find the base that yields a target annual CTC, for a
+# Job Offer made out as a CTC figure. `assignment` is an unsaved Salary Structure
+# Assignment; calculate_ctc_and_gross() is the single source of the CTC maths.
+BASE_PRECISION = 2
+CTC_SOLVER_TOLERANCE = 0.01
+CTC_SOLVER_BRACKET_EXPANSIONS = 20
+CTC_SOLVER_MAX_ITERATIONS = 60
+
+
+def solve_base_for_ctc(
+	assignment, target_ctc: float, tolerance: float = CTC_SOLVER_TOLERANCE
+) -> tuple[float, float]:
+	from frappe.utils import flt
+
+	from indian_hrms_compliance.payroll.doctype.salary_structure_assignment.salary_structure_assignment import (
+		PERIODS_PER_YEAR,
+	)
+
+	target_ctc = flt(target_ctc)
+	if target_ctc <= 0:
+		return 0.0, 0.0
+
+	def ctc_at(base: float) -> float:
+		assignment.base = flt(base, BASE_PRECISION)
+		assignment.calculate_ctc_and_gross()
+		return flt(assignment.ctc)
+
+	frequency = frappe.get_cached_value("Salary Structure", assignment.salary_structure, "payroll_frequency")
+	scale = target_ctc / PERIODS_PER_YEAR.get(frequency, 12)
+
+	low_probe, high_probe = scale / 2, scale
+	low_ctc, high_ctc = ctc_at(low_probe), ctc_at(high_probe)
+	if high_ctc > low_ctc:
+		solved = _solve_on_line(ctc_at, target_ctc, (low_probe, low_ctc), (high_probe, high_ctc), tolerance)
+		return solved or _bisect_base_for_ctc(ctc_at, target_ctc, scale, tolerance)
+
+	base, achieved = _bisect_base_for_ctc(ctc_at, target_ctc, scale, tolerance)
+	if abs(achieved - high_ctc) <= tolerance:
+		base = flt(low_probe, BASE_PRECISION)
+		return base, ctc_at(base)
+
+	solved = _solve_on_line(ctc_at, target_ctc, (base / 2, ctc_at(base / 2)), (base, achieved), tolerance)
+	return solved or (base, ctc_at(base))
+
+
+def _solve_on_line(ctc_at, target_ctc: float, low: tuple, high: tuple, tolerance: float):
+	from frappe.utils import flt
+
+	(low_base, low_ctc), (high_base, high_ctc) = low, high
+	slope = (high_ctc - low_ctc) / (high_base - low_base)
+	if slope <= 0:
+		return None
+
+	candidate = flt(low_base + (target_ctc - low_ctc) / slope, BASE_PRECISION)
+	if candidate < 0:
+		return None
+
+	achieved = ctc_at(candidate)
+	if abs(achieved - target_ctc) <= tolerance:
+		return candidate, achieved
+
+
+def _bisect_base_for_ctc(ctc_at, target_ctc: float, scale: float, tolerance: float) -> tuple[float, float]:
+	from frappe.utils import flt
+
+	low, high = 0.0, scale or 1.0
+
+	for _expansion in range(CTC_SOLVER_BRACKET_EXPANSIONS):
+		if ctc_at(high) >= target_ctc:
+			break
+		low, high = high, high * 2
+	else:
+		base = flt(high, BASE_PRECISION)
+		return base, ctc_at(base)
+
+	for _iteration in range(CTC_SOLVER_MAX_ITERATIONS):
+		if high - low <= tolerance:
+			break
+		mid = (low + high) / 2
+		if ctc_at(mid) < target_ctc:
+			low = mid
+		else:
+			high = mid
+
+	base = flt(high, BASE_PRECISION)
+	return base, ctc_at(base)

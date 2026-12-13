@@ -1,0 +1,32 @@
+{%- set emp = frappe.db.get_value("Employee", doc.employee, ["employee_name", "designation", "department", "branch"], as_dict=True) if doc.employee else None -%}
+{%- set certificate = doc.letter_type in ("Experience Letter", "Service Certificate") -%}
+<div style="font-size: 13px; line-height: 1.6;">
+	<table style="width: 100%; margin-bottom: 18px;">
+		<tr>
+			<td><b>{{ _("Ref") }}:</b> {{ doc.name }}</td>
+			<td style="text-align: right;"><b>{{ _("Date") }}:</b> {{ frappe.utils.formatdate(doc.letter_date or doc.appointment_date) }}</td>
+		</tr>
+	</table>
+
+	{% if doc.letter_type and doc.letter_type != "Appointment" %}
+	<div style="text-align: center; margin-bottom: 18px; letter-spacing: 0.08em;"><b>{{ _(doc.letter_type)|upper }}</b></div>
+	{% endif %}
+
+	{% if certificate %}
+	<div style="margin-bottom: 18px;"><b>{{ _("To Whom It May Concern") }}</b></div>
+	{% else %}
+	<div style="margin-bottom: 18px;">
+		<div>{{ _("To") }},</div>
+		<div><b>{{ doc.applicant_name }}</b></div>
+		{% if doc.employee %}<div>{{ _("Employee Code") }}: {{ doc.employee }}</div>{% endif %}
+		{% if emp and emp.designation %}<div>{{ emp.designation }}{% if emp.department %}, {{ emp.department.split(" - ")[0] }}{% endif %}</div>{% endif %}
+		{% if emp and emp.branch %}<div>{{ emp.branch }}</div>{% endif %}
+	</div>
+	{% endif %}
+
+	<div>{{ doc.letter_body }}</div>
+
+	{% if doc.signature %}
+	<div style="margin-top: 24px;"><img src="{{ doc.signature }}" style="max-height: 60px;"></div>
+	{% endif %}
+</div>

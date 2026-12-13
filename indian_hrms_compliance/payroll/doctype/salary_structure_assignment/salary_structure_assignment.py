@@ -92,6 +92,53 @@ class SalaryStructureAssignment(Document):
 		self.annual_gross_earning = flt(gross * periods, self.precision("annual_gross_earning"))
 		self.ctc = flt((gross + employer) * periods + benefits, self.precision("ctc"))
 
+	def get_evaluated_components(self) -> frappe._dict:
+		"""Full-cycle rows by type, in the shape Frappe HR v16 consumers expect
+		(Job Offer CTC breakup): earnings, deductions and employer_contributions,
+		each row carrying salary_component and default_amount. Built from
+		preview_salary so it agrees with calculate_ctc_and_gross: employer
+		contributions are the statistical earnings not excluded from CTC, plus the
+		yearly flexible benefits spread over the payroll cycles."""
+		rows = frappe._dict(earnings=[], deductions=[], employer_contributions=[])
+		if not (self.salary_structure and (flt(self.base) or flt(self.variable))):
+			return rows
+
+		preview = preview_salary(
+			self.salary_structure,
+			base=self.base,
+			variable=self.variable,
+			employee=self.employee,
+			income_tax_slab=self.income_tax_slab,
+		)
+		excluded_from_ctc = set()
+		if frappe.get_meta("Salary Component").has_field("exclude_from_ctc"):
+			excluded_from_ctc = set(frappe.get_all("Salary Component", {"exclude_from_ctc": 1}, pluck="name"))
+
+		def row(component, amount):
+			return frappe._dict(
+				salary_component=component,
+				default_amount=flt(amount),
+				statistical_component=0,
+				do_not_include_in_total=0,
+			)
+
+		for e in preview.get("earnings") or []:
+			if not e.get("statistical"):
+				rows.earnings.append(row(e["component"], e["amount"]))
+			elif e["component"] not in excluded_from_ctc:
+				rows.employer_contributions.append(row(e["component"], e["amount"]))
+		for d in preview.get("deductions") or []:
+			if not d.get("statistical"):
+				rows.deductions.append(row(d["component"], d["amount"]))
+
+		frequency = frappe.get_cached_value("Salary Structure", self.salary_structure, "payroll_frequency")
+		periods = PERIODS_PER_YEAR.get(frequency, 12)
+		for b in self.employee_benefits or []:
+			if flt(b.amount):
+				rows.employer_contributions.append(row(b.salary_component, flt(b.amount) / periods))
+
+		return rows
+
 	def validate_branch(self):
 		"""The employee must have a branch, and a branch-specific structure must
 		list it (branch-less structures are valid everywhere)."""
@@ -377,7 +424,12 @@ def preview_salary(salary_structure, base=0, variable=0, leave_encashment=0, emp
 	# Mirror salary_slip.get_data_for_eval: Employee fields (uan_number, esic_ip_number, …)
 	# must be in scope so structure formulas that reference them evaluate in preview too.
 	data = {}
-	if employee and frappe.db.exists("Employee", employee):
+	if isinstance(employee, Document):
+		# A prospective hire (Job Offer CTC): its fields feed the formulas, but it
+		# has no UAN yet, so PF is assumed applicable rather than skipped.
+		data.update(employee.as_dict())
+		employee = None
+	elif employee and frappe.db.exists("Employee", employee):
 		data.update(frappe.get_cached_doc("Employee", employee).as_dict())
 	# No employee picked yet: treat as no UAN so PF-gated conditions still evaluate.
 	data.setdefault("uan_number", "")
@@ -449,7 +501,7 @@ def preview_salary(salary_structure, base=0, variable=0, leave_encashment=0, emp
 		amt = row_amount(r)
 		if amt is None:
 			continue
-		deductions.append({"component": comp, "amount": amt})
+		deductions.append({"component": comp, "amount": amt, "statistical": bool(r.statistical_component)})
 		if not r.statistical_component:
 			total_ded += amt
 

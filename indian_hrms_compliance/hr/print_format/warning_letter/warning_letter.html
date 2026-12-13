@@ -17,13 +17,7 @@
 		<b>Subject: {{ doc.warning_level or "Warning Letter" }}{% if doc.warning_category %} &ndash; {{ doc.warning_category }}{% endif %}</b>
 	</div>
 
-	<div style="margin-bottom: 14px; white-space: pre-line;">{{ doc.introduction }}</div>
-
-	{% for t in doc.terms %}
-	<div style="margin-bottom: 10px;">{{ t.description }}</div>
-	{% endfor %}
-
-	<div style="margin-top: 40px; white-space: pre-line;">{{ doc.closing_notes }}</div>
+	<div style="margin-bottom: 14px;">{{ doc.letter_body }}</div>
 
 	<div style="margin-top: 50px; border-top: 1px dashed #999; padding-top: 14px;">
 		<b>Acknowledgement</b>

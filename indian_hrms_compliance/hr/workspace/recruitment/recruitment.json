@@ -19,7 +19,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Interviews",
-   "link_count": 4,
+   "link_count": 3,
    "onboard": 0,
    "type": "Card Break"
   },
@@ -34,17 +34,7 @@
    "type": "Link"
   },
   {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Interview Round",
-   "link_count": 0,
-   "link_to": "Interview Round",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "dependencies": "Interview Type, Interview Round",
+   "dependencies": "Interview Type",
    "hidden": 0,
    "is_query_report": 0,
    "label": "Interview",
@@ -181,7 +171,7 @@
    "type": "Link"
   }
  ],
- "modified": "2023-01-09 13:41:38.549412",
+ "modified": "2026-12-14 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Recruitment",

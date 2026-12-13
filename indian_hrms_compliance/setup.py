@@ -61,6 +61,9 @@ def seed_letter_templates():
 	missing. Runs after sync_custom_fields, so the letter types exist (the old
 	patches set the options with a raw db write, the cached meta still rejected
 	the new type, and the seed failed silently)."""
+	from indian_hrms_compliance.hr.doctype.appointment_letter_template.appointment_letter_template import (
+		get_standard_letter_body,
+	)
 	from indian_hrms_compliance.patches.v15_0.add_exit_letter_types import EXIT_LETTER_TEMPLATES
 	from indian_hrms_compliance.patches.v15_0.add_warning_letter_type import WARNING_LETTER_TEMPLATE
 
@@ -74,9 +77,7 @@ def seed_letter_templates():
 					"doctype": "Appointment Letter Template",
 					"template_name": tmpl["name"],
 					"letter_type": tmpl["letter_type"],
-					"introduction": tmpl["introduction"],
-					"closing_notes": tmpl["closing_notes"],
-					"terms": [{"title": tmpl["letter_type"], "description": tmpl["terms_html"]}],
+					"letter_body": get_standard_letter_body(tmpl),
 				}
 			)
 			doc.insert(ignore_permissions=True)
@@ -228,7 +229,8 @@ def remove_deprecated_custom_fields():
 
 	Company.default_leave_period is derived from the Fiscal Year now, so the
 	stored field is dropped to avoid a redundant, drift-prone second source."""
-	for name in ("Company-default_leave_period",):
+	# Appointment Letter.employee is a standard field since the Frappe HR v16 letter.
+	for name in ("Company-default_leave_period", "Appointment Letter-employee"):
 		if frappe.db.exists("Custom Field", name):
 			frappe.delete_doc("Custom Field", name, ignore_permissions=True)
 
@@ -644,6 +646,15 @@ def get_custom_fields():
 				"label": _("Job Applicant"),
 				"options": "Job Applicant",
 				"insert_after": "employment_details",
+			},
+			{
+				"fieldname": "job_offer",
+				"fieldtype": "Link",
+				"label": _("Job Offer"),
+				"options": "Job Offer",
+				"insert_after": "job_applicant",
+				"depends_on": "eval:doc.job_offer",
+				"read_only": 1,
 			},
 			{
 				"fieldname": "grade",
@@ -1096,15 +1107,6 @@ def get_custom_fields():
 				"insert_after": "letter_type",
 				"depends_on": "eval:in_list(['Confirmation','Probation Extension','Release'], doc.letter_type)",
 				"read_only": 1,
-			},
-			{
-				"fieldname": "employee",
-				"fieldtype": "Link",
-				"label": _("Employee"),
-				"options": "Employee",
-				"insert_after": "probation_review",
-				"depends_on": "eval:in_list(['Relieving Letter','Experience Letter','Service Certificate','Warning Letter'], doc.letter_type)",
-				"description": _("Set for letters to an existing employee, where there is no Job Applicant."),
 			},
 			{
 				"fieldname": "full_and_final_statement",

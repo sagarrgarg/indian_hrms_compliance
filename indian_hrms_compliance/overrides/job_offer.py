@@ -10,8 +10,9 @@ from frappe.utils import add_days, getdate
 def create_employee_from_job_offer(job_offer, additional_fields=None):
 	"""Create an Employee from a Submitted + Accepted Job Offer.
 
-	Pre-fills from Job Applicant (name, email, phone) and Job Offer
-	(designation, company, dates). Required HR-supplied fields:
+	Pre-fills from Job Applicant (name, email, phone), or from the offer itself
+	when it has no applicant, and Job Offer (designation, company, dates,
+	department, grade, branch, reports to, holiday list, notice period). Required HR-supplied fields:
 	date_of_birth, gender, date_of_joining. Optional: reports_to,
 	bank fields, department, etc.
 
@@ -31,22 +32,27 @@ def create_employee_from_job_offer(job_offer, additional_fields=None):
 	if offer.docstatus != 1:
 		frappe.throw(_("Job Offer must be Submitted before promoting to Employee."))
 
-	if not offer.job_applicant:
-		frappe.throw(_("Job Offer has no linked Job Applicant; cannot derive applicant details."))
-
-	# Idempotency: if an Employee already exists for this Applicant, return it.
-	existing = frappe.db.get_value("Employee", {"job_applicant": offer.job_applicant}, "name")
+	# Idempotency: if an Employee already exists for this offer or applicant, return it.
+	existing = frappe.db.get_value("Employee", {"job_offer": offer.name}, "name")
+	if not existing and offer.job_applicant:
+		existing = frappe.db.get_value("Employee", {"job_applicant": offer.job_applicant}, "name")
 	if existing:
 		return existing
 
-	applicant = frappe.db.get_value(
-		"Job Applicant",
-		offer.job_applicant,
-		["applicant_name", "email_id", "phone_number", "country"],
-		as_dict=True,
-	)
-	if not applicant:
-		frappe.throw(_("Linked Job Applicant {0} not found.").format(offer.job_applicant))
+	if offer.job_applicant:
+		applicant = frappe.db.get_value(
+			"Job Applicant",
+			offer.job_applicant,
+			["applicant_name", "email_id", "phone_number", "country"],
+			as_dict=True,
+		)
+		if not applicant:
+			frappe.throw(_("Linked Job Applicant {0} not found.").format(offer.job_applicant))
+	else:
+		# An offer made straight to a candidate, without a Job Applicant.
+		applicant = frappe._dict(
+			applicant_name=offer.applicant_name, email_id=offer.applicant_email, phone_number=None
+		)
 
 	first_name, last_name = _split_name(
 		applicant.applicant_name,
@@ -54,13 +60,13 @@ def create_employee_from_job_offer(job_offer, additional_fields=None):
 		fallback_last=additional_fields.get("last_name"),
 	)
 
-	joining = additional_fields.get("date_of_joining") or offer.offer_date
+	joining = additional_fields.get("date_of_joining") or offer.date_of_joining or offer.offer_date
 	if not joining:
 		frappe.throw(_("Date of Joining is required."))
 
 	# Compute scheduled_confirmation_date from joining + probation_days if both present.
 	scheduled_conf = additional_fields.pop("scheduled_confirmation_date", None)
-	probation_days = additional_fields.pop("probation_days", None)
+	probation_days = additional_fields.pop("probation_days", None) or offer.get("probation_period_days")
 	if not scheduled_conf and probation_days:
 		try:
 			scheduled_conf = add_days(getdate(joining), int(probation_days))
@@ -78,15 +84,29 @@ def create_employee_from_job_offer(job_offer, additional_fields=None):
 		"date_of_joining": joining,
 		"status": "Active",
 		"job_applicant": offer.job_applicant,
+		"job_offer": offer.name,
 	}
+	# Terms agreed in the offer carry over to the employee record.
+	for field in (
+		"department",
+		"grade",
+		"branch",
+		"employment_type",
+		"reports_to",
+		"holiday_list",
+		"notice_number_of_days",
+	):
+		if offer.get(field):
+			payload[field] = offer.get(field)
 	if scheduled_conf:
 		payload["scheduled_confirmation_date"] = scheduled_conf
 		payload["confirmation_status"] = "Probation"
 
 	# Caller-supplied fields overlay. Identity / company / applicant links not overridable.
-	for key in ("doctype", "name", "company", "job_applicant"):
+	for key in ("doctype", "name", "company", "job_applicant", "job_offer"):
 		additional_fields.pop(key, None)
-	payload.update(additional_fields)
+	# Blank dialog fields must not wipe values taken from the offer.
+	payload.update({k: v for k, v in additional_fields.items() if v not in (None, "")})
 
 	if not payload.get("date_of_birth"):
 		frappe.throw(_("Date of Birth is required to create an Employee."))

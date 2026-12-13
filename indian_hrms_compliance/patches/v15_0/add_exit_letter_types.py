@@ -2,13 +2,23 @@
 # License: GNU General Public License v3. See license.txt
 
 import frappe
-from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
 
 EXTENDED_LETTER_TYPE_OPTIONS = (
 	"Appointment\nConfirmation\nProbation Extension\nRelease\n"
 	"Relieving Letter\nExperience Letter\nService Certificate\nOther"
 )
+
+# The heading is printed by the Employee Letter print format now. An unedited copy
+# of a template seeded with the old text is recognised by it.
+LEGACY_INTRODUCTIONS = {
+	"Service Certificate Template": (
+		"SERVICE CERTIFICATE\n\nThis is to certify that {{ doc.applicant_name }} "
+		"(Employee ID: {{ doc.employee }}) was a bona-fide employee of "
+		"{{ doc.company }}. Their last working day with the organisation was "
+		"{{ doc.appointment_date }}."
+	),
+}
 
 EXIT_LETTER_TEMPLATES = [
 	{
@@ -54,7 +64,7 @@ EXIT_LETTER_TEMPLATES = [
 		"name": "Service Certificate Template",
 		"letter_type": "Service Certificate",
 		"introduction": (
-			"SERVICE CERTIFICATE\n\nThis is to certify that {{ doc.applicant_name }} "
+			"This is to certify that {{ doc.applicant_name }} "
 			"(Employee ID: {{ doc.employee }}) was a bona-fide employee of "
 			"{{ doc.company }}. Their last working day with the organisation was "
 			"{{ doc.appointment_date }}."
@@ -86,77 +96,5 @@ def execute():
 			frappe.db.set_value("Custom Field", cf, "options", EXTENDED_LETTER_TYPE_OPTIONS)
 	print(f"  Extended letter_type options to include exit letter types")
 
-	# 2) Add employee + full_and_final_statement linkage on Appointment Letter.
-	# Job Applicant stays mandatory at the schema level — exit letters bypass
-	# it via ignore_mandatory at insert time (same pattern as Probation Review).
-	create_custom_fields(
-		{
-			"Appointment Letter": [
-				{
-					"fieldname": "employee",
-					"fieldtype": "Link",
-					"label": "Employee",
-					"options": "Employee",
-					"insert_after": "probation_review",
-					"depends_on": (
-						"eval:in_list(['Relieving Letter','Experience Letter',"
-						"'Service Certificate'], doc.letter_type)"
-					),
-					"description": (
-						"Set for exit letters (Relieving / Experience / Service "
-						"Certificate) where there is no Job Applicant."
-					),
-				},
-				{
-					"fieldname": "full_and_final_statement",
-					"fieldtype": "Link",
-					"label": "Full and Final Statement",
-					"options": "Full and Final Statement",
-					"insert_after": "employee",
-					"depends_on": (
-						"eval:in_list(['Relieving Letter','Experience Letter',"
-						"'Service Certificate'], doc.letter_type)"
-					),
-					"read_only": 1,
-					"description": "Auto-linked when generated from FnF via the 'Generate Exit Letters' button.",
-				},
-			],
-		},
-		ignore_validate=True,
-	)
-	print("  Added employee + full_and_final_statement Custom Fields to Appointment Letter")
-
-	# 3) Seed default exit letter templates if missing.
-	for tmpl in EXIT_LETTER_TEMPLATES:
-		# Skip if a template with this name already exists.
-		if frappe.db.exists("Appointment Letter Template", tmpl["name"]):
-			continue
-		doc = frappe.get_doc(
-			{
-				"doctype": "Appointment Letter Template",
-				"template_name": tmpl["name"],
-				"letter_type": tmpl["letter_type"],
-				"introduction": tmpl["introduction"],
-				"closing_notes": tmpl["closing_notes"],
-			}
-		)
-		# terms is a Table field on Appointment Letter Template — use it for the
-		# body sections. We'll just put the HTML body into a single term row.
-		doc.append(
-			"terms",
-			{
-				"title": tmpl["letter_type"],
-				"description": tmpl["terms_html"],
-			},
-		)
-		try:
-			doc.insert(ignore_permissions=True)
-		except Exception:
-			# Template insertion can fail if the schema differs from
-			# expectations (e.g., terms field is different in custom forks);
-			# don't block migration — HR can create templates manually.
-			frappe.log_error(
-				title=f"Exit letter template seed failed: {tmpl['name']}",
-				message=frappe.get_traceback(),
-			)
-	print(f"  Seeded {len(EXIT_LETTER_TEMPLATES)} exit letter templates")
+	# The employee link is a standard Appointment Letter field since Frappe HR v16;
+	# full_and_final_statement and the templates come from setup.py (after_migrate).

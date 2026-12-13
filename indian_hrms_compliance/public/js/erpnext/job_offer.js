@@ -3,30 +3,26 @@
 
 frappe.ui.form.on("Job Offer", {
 	refresh(frm) {
+		// The form's own script shows Show Employee once one is linked (onload).
+		if (frm.doc.__onload && frm.doc.__onload.employee) return;
 		if (frm.doc.status !== "Accepted" || frm.doc.docstatus !== 1) return;
 
-		// Skip if Employee already created for this applicant.
-		if (!frm.doc.job_applicant) return;
-		frappe.db.get_value(
-			"Employee",
-			{ job_applicant: frm.doc.job_applicant },
-			"name",
-			(r) => {
-				if (r && r.name) {
-					frm.add_custom_button(
-						__("View Employee"),
-						() => frappe.set_route("Form", "Employee", r.name),
-						__("Hire"),
-					);
-					return;
-				}
+		const add_create_button = () =>
+			frm.add_custom_button(__("Create Employee"), () => open_create_employee_dialog(frm), __("Hire"));
+
+		// Employees hired before the Job Offer link existed carry only the applicant.
+		if (!frm.doc.job_applicant) return add_create_button();
+		frappe.db.get_value("Employee", { job_applicant: frm.doc.job_applicant }, "name", (r) => {
+			if (r && r.name) {
 				frm.add_custom_button(
-					__("Create Employee"),
-					() => open_create_employee_dialog(frm),
+					__("View Employee"),
+					() => frappe.set_route("Form", "Employee", r.name),
 					__("Hire"),
 				);
-			},
-		);
+				return;
+			}
+			add_create_button();
+		});
 	},
 });
 
@@ -77,13 +73,22 @@ function open_create_employee_dialog(frm) {
 				fieldname: "date_of_joining",
 				label: __("Date of Joining"),
 				reqd: 1,
-				default: frm.doc.offer_date,
+				default: frm.doc.date_of_joining || frm.doc.offer_date,
+			},
+			{
+				fieldtype: "Link",
+				fieldname: "branch",
+				label: __("Branch"),
+				options: "Branch",
+				reqd: 1,
+				default: frm.doc.branch,
+				description: __("Decides the salary structures, PT and LWF that apply."),
 			},
 			{
 				fieldtype: "Int",
 				fieldname: "probation_days",
 				label: __("Probation Duration (days)"),
-				default: 90,
+				default: frm.doc.probation_period_days || 90,
 				description: __("scheduled_confirmation_date = date_of_joining + this"),
 			},
 			{ fieldtype: "Section Break", label: __("Optional") },
@@ -92,6 +97,7 @@ function open_create_employee_dialog(frm) {
 				fieldname: "reports_to",
 				label: __("Reports To"),
 				options: "Employee",
+				default: frm.doc.reports_to,
 				get_query: () => ({ filters: { company: frm.doc.company, status: "Active" } }),
 			},
 			{
@@ -99,6 +105,7 @@ function open_create_employee_dialog(frm) {
 				fieldname: "department",
 				label: __("Department"),
 				options: "Department",
+				default: frm.doc.department,
 			},
 			{ fieldtype: "Column Break" },
 			{

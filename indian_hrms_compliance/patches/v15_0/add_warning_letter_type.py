@@ -13,15 +13,20 @@ EXTENDED_LETTER_TYPE_OPTIONS = (
 )
 
 
+LEGACY_WARNING_INTRODUCTION = (
+	"Dear {{ doc.applicant_name }},\n\n"
+	"This letter is in reference to the disciplinary proceedings initiated "
+	"against you by {{ doc.company }}. Following the inquiry, the "
+	"management has decided to issue you a formal Warning Letter."
+)
+
+
 WARNING_LETTER_TEMPLATE = {
 	"name": "Warning Letter Template",
 	"letter_type": "Warning Letter",
-	"introduction": (
-		"Dear {{ doc.applicant_name }},\n\n"
-		"This letter is in reference to the disciplinary proceedings initiated "
-		"against you by {{ doc.company }}. Following the inquiry, the "
-		"management has decided to issue you a formal Warning Letter."
-	),
+	# {{ warning_summary }} is the incident when one is recorded, else the
+	# standard reference to the disciplinary inquiry (AppointmentLetter.get_warning_summary).
+	"introduction": "Dear {{ doc.applicant_name }},\n\n{{ warning_summary }}",
 	"terms_html": (
 		"<p><strong>The findings against you have been recorded in the "
 		"corresponding Disciplinary Action record.</strong></p>"
@@ -47,31 +52,4 @@ def execute():
 			frappe.db.set_value("Custom Field", cf, "options", EXTENDED_LETTER_TYPE_OPTIONS)
 	print("  Extended letter_type options with 'Warning Letter'")
 
-	# Seed the template.
-	if frappe.db.exists("Appointment Letter Template", WARNING_LETTER_TEMPLATE["name"]):
-		print("  Warning Letter Template already exists — skipped")
-		return
-	doc = frappe.get_doc(
-		{
-			"doctype": "Appointment Letter Template",
-			"template_name": WARNING_LETTER_TEMPLATE["name"],
-			"letter_type": WARNING_LETTER_TEMPLATE["letter_type"],
-			"introduction": WARNING_LETTER_TEMPLATE["introduction"],
-			"closing_notes": WARNING_LETTER_TEMPLATE["closing_notes"],
-		}
-	)
-	doc.append(
-		"terms",
-		{
-			"title": WARNING_LETTER_TEMPLATE["letter_type"],
-			"description": WARNING_LETTER_TEMPLATE["terms_html"],
-		},
-	)
-	try:
-		doc.insert(ignore_permissions=True)
-		print("  Seeded Warning Letter Template")
-	except Exception:
-		frappe.log_error(
-			title="Warning Letter Template seed failed",
-			message=frappe.get_traceback(),
-		)
+	# The template itself is seeded by setup.seed_letter_templates (after_migrate).

@@ -9,7 +9,7 @@ from the Employee's Warnings tab, or by a Disciplinary Action outcome."""
 
 import frappe
 from frappe import _
-from frappe.utils import formatdate, getdate, today
+from frappe.utils import getdate, today
 
 WARNING_TEMPLATE = "Warning Letter Template"
 WARNING_LEVELS = ("First Warning", "Second Warning", "Final Warning")
@@ -37,7 +37,6 @@ def create_warning_letter(
 	if not emp:
 		frappe.throw(_("Employee {0} not found").format(employee))
 
-	template = frappe.get_doc("Appointment Letter Template", WARNING_TEMPLATE)
 	letter = frappe.new_doc("Appointment Letter")
 	letter.update(
 		{
@@ -46,6 +45,7 @@ def create_warning_letter(
 			"applicant_name": emp.employee_name,
 			"company": emp.company,
 			"appointment_date": getdate(letter_date or today()),
+			"letter_date": getdate(letter_date or today()),
 			"appointment_letter_template": WARNING_TEMPLATE,
 			"warning_level": warning_level,
 			"warning_category": warning_category,
@@ -53,31 +53,10 @@ def create_warning_letter(
 			"incident_details": incident_details,
 		}
 	)
-	letter.introduction = _introduction(letter, template)
-	letter.closing_notes = frappe.render_template(template.closing_notes or "", {"doc": letter})
-	for t in template.terms:
-		letter.append("terms", {"title": t.title, "description": t.description})
-
-	# Appointment Letter needs a Job Applicant; a letter to an employee has none.
-	letter.flags.ignore_mandatory = True
+	# The template body is filled in on insert; its {{ warning_summary }} placeholder
+	# prints the incident (AppointmentLetter.get_warning_summary).
 	letter.insert(ignore_permissions=ignore_permissions)
 	return letter.name
-
-
-def _introduction(letter, template) -> str:
-	if not (letter.incident_details or letter.warning_category):
-		return frappe.render_template(template.introduction or "", {"doc": letter})
-	when = _(" on {0}").format(formatdate(letter.incident_date)) if letter.incident_date else ""
-	about = _(" regarding {0}").format(letter.warning_category.lower()) if letter.warning_category else ""
-	text = _("Dear {0},").format(letter.applicant_name) + "\n\n"
-	text += _("It has come to the notice of the management{0}{1}:").format(about, when)
-	if letter.incident_details:
-		text += "\n\n" + letter.incident_details.strip()
-	text += "\n\n" + _(
-		"This is not acceptable under the company's rules of conduct, and this letter is "
-		"issued to you as a {0}."
-	).format((letter.warning_level or _("Warning")).lower())
-	return text
 
 
 @frappe.whitelist()

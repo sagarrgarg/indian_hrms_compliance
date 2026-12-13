@@ -114,8 +114,8 @@ class ProbationReview(Document):
 		letter = frappe.get_doc(
 			{
 				"doctype": "Appointment Letter",
-				"job_applicant": "",
 				"applicant_name": applicant_name,
+				"employee": self.employee,
 				"appointment_date": self.review_date,
 				"company": self.company,
 				"letter_type": letter_type,
@@ -125,7 +125,7 @@ class ProbationReview(Document):
 		letter.insert(ignore_permissions=True, ignore_mandatory=True)
 		self.db_set("confirmation_letter", letter.name, update_modified=False)
 		frappe.msgprint(
-			_("Created Draft {0} Letter: {1}. HR should now pick a template and finalise content.").format(
+			_("Created Draft {0} Letter: {1}. Check the letter body (pick a template if it is empty) and finalise it.").format(
 				letter_type, frappe.utils.get_link_to_form("Appointment Letter", letter.name)
 			)
 		)
