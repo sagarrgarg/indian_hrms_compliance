@@ -123,7 +123,7 @@ Today templates list goals per designation. Extend: a template can list SOPs and
 
 ## What about Daily Work Summary?
 
-Leave it. It serves a real use case (email-reply summaries for white-collar teams that don't want a structured form). The new `Work Report` doctype is for structured tracking. They coexist — different teams use different patterns.
+Removed on 2026-12-14, as in Frappe HR v16. HRMS Task + KPI replaces it. Patch `remove_deprecated_work_summary_and_upload_attendance` deletes the doctypes, the Replies report and the Team Updates page, but keeps the tables on sites that hold summaries.
 
 ---
 

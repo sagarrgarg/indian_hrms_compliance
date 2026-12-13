@@ -445,9 +445,6 @@ scheduler_events = {
 	"all": [
 		"indian_hrms_compliance.hr.doctype.interview.interview.send_interview_reminder",
 	],
-	"hourly": [
-		"indian_hrms_compliance.hr.doctype.daily_work_summary_group.daily_work_summary_group.trigger_emails",
-	],
 	"hourly_long": [
 		"indian_hrms_compliance.hr.doctype.shift_type.shift_type.process_auto_attendance_for_all_shifts",
 		"indian_hrms_compliance.hr.doctype.shift_schedule_assignment.shift_schedule_assignment.process_auto_shift_creation",
@@ -455,7 +452,6 @@ scheduler_events = {
 	"daily": [
 		"indian_hrms_compliance.controllers.employee_reminders.send_birthday_reminders",
 		"indian_hrms_compliance.controllers.employee_reminders.send_work_anniversary_reminders",
-		"indian_hrms_compliance.hr.doctype.daily_work_summary_group.daily_work_summary_group.send_summary",
 		"indian_hrms_compliance.hr.doctype.interview.interview.send_daily_feedback_reminder",
 		"indian_hrms_compliance.hr.doctype.shift_assignment.shift_assignment.mark_expired_shift_assignments_as_inactive",
 		"indian_hrms_compliance.hr.doctype.job_opening.job_opening.close_expired_job_openings",

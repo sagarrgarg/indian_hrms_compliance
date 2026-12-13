@@ -38,7 +38,7 @@ Concrete shapes for things that look like Tasks or Procedures.
 | `Appraisal` (submittable) | **REUSE**. Cycle-end auto-fed with KRA achievement % computed from Task Instances. No structural change to Appraisal — we just feed it richer data. |
 | `Appraisal Cycle` | **REUSE**. `kra_evaluation_method` + `final_score_formula` (Code field) already support custom scoring; we extend the formula to include Task-derived KPI data. |
 | `Appraisal Template` | **REUSE + extend slightly**. Customer can attach default Tasks to a template (per Designation), so new hires auto-pick up the SOPs for their role. |
-| `Daily Work Summary` | **LEAVE ALONE**. It's email-reply driven for white-collar teams. Different pattern. Coexists. |
+| `Daily Work Summary` | **REMOVED** 2026-12-14 (as in Frappe HR v16). HRMS Task + KPI replaces it. |
 | `HRMS Policy` + `Employee Policy Acknowledgement` (we shipped) | **PATTERN BORROW** for: scheduler-creates-pending-records, overdue digest email, popup-on-startup |
 | `Probation Review` (we shipped) | **PATTERN BORROW** for: submittable, validate-on-submit, scheduler reminders |
 | `Job Requisition Approval` workflow (we shipped) | **PATTERN BORROW** for the Task Instance approval workflow definition |

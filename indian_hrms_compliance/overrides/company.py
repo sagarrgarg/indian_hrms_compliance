@@ -78,6 +78,11 @@ def make_salary_components(country):
 	docs.extend(json.loads(read_data_file(file_path)))
 
 	for d in docs:
+		# insert(ignore_if_duplicate=True) skips an existing parent but still writes the
+		# child rows validate added (one Salary Component Account per company), so
+		# re-seeding on every new company duplicated them. Skip existing components.
+		if frappe.db.exists("Salary Component", d.get("salary_component") or d.get("name")):
+			continue
 		try:
 			doc = frappe.get_doc(d)
 			doc.flags.ignore_permissions = True

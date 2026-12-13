@@ -120,7 +120,14 @@ def _ensure_account(company, account_name, parent_group, root_type):
 			"account_currency": frappe.get_cached_value("Company", company, "default_currency"),
 		}
 	)
-	acc.insert(ignore_permissions=True)
+	# Payroll accounts are per company: a child company of a group must not need the
+	# account on its root company first (ERPNext's root-company rule).
+	acc.flags.ignore_root_company_validation = True
+	try:
+		acc.insert(ignore_permissions=True)
+	except Exception:
+		frappe.log_error(title=f"Payroll account not created: {full}", message=frappe.get_traceback())
+		return None
 	return acc.name
 
 

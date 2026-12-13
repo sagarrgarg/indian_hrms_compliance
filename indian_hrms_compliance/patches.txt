@@ -111,3 +111,5 @@ indian_hrms_compliance.patches.v15_0.cleanup_renamed_time_overtime_report #2026-
 indian_hrms_compliance.patches.v15_0.remove_orphaned_kaam_doctypes #2026-08-08
 indian_hrms_compliance.patches.v15_0.allow_salary_slip_repost #2026-09-30
 indian_hrms_compliance.patches.v15_0.backfill_salary_slip_advance_ledger #2026-12-14
+indian_hrms_compliance.patches.v15_0.remove_deprecated_work_summary_and_upload_attendance #2026-12-14
+indian_hrms_compliance.patches.v15_0.fix_duplicate_salary_component_accounts #2026-12-14
