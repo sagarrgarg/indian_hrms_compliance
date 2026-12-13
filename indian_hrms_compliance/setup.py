@@ -1896,7 +1896,7 @@ def get_user_types_data():
 			"doctypes": {
 				# masters
 				"Holiday List": ["read"],
-				"Employee": ["read", "write"],
+				"Employee": ["read"],
 				"Company": ["read"],
 				# payroll
 				"Salary Slip": ["read"],

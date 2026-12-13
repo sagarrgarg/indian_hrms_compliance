@@ -270,7 +270,7 @@
 </template>
 
 <script setup>
-import { computed, inject } from "vue"
+import { computed, inject, onMounted } from "vue"
 import { useRouter } from "vue-router"
 import { IonPage, IonHeader, IonContent } from "@ionic/vue"
 import { FeatherIcon } from "frappe-ui"
@@ -330,6 +330,7 @@ function changePeriod(p) {
 function refresh() {
 	cockpit.reload()
 }
+onMounted(() => cockpit.reload())
 function go(routeName) {
 	if (routeName) router.push({ name: routeName }).catch(() => {})
 }

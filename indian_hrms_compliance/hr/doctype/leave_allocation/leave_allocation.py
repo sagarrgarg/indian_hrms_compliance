@@ -325,6 +325,9 @@ class LeaveAllocation(Document):
 
 	@frappe.whitelist(methods=["POST"])
 	def allocate_leaves_manually(self, new_leaves: str | float, from_date: str | datetime.date | None = None):
+		# a whitelisted document method needs only read access: an employee can read their own
+		# allocation, so without this they could add leaves to it
+		self.check_permission("write")
 		if from_date and not (getdate(self.from_date) <= getdate(from_date) <= getdate(self.to_date)):
 			frappe.throw(
 				_("Cannot allocate leaves outside the allocation period {0} - {1}").format(

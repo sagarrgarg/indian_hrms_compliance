@@ -7,7 +7,7 @@ Employee for the audit trail. HR verifies or rejects the row on the Employee for
 
 import frappe
 from frappe import _
-from frappe.utils import getdate
+from frappe.utils import getdate, now
 
 from indian_hrms_compliance.api import get_current_employee
 from indian_hrms_compliance.hr.utils import notify_hr
@@ -64,6 +64,7 @@ def upload_my_document(
 
 	open_row = next((r for r in get_rows(employee) if r.document_type == kind.name and r.status in OPEN_STATUSES), None)
 	row = frappe.get_doc("Employee Document", open_row.name) if open_row else new_row(employee, kind.name)
+	replaced = row.attachment if open_row and row.attachment != file_url else None
 	row.update(
 		{
 			"attachment": file_url,
@@ -81,6 +82,10 @@ def upload_my_document(
 	frappe.db.set_value(
 		"File", file, {"attached_to_doctype": "Employee", "attached_to_name": employee, "attached_to_field": "documents"}
 	)
+	if replaced:
+		# the rejected file this one replaces
+		delete_own_files(replaced, employee)
+	touch(employee)
 
 	emp = frappe.get_doc("Employee", employee)
 	emp.add_comment("Info", _("Uploaded {0} for verification").format(kind.name))
@@ -96,6 +101,8 @@ def remove_my_document(row: str) -> dict:
 	if doc.parenttype != "Employee" or doc.parent != employee or doc.parentfield != "documents":
 		frappe.throw(_("Not your document"), frappe.PermissionError)
 	if not can_remove(doc):
+		if doc.status == "Pending":
+			frappe.throw(_("{0} has not been uploaded yet").format(doc.document_type))
 		frappe.throw(_("HR has verified {0}. Ask HR to remove it.").format(doc.document_type), frappe.PermissionError)
 
 	attachment = doc.attachment
@@ -105,19 +112,33 @@ def remove_my_document(row: str) -> dict:
 	else:
 		frappe.db.delete("Employee Document", {"name": doc.name})
 	if attachment:
-		for file in frappe.get_all(
-			"File",
-			filters={
-				"file_url": attachment,
-				"owner": frappe.session.user,
-				"attached_to_doctype": "Employee",
-				"attached_to_name": employee,
-			},
-			pluck="name",
-		):
-			frappe.delete_doc("File", file, ignore_permissions=True)
+		delete_own_files(attachment, employee)
+	touch(employee)
 	frappe.get_doc("Employee", employee).add_comment("Info", _("Took back {0}").format(doc.document_type))
 	return get_my_documents()
+
+
+def delete_own_files(file_url: str, employee: str) -> None:
+	"""Delete the user's own upload of this file on their Employee record."""
+	for file in frappe.get_all(
+		"File",
+		filters={
+			"file_url": file_url,
+			"owner": frappe.session.user,
+			"attached_to_doctype": "Employee",
+			"attached_to_name": employee,
+		},
+		pluck="name",
+	):
+		frappe.delete_doc("File", file, ignore_permissions=True)
+
+
+def touch(employee: str) -> None:
+	"""The rows are written directly, so mark the Employee changed: HR's open form then asks
+	to reload instead of saving its stale copy over the upload."""
+	frappe.db.set_value(
+		"Employee", employee, {"modified": now(), "modified_by": frappe.session.user}, update_modified=False
+	)
 
 
 def get_rows(employee: str) -> list:

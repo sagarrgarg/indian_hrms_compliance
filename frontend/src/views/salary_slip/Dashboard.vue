@@ -75,8 +75,13 @@ const __ = inject("$translate")
 const payrollPeriods = createListResource({
 	doctype: "Payroll Period",
 	fields: ["name", "start_date", "end_date"],
-	// Payroll Periods are national (company-blank) by default — don't filter by
-	// company or the dropdown shows no options.
+	// Payroll Periods are national (company-blank) by default: keep those along with
+	// the employee's company's own. Only periods already begun, so the default (the
+	// latest) is the current one, not a future period HR set up in advance.
+	filters: {
+		company: ["in", [employee.data?.company, ""]],
+		start_date: ["<=", dayjs().format("YYYY-MM-DD")],
+	},
 	orderBy: "start_date desc",
 	auto: true,
 	transform(data) {

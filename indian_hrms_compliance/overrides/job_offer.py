@@ -23,6 +23,8 @@ def create_employee_from_job_offer(job_offer, additional_fields=None):
 	additional_fields = _coerce_dict(additional_fields)
 
 	offer = frappe.get_doc("Job Offer", job_offer)
+	offer.check_permission("read")
+	frappe.has_permission("Employee", "create", throw=True)
 	if offer.status != "Accepted":
 		frappe.throw(
 			_("Job Offer must be in 'Accepted' status to promote to Employee. Current: {0}").format(

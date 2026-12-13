@@ -283,6 +283,8 @@ class HRMSTask(Document):
 		existing instance if it's already there."""
 		if self.is_new():
 			frappe.throw(_("Save the task first."))
+		# employees can read a task; only those who manage it may create instances
+		self.check_permission("write")
 		if self.status != "Active":
 			frappe.throw(_("Set the task to Active before creating a test instance."))
 

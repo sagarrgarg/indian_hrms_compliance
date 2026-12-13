@@ -130,3 +130,4 @@ indian_hrms_compliance.patches.v15_0.update_partially_paid_expense_claim_status 
 indian_hrms_compliance.patches.v15_0.seed_employee_document_types #2026-12-14
 indian_hrms_compliance.patches.v15_0.migrate_employee_documents_table #2026-12-14
 indian_hrms_compliance.patches.v15_0.add_asset_request_to_ess_user_type #2026-12-14
+indian_hrms_compliance.patches.v15_0.drop_ess_employee_write #2026-12-14

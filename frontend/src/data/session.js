@@ -19,7 +19,10 @@ function handleLogin(response) {
 		employeeResource.reload()
 
 		session.user = sessionUser()
-		router.replace({ path: "/" })
+		// Reload once in: the page still carries the guest session's CSRF token, and
+		// any page rendered for the new session (another tab, the desk) makes the
+		// server expect a new one, failing every save here until a reload.
+		router.replace({ path: "/" }).then(() => window.location.reload())
 	}
 }
 

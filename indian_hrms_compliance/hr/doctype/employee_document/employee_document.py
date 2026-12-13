@@ -32,9 +32,14 @@ class EmployeeDocument(Document):
 	_DOCTYPE_NAME = "Employee Document"
 
 
+HR_ROLES = {"HR User", "HR Manager", "System Manager"}
+HR_FIELDS = ("status", "verified_on", "due_date", "remarks")
+
+
 def validate_documents(doc, method=None):
 	"""Employee validate: a document HR verifies records the day, and a submitted or verified
-	document has its file."""
+	document has its file. Only HR verifies or rejects."""
+	validate_hr_only_changes(doc)
 	for row in doc.get("documents") or []:
 		if row.status in ("Submitted", "Verified") and not row.attachment:
 			frappe.throw(
@@ -43,3 +48,42 @@ def validate_documents(doc, method=None):
 			)
 		if row.status == "Verified" and not row.verified_on:
 			row.verified_on = today()
+
+
+def validate_hr_only_changes(doc):
+	"""An employee may save their own Employee record (Employee Self Service grants write),
+	so the document rows are checked here: without an HR role, nothing HR decides (status
+	Verified/Rejected, the verification date, the due date, HR's remarks) may change, and a
+	verified document may not be removed. Uploads go through api/documents.py."""
+	if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch:
+		return
+	if HR_ROLES & set(frappe.get_roles()):
+		return
+
+	before = doc.get_doc_before_save()
+	old_rows = {row.name: row for row in (before.get("documents") if before else None) or []}
+	new_names = set()
+	for row in doc.get("documents") or []:
+		old = old_rows.get(row.name)
+		new_names.add(row.name)
+		if old is None:
+			if row.status in ("Verified", "Rejected") or row.verified_on:
+				_not_permitted(row)
+			continue
+		changed = {f for f in HR_FIELDS if (row.get(f) or None) != (old.get(f) or None)}
+		# the one move an employee makes: hand in a pending or rejected document
+		handed_in = changed == {"status"} and old.status in ("Pending", "Rejected") and row.status == "Submitted"
+		if changed and not handed_in:
+			_not_permitted(row)
+
+	for name, old in old_rows.items():
+		if name not in new_names and old.status == "Verified":
+			_not_permitted(old)
+
+
+def _not_permitted(row):
+	frappe.throw(
+		_("Row {0}: only HR can verify, reject or change the review of the {1}").format(row.idx, row.document_type),
+		frappe.PermissionError,
+		title=_("Not Permitted"),
+	)

@@ -10,7 +10,8 @@ export const canViewCockpit = createResource({
 export const cockpit = createResource({
 	url: "indian_hrms_compliance.api.cockpit.get_hr_cockpit",
 	params: { period: "Monthly" },
-	auto: true,
+	// loaded by the cockpit screens: HR-only, so not for every user who opens Home
+	auto: false,
 	cache: "indian_hrms_compliance:hr_cockpit",
 })
 
