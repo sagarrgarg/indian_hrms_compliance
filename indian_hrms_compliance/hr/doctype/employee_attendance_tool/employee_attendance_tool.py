@@ -9,9 +9,32 @@ import frappe
 from frappe.model.document import Document
 from frappe.utils import getdate
 
+from indian_hrms_compliance.hr.doctype.attendance.attendance import validate_employee_access
+
 
 class EmployeeAttendanceTool(Document):
-	pass
+	# begin: auto-generated types
+	# This code is auto-generated. Do not modify anything in this block.
+
+	from typing import TYPE_CHECKING
+
+	if TYPE_CHECKING:
+		from frappe.types import DF
+
+		branch: DF.Link | None
+		company: DF.Link | None
+		date: DF.Date | None
+		department: DF.Link | None
+		designation: DF.Link | None
+		early_exit: DF.Check
+		employee_grade: DF.Link | None
+		employment_type: DF.Link | None
+		filter_by_shift: DF.Check
+		half_day_status: DF.Literal["Present", "Absent"]
+		late_entry: DF.Check
+		shift: DF.Link | None
+		status: DF.Literal["", "Present", "Absent", "Half Day", "Work From Home"]
+	# end: auto-generated types
 
 
 @frappe.whitelist()
@@ -23,6 +46,8 @@ def get_employees(
 	employment_type: str | None = None,
 	designation: str | None = None,
 	employee_grade: str | None = None,
+	shift: str | None = None,
+	filter_by_shift: bool | None = None,
 ) -> dict[str, list]:
 	filters = {"status": "Active", "date_of_joining": ["<=", date]}
 	# Virtual (management-only) employees keep no attendance — exclude them.
@@ -72,6 +97,8 @@ def get_employees(
 	unmarked_attendance = _get_unmarked_attendance(
 		employee_list, [*attendance_list, *half_day_attendance_list]
 	)
+	if filter_by_shift:
+		unmarked_attendance = _get_unmarked_attendance_with_shift(unmarked_attendance, shift, date)
 	return {
 		"marked": attendance_list,
 		"half_day_marked": half_day_attendance_list,
@@ -90,7 +117,46 @@ def _get_unmarked_attendance(employee_list: list[dict], attendance_list: list[di
 	return unmarked_attendance
 
 
-@frappe.whitelist()
+def _get_unmarked_attendance_with_shift(unmarked_attendance, shift, date):
+	# Fetch employees based on Shift Assignment
+	shift_assigned_employees = frappe.get_list(
+		"Shift Assignment",
+		filters={
+			"shift_type": shift,
+			"start_date": ["<=", frappe.utils.getdate(date)],
+		},
+		fields=["employee"],
+	)
+	# Fetch employees based on default shifts
+	default_shift_employees = frappe.get_list(
+		"Employee",
+		filters={
+			"default_shift": shift,
+		},
+		fields=["employee"],
+	)
+
+	all_employees_with_shift = shift_assigned_employees + default_shift_employees
+	distinct_employees_with_shift = {emp["employee"] for emp in all_employees_with_shift}
+
+	# Filter unmarked attendance based on assigned employees
+	shiftwise_unmarked_attendance = []
+	for emp in unmarked_attendance:
+		if emp["employee"] in distinct_employees_with_shift:
+			shiftwise_unmarked_attendance.append(emp)
+
+	return shiftwise_unmarked_attendance
+
+
+def get_permission_check_fields(doctype: str) -> list[str]:
+	"""Columns needed to evaluate document permissions without loading the document."""
+	link_fields = [
+		df.fieldname for df in frappe.get_meta(doctype).get_link_fields() if not df.ignore_user_permissions
+	]
+	return ["name", "owner", "docstatus", *link_fields]
+
+
+@frappe.whitelist(methods=["POST"])
 def mark_employee_attendance(
 	employee_list: list | str,
 	status: str,
@@ -106,6 +172,10 @@ def mark_employee_attendance(
 ) -> None:
 	if isinstance(employee_list, str):
 		employee_list = json.loads(employee_list)
+
+	if employee_list:
+		frappe.has_permission("Attendance", "create", throw=True)
+		validate_employee_access(employee_list, company)
 
 	for employee in employee_list:
 		leave_type = None
@@ -127,12 +197,33 @@ def mark_employee_attendance(
 		attendance.insert()
 		attendance.submit()
 	if mark_half_day:
+		frappe.has_permission("Attendance", "write", throw=True)
 		if isinstance(half_day_employee_list, str):
 			half_day_employee_list = json.loads(half_day_employee_list)
+
+		validate_employee_access(half_day_employee_list, company)
+
+		eligible_attendance = frappe.get_list(
+			"Attendance",
+			filters={
+				"employee": ["in", half_day_employee_list],
+				"attendance_date": date,
+				"docstatus": 1,
+			},
+			fields=get_permission_check_fields("Attendance"),
+			limit=0,
+		)
+		if not eligible_attendance:
+			return
+
+		for row in eligible_attendance:
+			# in-memory document, no fetch: the engine needs meta, owner and link values
+			attendance = frappe.get_doc(doctype="Attendance", **row)
+			frappe.has_permission("Attendance", "write", doc=attendance, throw=True)
+
 		Attendance = frappe.qb.DocType("Attendance")
-		for employee in half_day_employee_list:
-			frappe.qb.update(Attendance).where(
-				(Attendance.employee == employee) & (Attendance.attendance_date == date)
-			).set(Attendance.half_day_status, half_day_status).set(Attendance.shift, shift).set(
-				Attendance.late_entry, late_entry
-			).set(Attendance.early_exit, early_exit).set(Attendance.modify_half_day_status, 0).run()
+		frappe.qb.update(Attendance).where(
+			Attendance.name.isin([row.name for row in eligible_attendance])
+		).set(Attendance.half_day_status, half_day_status).set(Attendance.shift, shift).set(
+			Attendance.late_entry, late_entry or 0
+		).set(Attendance.early_exit, early_exit or 0).set(Attendance.modify_half_day_status, 0).run()

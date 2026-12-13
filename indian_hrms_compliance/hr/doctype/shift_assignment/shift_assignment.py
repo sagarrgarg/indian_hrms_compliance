@@ -2,7 +2,7 @@
 # For license information, please see license.txt
 
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import frappe
 from frappe import _
@@ -39,6 +39,7 @@ class ShiftAssignment(Document):
 	def on_cancel(self):
 		self.validate_employee_checkin()
 		self.validate_attendance()
+		self.db_set("status", "Inactive", update_modified=False)
 
 	def validate_employee_checkin(self):
 		checkins = frappe.get_all(
@@ -165,7 +166,7 @@ def has_overlapping_timings(shift_1: str, shift_2: str) -> bool:
 
 
 @frappe.whitelist()
-def get_events(start, end, filters=None):
+def get_events(start: str | date, end: str | date, filters: str | list | None = None):
 	employee = frappe.db.get_value(
 		"Employee", {"user_id": frappe.session.user}, ["name", "company"], as_dict=True
 	)
@@ -179,7 +180,7 @@ def get_events(start, end, filters=None):
 
 
 def mark_expired_shift_assignments_as_inactive():
-	today = getdate()
+	yesterday = add_days(getdate(), -1)
 	shift_assignment = frappe.qb.DocType("Shift Assignment")
 
 	expired_assignments = (
@@ -189,7 +190,7 @@ def mark_expired_shift_assignments_as_inactive():
 			(shift_assignment.docstatus == 1)
 			& (shift_assignment.status == "Active")
 			& (shift_assignment.end_date.isnotnull())
-			& (shift_assignment.end_date < today)
+			& (shift_assignment.end_date < yesterday)
 		)
 	).run(pluck=True)
 
@@ -267,7 +268,7 @@ def get_shift_type_timing(shift_types):
 	shift_timing_map = {}
 	data = frappe.get_all(
 		"Shift Type",
-		filters={"name": ("IN", shift_types)},
+		filters=[["name", "in", shift_types]],
 		fields=["name", "start_time", "end_time"],
 	)
 
@@ -277,8 +278,8 @@ def get_shift_type_timing(shift_types):
 	return shift_timing_map
 
 
-def get_shift_for_time(shifts: list[dict], for_timestamp: datetime) -> dict:
-	"""Returns shift with details for given timestamp"""
+def get_valid_shifts_for_time(shifts: list[dict], for_timestamp: datetime) -> list[dict]:
+	"""Returns all shifts active at the given timestamp, sorted with overlapping timings adjusted"""
 	valid_shifts = []
 
 	for assignment in shifts:
@@ -293,7 +294,12 @@ def get_shift_for_time(shifts: list[dict], for_timestamp: datetime) -> dict:
 	valid_shifts.sort(key=lambda x: x["actual_start"])
 	_adjust_overlapping_shifts(valid_shifts)
 
-	return get_exact_shift(valid_shifts, for_timestamp)
+	return valid_shifts
+
+
+def get_shift_for_time(shifts: list[dict], for_timestamp: datetime) -> dict:
+	"""Returns shift with details for given timestamp"""
+	return get_exact_shift(get_valid_shifts_for_time(shifts, for_timestamp), for_timestamp)
 
 
 def _is_shift_outside_assignment_period(shift_details: dict, assignment: dict) -> bool:
@@ -470,8 +476,8 @@ def get_prev_or_next_shift(
 	if consider_default_shift and default_shift:
 		direction = -1 if next_shift_direction == "reverse" else 1
 		for i in range(MAX_DAYS):
-			date = for_timestamp + timedelta(days=direction * (i + 1))
-			shift_details = get_employee_shift(employee, date, consider_default_shift, None)
+			date_time = for_timestamp + timedelta(days=direction * (i + 1))
+			shift_details = get_employee_shift(employee, date_time, consider_default_shift, None)
 			if shift_details:
 				return shift_details
 	else:
