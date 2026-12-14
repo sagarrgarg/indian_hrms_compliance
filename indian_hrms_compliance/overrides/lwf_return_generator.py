@@ -117,7 +117,12 @@ def _slip_employer_lwf(slip, mapping):
 
 
 def _slip_gross_earnings(slip):
-	return sum(flt(r.amount) for r in (slip.get("earnings") or []))
+	"""Gross wages LWF was worked out on. Summing every earning row counted the
+	employer LWF and other statistical rows (not paid to the employee) and the
+	Statutory Bonus (not wages)."""
+	from indian_hrms_compliance.overrides.state_statutory import lwf_wages
+
+	return lwf_wages(slip)
 
 
 # ---------------------------------------------------------------------------
@@ -192,6 +197,7 @@ def _attach_csv(doc, csv_content, fieldname="lwf_csv"):
 def generate_lwf_return(lwf_return_name):
 	"""Build per-employee LWF rows + CSV. Idempotent."""
 	doc = frappe.get_doc("LWF Return", lwf_return_name)
+	doc.check_permission("write")
 	if doc.filing_status == "Filed":
 		frappe.throw(
 			_("LWF Return {0} is already Filed — cancel it first.").format(doc.name)
@@ -303,6 +309,7 @@ def generate_lwf_return(lwf_return_name):
 @frappe.whitelist()
 def mark_lwf_return_filed(lwf_return_name):
 	doc = frappe.get_doc("LWF Return", lwf_return_name)
+	doc.check_permission("write")
 	if doc.filing_status != "Generated":
 		frappe.throw(
 			_("Only Generated LWF Returns can be marked as Filed. Current status: {0}").format(

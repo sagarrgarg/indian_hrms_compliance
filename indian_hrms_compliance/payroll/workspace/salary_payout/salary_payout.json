@@ -204,7 +204,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Deduction Reports",
-   "link_count": 1,
+   "link_count": 2,
    "onboard": 0,
    "type": "Card Break"
   },
@@ -214,6 +214,16 @@
    "label": "Income Tax Deductions",
    "link_count": 0,
    "link_to": "Income Tax Deductions",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Statutory Annual Reconciliation",
+   "link_count": 0,
+   "link_to": "Statutory Annual Reconciliation",
    "link_type": "Report",
    "onboard": 0,
    "type": "Link"
@@ -394,7 +404,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-14 12:00:00.000000",
+ "modified": "2026-12-14 17:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "Salary Payout",

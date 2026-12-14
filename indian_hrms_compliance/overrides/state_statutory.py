@@ -6,7 +6,8 @@
 A single Salary Structure can serve employees across states: at slip time we
 resolve the employee's work state and overwrite the mapped PT / LWF deduction
 with the amount that state actually mandates (PT from the state's slab, LWF in
-the state's deduction months, flat or a capped percentage of gross).
+the state's deduction months, flat or a capped percentage of gross wages,
+which leave out the Statutory Bonus).
 
 The employer LWF share goes on the slip as a statistical earning (employer cost,
 never a deduction) when the mapping names an lwf_employer_component.
@@ -57,10 +58,29 @@ def apply_state_statutory_overrides(slip):
 
 	# --- LWF (only in the state's deduction months) ---
 	if mapping.get("lwf_employee_component") and state.lwf_applicable and _is_lwf_month(state, month):
-		employee, employer = lwf_amounts(state, flt(slip.gross_pay)) if flt(slip.payment_days) else (0, 0)
+		employee, employer = lwf_amounts(state, lwf_wages(slip)) if flt(slip.payment_days) else (0, 0)
 		_set_deduction(slip, mapping.lwf_employee_component, employee)
 		if mapping.get("lwf_employer_component"):
 			_set_statistical_earning(slip, mapping.lwf_employer_component, employer)
+
+
+def lwf_wages(slip):
+	"""Wages LWF is worked out on: gross pay without the earnings flagged
+	'Exclude from Gross Wages' on Salary Component (the monthly Statutory Bonus).
+	Bonus is not wages, so it must not raise a percentage-of-gross LWF."""
+	excluded = set()
+	if frappe.get_meta("Salary Component").has_field("exclude_from_gross_wages"):
+		excluded = set(
+			frappe.get_all("Salary Component", filters={"exclude_from_gross_wages": 1}, pluck="name")
+		)
+	bonus = sum(
+		flt(row.amount)
+		for row in slip.get("earnings") or []
+		if row.salary_component in excluded
+		and not row.get("do_not_include_in_total")
+		and not row.get("statistical_component")
+	)
+	return flt(slip.gross_pay) - bonus
 
 
 def lwf_amounts(state, gross):

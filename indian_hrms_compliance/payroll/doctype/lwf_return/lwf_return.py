@@ -10,9 +10,16 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 
+from indian_hrms_compliance.payroll.return_period import set_period_fields
+
 
 class LWFReturn(Document):
+	def autoname(self):
+		# fill the label first: the name format uses it
+		set_period_fields(self)
+
 	def validate(self):
+		set_period_fields(self)
 		self._enforce_unique_period()
 
 	def _enforce_unique_period(self):
