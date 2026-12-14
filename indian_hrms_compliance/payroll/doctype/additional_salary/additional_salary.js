@@ -132,8 +132,8 @@ frappe.ui.form.on("Additional Salary", {
 	set_component_query: function (frm) {
 		if (!frm.doc.company) return;
 
+		// Salary Component has no company field; filtering on it is refused on v16
 		let filters = {
-			company: frm.doc.company,
 			disabled: 0,
 		};
 

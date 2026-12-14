@@ -38,7 +38,10 @@
   "deduct_tax_for_unsubmitted_tax_exemption_proof",
   "payment_days_tab",
   "total_working_days",
+  "weekly_off_days",
+  "holiday_days",
   "unmarked_days",
+  "paid_leave_days",
   "leave_without_pay",
   "column_break_geio",
   "absent_days",
@@ -269,6 +272,33 @@
    "oldfieldtype": "Int",
    "read_only": 1,
    "reqd": 1
+  },
+  {
+   "default": "0",
+   "description": "Weekly offs in the pay period, from the employee's holiday list.",
+   "fieldname": "weekly_off_days",
+   "fieldtype": "Float",
+   "label": "Weekly Offs",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "description": "Holidays other than weekly offs in the pay period.",
+   "fieldname": "holiday_days",
+   "fieldtype": "Float",
+   "label": "Holidays",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "default": "0",
+   "description": "Approved paid leave in the pay period (a half day counts 0.5). Paid leave is part of Payment Days.",
+   "fieldname": "paid_leave_days",
+   "fieldtype": "Float",
+   "label": "Paid Leave Days",
+   "no_copy": 1,
+   "read_only": 1
   },
   {
    "fieldname": "leave_without_pay",
@@ -826,7 +856,7 @@
  "idx": 9,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-14 12:00:00.000000",
+ "modified": "2026-12-14 17:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "Salary Slip",

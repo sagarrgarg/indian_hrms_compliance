@@ -50,6 +50,8 @@ def get_payroll_settings_for_payment_days() -> dict:
 			"sandwich_rule_trigger",
 			"sandwich_rule_flanks",
 			"sandwich_rule_applies_to",
+			"max_sandwiched_days",
+			"sandwich_exempt_weekdays",
 		],
 		as_dict=True,
 	)

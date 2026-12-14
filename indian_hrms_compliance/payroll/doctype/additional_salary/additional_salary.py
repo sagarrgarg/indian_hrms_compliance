@@ -5,7 +5,18 @@
 import frappe
 from frappe import _, bold
 from frappe.model.document import Document
-from frappe.utils import comma_and, date_diff, flt, formatdate, get_link_to_form, getdate, now_datetime
+from frappe.utils import (
+	add_months,
+	cint,
+	comma_and,
+	date_diff,
+	flt,
+	formatdate,
+	get_first_day,
+	get_link_to_form,
+	getdate,
+	now_datetime,
+)
 
 from indian_hrms_compliance.hr.utils import validate_active_employee
 
@@ -22,6 +33,10 @@ APPROVAL_EXEMPT_SOURCES = (
 	"Employee Incentive",
 	"Employee Referral",
 )
+
+
+def month_label(day) -> str:
+	return getdate(day).strftime("%B %Y")
 
 
 class AdditionalSalary(Document):
@@ -105,9 +120,68 @@ class AdditionalSalary(Document):
 		self.validate_duplicate_additional_salary()
 		self.validate_tax_component_overwrite()
 		self.validate_accrual_component()
+		self.validate_arrear_month()
 
 		if flt(self.amount) < 0:
 			frappe.throw(_("Amount should not be less than zero"))
+
+	def validate_arrear_month(self):
+		"""Arrears for a month are payable only in the following month's payroll
+		(Payroll Settings > Arrear Payout Validity): October arrears not paid in
+		November cannot be paid in December. Arrears the Arrear document computes
+		over several months keep their own dates."""
+		if not self.meta.has_field("arrear_for_month") or self.ref_doctype in ("Arrear", "Payroll Correction"):
+			return
+		if self.salary_component:
+			self.is_arrear_payout = cint(
+				frappe.get_cached_value("Salary Component", self.salary_component, "is_arrear_payout")
+			)
+		if not (self.is_arrear_payout or self.arrear_for_month):
+			return
+		if not self.arrear_for_month:
+			frappe.throw(_("Set Arrear For Month: the month these arrears belong to."), title=_("Arrears"))
+		if self.is_recurring:
+			frappe.throw(_("Arrears are paid once, so they cannot be recurring."), title=_("Arrears"))
+
+		arrear_month = get_first_day(self.arrear_for_month)
+		payroll_month = get_first_day(self.payroll_date)
+		if payroll_month <= arrear_month:
+			frappe.throw(
+				_("Arrears for {0} are paid in a later month's payroll. Set the Payroll Date after {0}.").format(
+					month_label(arrear_month)
+				),
+				title=_("Arrears"),
+			)
+
+		validity = frappe.db.get_single_value("Payroll Settings", "arrear_payout_validity") or "Next Month Only"
+		if validity != "Next Month Only":
+			return
+		due_month = add_months(arrear_month, 1)
+		if payroll_month != due_month:
+			frappe.throw(
+				_(
+					"Arrears for {0} can be paid only in the {1} payroll; after that they lapse. Set the Payroll Date in {1}."
+				).format(month_label(arrear_month), month_label(due_month)),
+				title=_("Arrears Lapsed"),
+			)
+		if self.docstatus == 0 or self.is_new():
+			slip = frappe.db.get_value(
+				"Salary Slip",
+				{
+					"employee": self.employee,
+					"docstatus": 1,
+					"start_date": ("<=", self.payroll_date),
+					"end_date": (">=", self.payroll_date),
+				},
+				"name",
+			)
+			if slip:
+				frappe.throw(
+					_(
+						"The {0} salary slip {1} is already submitted, so arrears for {2} can no longer be paid; they have lapsed."
+					).format(month_label(due_month), slip, month_label(arrear_month)),
+					title=_("Arrears Lapsed"),
+				)
 
 	def validate_accrual_component(self):
 		# A manual payout of an accrual component (e.g. the year-end bonus) settles

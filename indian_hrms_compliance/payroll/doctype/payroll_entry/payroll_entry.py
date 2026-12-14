@@ -1853,6 +1853,53 @@ def submit_salary_slips_for_employees(payroll_entry, salary_slips, publish_progr
 
 
 @frappe.whitelist()
+def get_day_summary(payroll_entry: str) -> dict:
+	"""The period's calendar (days, weekly offs, holidays from the company's holiday
+	list) and the day counts on each salary slip of this payroll run."""
+	from indian_hrms_compliance.hr.day_counts import count_holidays
+	from indian_hrms_compliance.utils.holiday_list import get_holiday_weekly_off_map
+
+	doc = frappe.get_doc("Payroll Entry", payroll_entry)
+	doc.check_permission("read")
+	start, end = getdate(doc.start_date), getdate(doc.end_date)
+	holiday_list = frappe.get_cached_value("Company", doc.company, "default_holiday_list")
+	weekly_offs = holidays = 0
+	if holiday_list:
+		weekly_offs, holidays = count_holidays(get_holiday_weekly_off_map(holiday_list, start, end), start, end)
+	calendar_days = date_diff(end, start) + 1
+	period = {
+		"holiday_list": holiday_list,
+		"calendar_days": calendar_days,
+		"weekly_offs": weekly_offs,
+		"holidays": holidays,
+		"working_days": calendar_days - weekly_offs - holidays,
+	}
+
+	meta = frappe.get_meta("Salary Slip")
+	day_fields = [
+		f
+		for f in (
+			"total_working_days",
+			"weekly_off_days",
+			"holiday_days",
+			"paid_leave_days",
+			"leave_without_pay",
+			"absent_days",
+			"sandwich_days",
+			"payment_days",
+		)
+		if meta.has_field(f)
+	]
+	slips = frappe.get_all(
+		"Salary Slip",
+		filters={"payroll_entry": doc.name, "docstatus": ("!=", 2)},
+		fields=["name", "employee", "employee_name", *day_fields],
+		order_by="employee asc",
+	)
+	return {"period": period, "fields": day_fields, "slips": slips}
+
+
+@frappe.whitelist()
 @frappe.validate_and_sanitize_search_inputs
 def get_payroll_entries_for_jv(doctype, txt, searchfield, start, page_len, filters):
 	# nosemgrep: frappe-semgrep-rules.rules.frappe-using-db-sql

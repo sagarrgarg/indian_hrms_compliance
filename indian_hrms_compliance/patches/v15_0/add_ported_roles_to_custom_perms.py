@@ -15,6 +15,7 @@ PORTED_ROLES = {
 	"KRA": ["HR Manager", "HR User"],
 	"Leave Control Panel": ["HR Manager"],
 	"Offer Term": ["HR Manager", "System Manager"],
+	"Payroll Settings": ["HR Manager"],  # HR sets the sandwich and arrear rules
 }
 
 

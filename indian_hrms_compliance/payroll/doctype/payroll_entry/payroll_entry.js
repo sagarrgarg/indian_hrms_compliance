@@ -6,6 +6,66 @@ var in_progress = false;
 frappe.provide("erpnext.accounts.dimensions");
 
 frappe.ui.form.on("Payroll Entry", {
+	render_day_summary: function (frm) {
+		const wrapper = frm.fields_dict.day_summary_html && frm.fields_dict.day_summary_html.$wrapper;
+		if (!wrapper) return;
+		if (frm.is_new() || !frm.doc.start_date || !frm.doc.end_date) {
+			wrapper.empty();
+			return;
+		}
+		frappe.call({
+			method: "indian_hrms_compliance.payroll.doctype.payroll_entry.payroll_entry.get_day_summary",
+			args: { payroll_entry: frm.doc.name },
+			callback: (r) => {
+				if (!r.message) return;
+				const { period, fields, slips } = r.message;
+				const labels = {
+					total_working_days: __("Working Days"),
+					weekly_off_days: __("Weekly Offs"),
+					holiday_days: __("Holidays"),
+					paid_leave_days: __("Paid Leave"),
+					leave_without_pay: __("LWP"),
+					absent_days: __("Absent"),
+					sandwich_days: __("Sandwich Days"),
+					payment_days: __("Paid Days"),
+				};
+				const num = (v) => frappe.format(v || 0, { fieldtype: "Float", precision: 1 });
+				let html = `<p class="text-muted">${__(
+					"Period: {0} days, {1} weekly offs, {2} holidays, {3} working days",
+					[period.calendar_days, period.weekly_offs, period.holidays, period.working_days]
+				)}${
+					period.holiday_list
+						? ` (${__("Holiday List")}: ${frappe.utils.escape_html(period.holiday_list)})`
+						: ` &middot; ${__("No default Holiday List on the Company")}`
+				}</p>`;
+				if (slips.length) {
+					const head = fields.map((f) => `<th class="text-right">${labels[f] || f}</th>`).join("");
+					const rows = slips
+						.map(
+							(s) =>
+								`<tr><td><a href="/app/salary-slip/${encodeURIComponent(s.name)}">${frappe.utils.escape_html(
+									s.employee
+								)}</a></td><td>${frappe.utils.escape_html(s.employee_name || "")}</td>${fields
+									.map((f) => `<td class="text-right">${num(s[f])}</td>`)
+									.join("")}</tr>`
+						)
+						.join("");
+					const totals = fields
+						.map((f) => `<td class="text-right"><b>${num(slips.reduce((t, s) => t + (s[f] || 0), 0))}</b></td>`)
+						.join("");
+					html += `<div class="table-responsive"><table class="table table-bordered table-sm">
+						<thead><tr><th>${__("Employee")}</th><th>${__("Name")}</th>${head}</tr></thead>
+						<tbody>${rows}</tbody>
+						<tfoot><tr><td colspan="2"><b>${__("Total")}</b></td>${totals}</tr></tfoot>
+					</table></div>`;
+				} else {
+					html += `<p class="text-muted">${__("Each employee's day counts appear here once salary slips are created.")}</p>`;
+				}
+				wrapper.html(html);
+			},
+		});
+	},
+
 	onload: function (frm) {
 		frm.ignore_doctypes_on_cancel_all = ["Salary Slip", "Journal Entry"];
 
@@ -53,6 +113,7 @@ frappe.ui.form.on("Payroll Entry", {
 
 	refresh: function (frm) {
 		if (frm.doc.status === "Queued") frm.page.btn_secondary.hide();
+		frm.events.render_day_summary(frm);
 
 		if (frm.doc.docstatus === 0 && !frm.is_new()) {
 			frm.page.clear_primary_action();

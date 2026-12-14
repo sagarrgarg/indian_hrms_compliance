@@ -47,6 +47,7 @@ from indian_hrms_compliance.payroll.doctype.payroll_period.payroll_period import
 	get_payroll_period,
 	get_period_factor,
 )
+from indian_hrms_compliance.payroll.doctype.payroll_settings.payroll_settings import parse_weekdays
 from indian_hrms_compliance.payroll.doctype.salary_slip.salary_slip_loan_utils import (
 	cancel_loan_repayment_entry,
 	make_loan_repayment_entry,
@@ -893,6 +894,7 @@ class SalarySlip(AccountsController):
 				"sandwich_rule_flanks",
 				"sandwich_rule_applies_to",
 				"max_sandwiched_days",
+				"sandwich_exempt_weekdays",
 			),
 			as_dict=1,
 		)
@@ -945,6 +947,7 @@ class SalarySlip(AccountsController):
 
 		self.leave_without_pay = lwp
 		self.total_working_days = working_days
+		self.set_day_summary(holidays)
 
 		payment_days = self.get_payment_days(payroll_settings.include_holidays_in_total_working_days)
 
@@ -1075,6 +1078,60 @@ class SalarySlip(AccountsController):
 		)
 		return sum(flt(r.grace_days) for r in rows)
 
+	def set_day_summary(self, holidays: list):
+		"""Weekly offs, other holidays and paid leave in the pay period, shown next to
+		Working Days and Payment Days so the slip explains every day of the month."""
+		from indian_hrms_compliance.hr.day_counts import count_holidays, get_employee_holidays
+
+		holiday_map = get_employee_holidays({self.employee: self.company}, self.start_date, self.end_date)
+		self.weekly_off_days, self.holiday_days = count_holidays(
+			holiday_map.get(self.employee), self.start_date, self.end_date
+		)
+		self.paid_leave_days = self._get_paid_leave_days(holidays)
+
+	def _get_paid_leave_days(self, holidays: list) -> float:
+		"""Approved paid leave inside the period and the employee's service; a half
+		day counts 0.5. Holidays inside a leave count only if the leave type
+		includes holidays, as in the leave balance."""
+		LeaveApplication = frappe.qb.DocType("Leave Application")
+		LeaveType = frappe.qb.DocType("Leave Type")
+		leaves = (
+			frappe.qb.from_(LeaveApplication)
+			.inner_join(LeaveType)
+			.on(LeaveType.name == LeaveApplication.leave_type)
+			.select(
+				LeaveApplication.from_date,
+				LeaveApplication.to_date,
+				LeaveApplication.half_day,
+				LeaveApplication.half_day_date,
+				LeaveType.include_holiday,
+			)
+			.where(
+				(LeaveApplication.employee == self.employee)
+				& (LeaveApplication.docstatus == 1)
+				& (LeaveApplication.status == "Approved")
+				& (LeaveType.is_lwp == 0)
+				& (LeaveType.is_ppl == 0)
+				& (LeaveApplication.from_date <= self.end_date)
+				& (LeaveApplication.to_date >= self.start_date)
+			)
+			.run(as_dict=True)
+		)
+		holiday_dates = {getdate(day) for day in holidays or []}
+		first = max(getdate(self.start_date), getdate(self.joining_date or self.start_date))
+		last = min(getdate(self.end_date), getdate(self.relieving_date or self.end_date))
+		days = 0.0
+		for leave in leaves:
+			day = max(getdate(leave.from_date), first)
+			while day <= min(getdate(leave.to_date), last):
+				if leave.include_holiday or day not in holiday_dates:
+					half = cint(leave.half_day) and (
+						getdate(leave.half_day_date or leave.from_date) == day or leave.from_date == leave.to_date
+					)
+					days += 0.5 if half else 1
+				day = add_days(day, 1)
+		return flt(days)
+
 	def get_holiday_weekly_offs(self, holiday_list, start_date, end_date) -> dict:
 		"""{holiday_date: is_weekly_off} — shares the holiday cache bucket (and so its
 		invalidation) with get_holidays_for_employee, under its own key prefix."""
@@ -1129,6 +1186,7 @@ class SalarySlip(AccountsController):
 		) == "Weekly Offs Only"
 		both_sides = (payroll_settings.get("sandwich_rule_flanks") or "Both Sides") == "Both Sides"
 		max_per_block = cint(payroll_settings.get("max_sandwiched_days"))
+		exempt_weekdays = set(parse_weekdays(payroll_settings.get("sandwich_exempt_weekdays")))
 
 		unpaid_dates = self._get_unpaid_absence_dates(window_start, window_end, holiday_map, payroll_settings)
 		if not unpaid_dates:
@@ -1153,6 +1211,7 @@ class SalarySlip(AccountsController):
 				if period_start <= day <= period_end
 				and day not in already_docked
 				and (not weekly_offs_only or holiday_map[day])
+				and day.strftime("%A") not in exempt_weekdays
 			]
 			if not eligible:
 				continue

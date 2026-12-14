@@ -30,6 +30,7 @@
   "do_not_include_in_accounts",
   "remove_if_zero_valued",
   "arrear_component",
+  "is_arrear_payout",
   "disabled",
   "section_break_5",
   "accounts",
@@ -310,6 +311,14 @@
   },
   {
    "default": "0",
+   "depends_on": "eval:doc.type == 'Earning'",
+   "description": "Pays an earlier month's arrears through Additional Salary. Each such entry names the month it is for, and Payroll Settings decides how long it stays payable (by default only in the next month's payroll).",
+   "fieldname": "is_arrear_payout",
+   "fieldtype": "Check",
+   "label": "Arrear Payout"
+  },
+  {
+   "default": "0",
    "depends_on": "eval:doc.do_not_include_in_total",
    "description": "If enabled, the amount will be excluded from accounting entries during Journal Entry creation.",
    "fieldname": "do_not_include_in_accounts",
@@ -320,7 +329,7 @@
  "icon": "fa fa-flag",
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-14 12:00:00.000000",
+ "modified": "2026-12-14 17:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "Salary Component",

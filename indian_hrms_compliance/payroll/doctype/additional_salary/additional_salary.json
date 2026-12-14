@@ -19,6 +19,8 @@
   "from_date",
   "to_date",
   "payroll_date",
+  "is_arrear_payout",
+  "arrear_for_month",
   "amended_from",
   "salary_details_section",
   "salary_component",
@@ -76,7 +78,7 @@
   },
   {
    "default": "0",
-   "description": "Full paid days to add for this employee this period as a company grace / increment \u2014 scales EVERY payment-days component (Basic, HRA, allowances, and the PF/ESI computed on them). Leave Salary Component and Amount blank for a days-only grant.",
+   "description": "Full paid days to add for this employee this period as a company grace / increment — scales EVERY payment-days component (Basic, HRA, allowances, and the PF/ESI computed on them). Leave Salary Component and Amount blank for a days-only grant.",
    "fieldname": "grace_days",
    "fieldtype": "Float",
    "label": "Grace Days (full-day increment)",
@@ -107,6 +109,24 @@
    "label": "Payroll Date",
    "mandatory_depends_on": "eval:(doc.is_recurring==0)",
    "search_index": 1
+  },
+  {
+   "default": "0",
+   "fetch_from": "salary_component.is_arrear_payout",
+   "fieldname": "is_arrear_payout",
+   "fieldtype": "Check",
+   "hidden": 1,
+   "label": "Arrear Payout",
+   "read_only": 1
+  },
+  {
+   "depends_on": "eval:doc.is_arrear_payout || doc.arrear_for_month",
+   "description": "The month these arrears belong to. By default they can be paid only in the next month's payroll, after which they lapse (Payroll Settings > Arrear Payout Validity).",
+   "fieldname": "arrear_for_month",
+   "fieldtype": "Date",
+   "label": "Arrear For Month",
+   "mandatory_depends_on": "eval:doc.is_arrear_payout",
+   "no_copy": 0
   },
   {
    "fetch_from": "employee.employee_name",
@@ -275,7 +295,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-08-04 14:00:00.000000",
+ "modified": "2026-12-14 17:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "Additional Salary",

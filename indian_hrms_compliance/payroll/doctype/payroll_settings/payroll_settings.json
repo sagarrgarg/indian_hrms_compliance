@@ -21,6 +21,9 @@
   "sandwich_rule_column_break",
   "sandwich_rule_applies_to",
   "max_sandwiched_days",
+  "sandwich_exempt_weekdays",
+  "arrear_section",
+  "arrear_payout_validity",
   "column_break_rnoq",
   "disable_rounded_total",
   "column_break_gzpl",
@@ -239,13 +242,33 @@
    "fieldtype": "Int",
    "label": "Max Sandwiched Days per Block",
    "non_negative": 1
+  },
+  {
+   "depends_on": "apply_sandwich_rule",
+   "description": "Weekdays the sandwich rule never docks, comma separated, e.g. <b>Sunday</b>. A Sunday off stays paid even when the employee is absent on the Saturday and the Monday. Add or remove days as your policy changes; leave blank to let the rule dock any day.",
+   "fieldname": "sandwich_exempt_weekdays",
+   "fieldtype": "Data",
+   "label": "Never Sandwich These Days"
+  },
+  {
+   "fieldname": "arrear_section",
+   "fieldtype": "Section Break",
+   "label": "Arrears"
+  },
+  {
+   "default": "Next Month Only",
+   "description": "<b>Next Month Only</b>: arrears for a month (Additional Salary with an Arrear Payout component) can be paid only in the following month's payroll. October arrears not paid in November cannot be paid in December. <b>No Limit</b>: any later month. Arrears computed by the Arrear document are not affected.",
+   "fieldname": "arrear_payout_validity",
+   "fieldtype": "Select",
+   "label": "Arrear Payout Validity",
+   "options": "Next Month Only\nNo Limit"
   }
  ],
  "icon": "fa fa-cog",
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-14 12:00:00.000000",
+ "modified": "2026-12-14 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "Payroll Settings",
@@ -258,6 +281,11 @@
    "read": 1,
    "role": "System Manager",
    "share": 1,
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "HR Manager",
    "write": 1
   }
  ],

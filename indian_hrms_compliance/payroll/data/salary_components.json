@@ -16,7 +16,8 @@
         "doctype": "Salary Component",
         "salary_component": "Arrear",
         "description": "Arrear",
-        "type": "Earning"
+        "type": "Earning",
+        "is_arrear_payout": 1
     },
     {
         "doctype": "Salary Component",
