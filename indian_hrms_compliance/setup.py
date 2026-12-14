@@ -31,7 +31,9 @@ def before_uninstall():
 
 
 def after_app_install(app_name):
-	"""Set up loan integration with payroll"""
+	"""Set up loan integration with payroll, and India Compliance's GST fields for HR"""
+	if app_name == "india_compliance":
+		sync_india_compliance_fields()
 	if app_name != "lending":
 		return
 
@@ -138,6 +140,20 @@ PROBATION_LETTER_TEMPLATES = [
 		"closing_notes": "For {{ doc.company }}\n\n\nAuthorised Signatory\nHuman Resources",
 	},
 ]
+
+
+def sync_india_compliance_fields():
+	"""India Compliance adds its HR fields (the company GSTIN on Expense Claim) only when an
+	app named "hrms" is installed, which this app is not, yet it always loads its Expense
+	Claim form script, which then fails on every claim. Create them here. Idempotent: it
+	updates fields that exist."""
+	if "india_compliance" not in frappe.get_installed_apps():
+		return
+	try:
+		from india_compliance.gst_india.setup import create_hrms_custom_fields
+	except ImportError:
+		return
+	create_hrms_custom_fields()
 
 
 def sync_custom_fields():

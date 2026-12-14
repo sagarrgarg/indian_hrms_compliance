@@ -78,6 +78,8 @@ frappe.query_reports["Employee Leave Balance"] = {
 			},
 			freeze: true,
 			callback: (data) => {
+				// no active Leave Period covering today: leave the dates for the user to pick
+				if (!data.message?.length) return;
 				frappe.query_report.set_filter_value("from_date", data.message[0].from_date);
 				frappe.query_report.set_filter_value("to_date", data.message[0].to_date);
 			},
