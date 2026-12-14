@@ -66,12 +66,13 @@
 
 <script setup>
 import { IonPage, IonContent } from "@ionic/vue"
-import { ref, computed, onMounted } from "vue"
+import { ref, computed, onMounted, inject } from "vue"
 import { Button, FormControl, toast } from "frappe-ui"
 import { useRouter } from "vue-router"
 
 import { grantFormOptions, requestGrant } from "@/data/grants"
 
+const __ = inject("$translate")
 const router = useRouter()
 
 const options = ref({ employees: [], components: [], grant_types: [] })

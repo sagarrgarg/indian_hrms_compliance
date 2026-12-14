@@ -21,6 +21,7 @@ import { ref, watch, inject } from "vue"
 
 import FormView from "@/components/FormView.vue"
 
+const __ = inject("$translate")
 const employee = inject("$employee")
 
 const props = defineProps({
