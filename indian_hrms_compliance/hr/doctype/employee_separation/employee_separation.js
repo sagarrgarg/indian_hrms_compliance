@@ -10,6 +10,26 @@ frappe.ui.form.on("Employee Separation", {
 	},
 
 	refresh: function (frm) {
+		if (frm.doc.docstatus === 1 && frm.doc.employee && frappe.model.can_create("Full and Final Statement")) {
+			frm.add_custom_button(__("Full and Final Statement"), () =>
+				frappe
+					.call({
+						method: "indian_hrms_compliance.overrides.full_and_final_extension.make_full_and_final",
+						args: { employee: frm.doc.employee },
+						freeze: true,
+					})
+					.then((r) => {
+						if (!r.message) return;
+						if (r.message.name) {
+							frappe.set_route("Form", "Full and Final Statement", r.message.name);
+						} else {
+							const doclist = frappe.model.sync(r.message.doc);
+							frappe.set_route("Form", doclist[0].doctype, doclist[0].name);
+						}
+					}),
+				__("Create")
+			);
+		}
 		if (frm.doc.employee) {
 			frm.add_custom_button(
 				__("Employee"),

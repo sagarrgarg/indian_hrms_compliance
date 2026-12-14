@@ -12,6 +12,7 @@
   "column_break_3",
   "holiday_list",
   "color",
+  "required_working_hours",
   "enable_auto_attendance",
   "mobile_checkin_section",
   "allow_employee_checkin_from_mobile_app",
@@ -174,6 +175,14 @@
    "options": "Blue\nCyan\nFuchsia\nGreen\nLime\nOrange\nPink\nRed\nViolet\nYellow"
   },
   {
+   "default": "0",
+   "description": "Hours an employee must complete on this shift. Attendance with fewer hours shows the shortfall in Hours Short and in the Working Hours Compliance report, and the app warns at check-out. To also dock pay, set Working Hours Threshold for Half Day (Auto Attendance Settings) to the same value. 0 turns the check off.",
+   "fieldname": "required_working_hours",
+   "fieldtype": "Float",
+   "label": "Required Working Hours",
+   "non_negative": 1
+  },
+  {
    "fieldname": "mobile_checkin_section",
    "fieldtype": "Section Break",
    "label": "Mobile Check-in"
@@ -194,7 +203,7 @@
   }
  ],
  "links": [],
- "modified": "2025-12-16 16:32:49.169920",
+ "modified": "2026-12-14 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Shift Type",

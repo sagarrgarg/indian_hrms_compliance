@@ -420,6 +420,19 @@ def get_unread_notifications_count() -> int:
 
 
 @frappe.whitelist()
+def mark_notification_as_read(name: int | str) -> None:
+	"""Employees can read but not write PWA Notifications, so the app marks one read here.
+	Only the user's own notifications are touched."""
+	frappe.db.set_value(
+		"PWA Notification",
+		{"name": name, "to_user": frappe.session.user},
+		"read",
+		1,
+		update_modified=False,
+	)
+
+
+@frappe.whitelist()
 def mark_all_notifications_as_read() -> None:
 	frappe.db.set_value(
 		"PWA Notification",

@@ -70,6 +70,24 @@
 				</div>
 			</template>
 
+			<div
+				v-if="nextAction.action === 'OUT' && shiftHours.data?.required_hours"
+				class="w-full rounded-lg px-4 py-3 text-sm"
+				:class="hoursShort > 0 ? 'bg-amber-50 text-amber-800' : 'bg-green-50 text-green-800'"
+			>
+				<div class="font-medium">
+					{{
+						__("Worked {0} of {1} required hours", [
+							formatHours(shiftHours.data.worked_hours),
+							formatHours(shiftHours.data.required_hours),
+						])
+					}}
+				</div>
+				<div v-if="hoursShort > 0" class="mt-0.5">
+					{{ __("Checking out now leaves you {0} short.", [formatHours(hoursShort)]) }}
+				</div>
+			</div>
+
 			<Button :loading="checkins.insert.loading" variant="solid" class="w-full py-5 text-sm disabled:bg-gray-700" @click="submitLog(nextAction.action)">
 				{{ __("Confirm {0}", [nextAction.label]) }}
 			</Button>
@@ -78,7 +96,7 @@
 </template>
 
 <script setup>
-import { createListResource, toast, FeatherIcon } from "frappe-ui"
+import { createListResource, createResource, toast, FeatherIcon } from "frappe-ui"
 import { computed, inject, ref, onMounted, onBeforeUnmount } from "vue"
 import { IonModal, modalController } from "@ionic/vue"
 
@@ -115,6 +133,23 @@ const lastLogType = computed(() => {
 	return lastLog?.value?.log_type === "IN" ? "check-in" : "check-out"
 })
 
+// Hours worked so far in the current shift, against the shift's Required Working
+// Hours: shown before check-out so an early check-out is a conscious choice.
+const shiftHours = createResource({
+	url: "indian_hrms_compliance.api.working_hours.get_current_shift_hours",
+})
+
+const hoursShort = computed(() => {
+	const data = shiftHours.data
+	if (!data?.required_hours) return 0
+	return Math.max(data.required_hours - (data.worked_hours || 0), 0)
+})
+
+const formatHours = (hours) => {
+	const minutes = Math.round((hours || 0) * 60)
+	return __("{0}h {1}m", [Math.floor(minutes / 60), minutes % 60])
+}
+
 const nextAction = computed(() => {
 	return lastLog?.value?.log_type === "IN"
 		? { action: "OUT", label: __("Check Out") }
@@ -147,6 +182,7 @@ const fetchLocation = () => {
 
 const handleEmployeeCheckin = () => {
 	checkinTimestamp.value = dayjs().format("YYYY-MM-DD HH:mm:ss")
+	if (nextAction.value.action === "OUT") shiftHours.reload()
 
 	if (settings.data?.allow_geolocation_tracking) {
 		fetchLocation()

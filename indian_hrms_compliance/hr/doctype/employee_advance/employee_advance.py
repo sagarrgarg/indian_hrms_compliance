@@ -122,6 +122,11 @@ class EmployeeAdvance(Document):
 					title=_("Missing Advance Account"),
 				)
 
+	def on_submit(self):
+		from indian_hrms_compliance.hr.payment_on_approval import create_draft_payment
+
+		create_draft_payment(self)
+
 	def on_discard(self):
 		# Frappe v16's Discard sets docstatus 2 on a draft; keep status in step (v15 never calls this)
 		self.db_set("status", "Cancelled")

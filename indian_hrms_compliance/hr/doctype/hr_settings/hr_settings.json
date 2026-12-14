@@ -34,6 +34,7 @@
   "role_allowed_to_create_backdated_leave_application",
   "column_break_29",
   "expense_approver_mandatory_in_expense_claim",
+  "create_payment_entry_on_approval",
   "show_leaves_of_all_department_members_in_calendar",
   "auto_leave_encashment",
   "shift_settings_section",
@@ -56,6 +57,12 @@
   "duplicate_checkin_window_minutes",
   "backdated_attendance_approval_months",
   "role_allowed_to_approve_backdated_attendance",
+  "missing_attendance_section",
+  "missing_attendance_alerts",
+  "missing_attendance_notify_employee",
+  "missing_attendance_notify_reporting_manager",
+  "missing_attendance_column_break",
+  "missing_attendance_digest_role",
   "overtime_section",
   "ot_lunch_break_minutes",
   "ot_daily_threshold_hours",
@@ -251,6 +258,13 @@
    "fieldname": "expense_approver_mandatory_in_expense_claim",
    "fieldtype": "Check",
    "label": "Expense Approver Mandatory In Expense Claim"
+  },
+  {
+   "default": "1",
+   "description": "When an approved Expense Claim or Employee Advance is submitted, create a draft Payment Entry against it (a Journal Entry if Accounts Settings pays through journal entries), so accounts only checks and submits it.",
+   "fieldname": "create_payment_entry_on_approval",
+   "fieldtype": "Check",
+   "label": "Create Draft Payment Entry on Approval"
   },
   {
    "default": "1",
@@ -495,6 +509,47 @@
    "fieldname": "role_allowed_to_approve_backdated_attendance",
    "fieldtype": "Link",
    "label": "Role Allowed to Approve Back-dated Attendance",
+   "options": "Role"
+  },
+  {
+   "fieldname": "missing_attendance_section",
+   "fieldtype": "Section Break",
+   "label": "Missing Attendance Alerts"
+  },
+  {
+   "description": "<b>Daily</b>: each morning, for the previous day. <b>Weekly</b>: each Monday, for the previous Monday to Sunday. Blank turns the alerts off. A day counts as missing when the employee was on the rolls, it was not a holiday or weekly off, and there is no attendance, approved leave or attendance request for it.",
+   "fieldname": "missing_attendance_alerts",
+   "fieldtype": "Select",
+   "label": "Missing Attendance Alerts",
+   "options": "\nDaily\nWeekly"
+  },
+  {
+   "default": "1",
+   "depends_on": "missing_attendance_alerts",
+   "description": "An app notification that opens a new attendance request.",
+   "fieldname": "missing_attendance_notify_employee",
+   "fieldtype": "Check",
+   "label": "Notify the Employee"
+  },
+  {
+   "default": "1",
+   "depends_on": "missing_attendance_alerts",
+   "description": "An email listing the team members with missing days.",
+   "fieldname": "missing_attendance_notify_reporting_manager",
+   "fieldtype": "Check",
+   "label": "Notify the Reporting Manager"
+  },
+  {
+   "fieldname": "missing_attendance_column_break",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "HR Manager",
+   "depends_on": "missing_attendance_alerts",
+   "description": "Users with this role get one email per company listing every missing day. Leave blank to skip the digest.",
+   "fieldname": "missing_attendance_digest_role",
+   "fieldtype": "Link",
+   "label": "Send the Company Digest To",
    "options": "Role"
   },
   {
@@ -1537,7 +1592,7 @@
  "idx": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-14 15:30:00.000000",
+ "modified": "2026-12-14 17:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HR Settings",

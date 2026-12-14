@@ -12,6 +12,7 @@ from frappe.utils import (
 	cint,
 	create_batch,
 	cstr,
+	flt,
 	format_date,
 	get_datetime,
 	get_link_to_form,
@@ -64,6 +65,10 @@ class Attendance(Document):
 		self.validate_overlapping_shift_attendance()
 		self.validate_employee_status()
 		self.check_leave_record()
+		self.set_short_hours()
+
+	def set_short_hours(self):
+		self.short_hours = get_short_hours(self.status, self.shift, self.working_hours)
 
 	def on_cancel(self):
 		self.unlink_attendance_from_checkins()
@@ -256,6 +261,15 @@ class Attendance(Document):
 	def publish_update(self):
 		employee_user = frappe.db.get_value("Employee", self.employee, "user_id", cache=True)
 		indian_hrms_compliance.refetch_resource("indian_hrms_compliance:attendance_calendar_events", employee_user)
+
+
+def get_short_hours(status, shift, working_hours) -> float:
+	"""Hours short of the shift's Required Working Hours on a day worked. Only
+	days with check-in hours are measured; a hand-marked day has none."""
+	if status not in ("Present", "Work From Home") or not shift or not flt(working_hours):
+		return 0
+	required = flt(frappe.get_cached_value("Shift Type", shift, "required_working_hours"))
+	return flt(required - flt(working_hours), 2) if required > flt(working_hours) else 0
 
 
 @frappe.whitelist()
@@ -528,6 +542,7 @@ def repost_attendance(
 				{
 					"status": status,
 					"working_hours": working_hours,
+					"short_hours": get_short_hours(status, shift, working_hours),
 					"shift": shift,
 					"late_entry": late_entry,
 					"early_exit": early_exit,
@@ -555,7 +570,12 @@ def repost_attendance(
 			frappe.db.set_value(
 				"Attendance",
 				attendance_name,
-				{"working_hours": working_hours, "in_time": in_time, "out_time": out_time},
+				{
+					"working_hours": working_hours,
+					"short_hours": get_short_hours(status, shift, working_hours),
+					"in_time": in_time,
+					"out_time": out_time,
+				},
 				update_modified=False,
 			)
 

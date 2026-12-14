@@ -97,7 +97,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Reports",
-   "link_count": 5,
+   "link_count": 7,
    "onboard": 0,
    "type": "Card Break"
   },
@@ -147,6 +147,26 @@
    "label": "Employees working on a holiday",
    "link_count": 0,
    "link_to": "Employees working on a holiday",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Daily Attendance Summary",
+   "link_count": 0,
+   "link_to": "Daily Attendance Summary",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "Working Hours Compliance",
+   "link_count": 0,
+   "link_to": "Working Hours Compliance",
    "link_type": "Report",
    "onboard": 0,
    "type": "Link"
@@ -221,7 +241,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-14 03:30:00.000000",
+ "modified": "2026-12-14 17:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Shift & Attendance",

@@ -131,22 +131,27 @@ const markAllAsRead = createResource({
 	},
 })
 
+const markOneAsRead = createResource({
+	url: "indian_hrms_compliance.api.mark_notification_as_read",
+	onSuccess() {
+		unreadNotificationsCount.reload()
+	},
+})
+
 function markAsRead(name) {
-	notifications.setValue.submit(
-		{ name, read: 1 },
-		{
-			onSuccess: () => {
-				unreadNotificationsCount.reload()
-			},
-		}
-	)
+	markOneAsRead.submit({ name })
 }
 
 function getItemRoute(item) {
-	return {
-		name: `${item.reference_document_type.replace(/\s+/g, "")}DetailView`,
-		params: { id: item.reference_document_name },
+	const doctype = (item.reference_document_type || "").replace(/\s+/g, "")
+	// No document yet (e.g. a missing attendance alert): open the form to raise one.
+	if (!item.reference_document_name && router.hasRoute(`${doctype}FormView`)) {
+		return { name: `${doctype}FormView` }
 	}
+	if (doctype && item.reference_document_name && router.hasRoute(`${doctype}DetailView`)) {
+		return { name: `${doctype}DetailView`, params: { id: item.reference_document_name } }
+	}
+	return { name: "Notifications" }
 }
 
 onMounted(() => {

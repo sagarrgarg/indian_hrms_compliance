@@ -472,6 +472,7 @@ scheduler_events = {
 		"indian_hrms_compliance.overrides.pt_return_generator.send_pt_return_due_reminders",
 		"indian_hrms_compliance.overrides.lwf_return_generator.send_lwf_return_due_reminders",
 		"indian_hrms_compliance.overrides.compliance_calendar.send_compliance_calendar_reminders",
+		"indian_hrms_compliance.hr.missing_attendance.send_missing_attendance_alerts",
 	],
 	"daily_long": [
 		"indian_hrms_compliance.hr.doctype.leave_ledger_entry.leave_ledger_entry.process_expired_allocation",

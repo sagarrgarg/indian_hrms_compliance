@@ -502,6 +502,45 @@ EXIT_LETTER_TYPES = ("Relieving Letter", "Experience Letter", "Service Certifica
 
 
 @frappe.whitelist()
+def make_full_and_final(employee, resignation_request=None):
+	"""Start the employee's settlement from their record, resignation or separation:
+	the existing Full and Final Statement if there is one, otherwise a new one with
+	the outstanding payables, receivables and allocated assets filled in."""
+	frappe.has_permission("Full and Final Statement", "create", throw=True)
+	frappe.has_permission("Employee", "read", employee, throw=True)
+	existing = frappe.db.get_value(
+		"Full and Final Statement", {"employee": employee, "docstatus": ("!=", 2)}, "name"
+	)
+	if existing:
+		return {"name": existing}
+
+	details = frappe.db.get_value("Employee", employee, ["company", "relieving_date"], as_dict=True)
+	if not details:
+		frappe.throw(_("Employee {0} not found.").format(employee))
+	if not details.relieving_date:
+		frappe.throw(
+			_("Set the Relieving Date on {0} before starting the Full and Final settlement.").format(
+				frappe.utils.get_link_to_form("Employee", employee)
+			),
+			title=_("Relieving Date Missing"),
+		)
+
+	doc = frappe.new_doc("Full and Final Statement")
+	doc.update(
+		{
+			"employee": employee,
+			"company": details.company,
+			"relieving_date": details.relieving_date,
+			"transaction_date": frappe.utils.today(),
+		}
+	)
+	if resignation_request and doc.meta.has_field("resignation_request"):
+		doc.resignation_request = resignation_request
+	doc.get_outstanding_statements()
+	return {"doc": doc.as_dict()}
+
+
+@frappe.whitelist()
 def generate_exit_letters_from_fnf(fnf_name):
 	"""Create three draft Appointment Letter records linked to this FnF,
 	one per exit letter type, using the seeded templates.
@@ -509,6 +548,7 @@ def generate_exit_letters_from_fnf(fnf_name):
 	Idempotent — skips letter types that already have a draft for this FnF.
 	Returns the list of letter names so the JS can offer Open links."""
 	fnf = frappe.get_doc("Full and Final Statement", fnf_name)
+	fnf.check_permission("write")
 	if not fnf.relieving_date:
 		frappe.throw(_("Set Relieving Date on the FnF before generating exit letters."))
 	if not fnf.employee:

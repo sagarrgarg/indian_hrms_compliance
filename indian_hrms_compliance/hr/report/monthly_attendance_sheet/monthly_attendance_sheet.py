@@ -143,6 +143,9 @@ def get_columns(filters: Filters) -> list[dict]:
 	if filters.summarized_view:
 		columns.extend(
 			[
+				{"label": _("Working Days"), "fieldname": "working_days", "fieldtype": "Float", "width": 110},
+				{"label": _("Weekly Offs"), "fieldname": "weekly_offs", "fieldtype": "Float", "width": 110},
+				{"label": _("Holidays"), "fieldname": "holidays", "fieldtype": "Float", "width": 100},
 				{
 					"label": _("Total Present"),
 					"fieldname": "total_present",
@@ -152,7 +155,7 @@ def get_columns(filters: Filters) -> list[dict]:
 				{"label": _("Total Leaves"), "fieldname": "total_leaves", "fieldtype": "Float", "width": 110},
 				{"label": _("Total Absent"), "fieldname": "total_absent", "fieldtype": "Float", "width": 110},
 				{
-					"label": _("Total Holidays"),
+					"label": _("Holidays Not Worked"),
 					"fieldname": "total_holidays",
 					"fieldtype": "Float",
 					"width": 120,
@@ -521,13 +524,24 @@ def get_attendance_status_for_summarized_view(
 
 	total_days = get_dates_in_period(filters)
 	total_holidays = total_unmarked_days = 0
+	days_on_rolls = weekly_offs = holiday_days = 0
 
 	for d in total_days:
 		d = getdate(d)
-		if d in attendance_days or (joined_in_current_period and d < joined_date):
+		if joined_in_current_period and d < joined_date:
 			continue
 
+		# the period's calendar: working days, weekly offs and holidays, worked or not
+		days_on_rolls += 1
 		status = get_holiday_status(d, holidays)
+		if status == "Weekly Off":
+			weekly_offs += 1
+		elif status == "Holiday":
+			holiday_days += 1
+
+		if d in attendance_days:
+			continue
+
 		if status in ["Weekly Off", "Holiday"]:
 			total_holidays += 1
 		elif not status:
@@ -541,6 +555,9 @@ def get_attendance_status_for_summarized_view(
 		"total_absent": summary.total_absent + summary.total_half_day_absent,
 		"total_holidays": total_holidays,
 		"unmarked_days": total_unmarked_days,
+		"working_days": days_on_rolls - weekly_offs - holiday_days,
+		"weekly_offs": weekly_offs,
+		"holidays": holiday_days,
 	}
 
 

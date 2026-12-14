@@ -158,6 +158,10 @@ class ExpenseClaim(AccountsController, PWANotificationsMixin):
 
 		self.update_claimed_amount_in_employee_advance()
 
+		from indian_hrms_compliance.hr.payment_on_approval import create_draft_payment
+
+		create_draft_payment(self)
+
 	def on_update_after_submit(self):
 		if self.check_if_fields_updated([], {"taxes": ("account_head",), "expenses": ()}):
 			validate_docs_for_voucher_types(["Expense Claim"])
