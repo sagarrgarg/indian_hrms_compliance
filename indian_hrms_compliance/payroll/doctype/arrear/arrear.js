@@ -6,7 +6,8 @@ frappe.ui.form.on("Arrear", {
 		const companyFilter = () =>
 			frm.doc.company ? { filters: { company: frm.doc.company } } : {};
 		frm.set_query("employee", () => companyFilter());
-		frm.set_query("payroll_period", () => companyFilter());
+		// Payroll Period is not filtered by company: a period with no company is
+		// national (group-wide), so a company filter would hide it.
 		frm.set_query("salary_structure", () => companyFilter());
 	},
 
