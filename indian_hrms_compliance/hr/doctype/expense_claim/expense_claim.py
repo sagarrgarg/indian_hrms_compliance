@@ -13,9 +13,18 @@ import erpnext
 from erpnext.accounts.doctype.repost_accounting_ledger.repost_accounting_ledger import (
 	validate_docs_for_voucher_types,
 )
-from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_bank_cash_account
 from erpnext.accounts.general_ledger import make_gl_entries
 from erpnext.controllers.accounts_controller import AccountsController
+
+try:
+	# Newer ERPNext (v15.129+, v16.62+) checks the caller's Company and Mode of Payment
+	# permissions in get_bank_cash_account. Posting a claim must not depend on the
+	# approver's roles, so use the plain lookup where it exists.
+	from erpnext.accounts.doctype.sales_invoice.sales_invoice import get_mode_of_payment_account
+except ImportError:  # older ERPNext: get_bank_cash_account is the plain lookup
+	from erpnext.accounts.doctype.sales_invoice.sales_invoice import (
+		get_bank_cash_account as get_mode_of_payment_account,
+	)
 
 import indian_hrms_compliance
 from indian_hrms_compliance.compat import agg
@@ -255,7 +264,7 @@ class ExpenseClaim(AccountsController, PWANotificationsMixin):
 
 		if self.is_paid and self.grand_total:
 			# payment entry
-			payment_account = get_bank_cash_account(self.mode_of_payment, self.company).get("account")
+			payment_account = get_mode_of_payment_account(self.mode_of_payment, self.company).get("account")
 			gl_entry.append(
 				self.get_gl_dict(
 					{

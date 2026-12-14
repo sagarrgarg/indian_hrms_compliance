@@ -473,6 +473,47 @@ class TestExpenseClaim(FrappeTestCase):
 		expense_claim.submit()
 		frappe.set_user("Administrator")
 
+	def test_paid_claim_posted_by_approver_without_mode_of_payment_access(self):
+		# Newer ERPNext checks the caller's Mode of Payment access in get_bank_cash_account.
+		# An expense approver usually has none and must still be able to post a paid claim.
+		branch = "_Test Paid Claim Branch"
+		if not frappe.db.exists("Branch", branch):
+			frappe.get_doc({"doctype": "Branch", "branch": branch}).insert()
+		approver = "test_paid_claim_approver@example.com"
+		make_employee(approver, company_name, branch=branch)
+		frappe.get_doc("User", approver).add_roles("Expense Approver")
+		claimant = make_employee("test_paid_claim_employee@example.com", company_name, branch=branch)
+
+		cash = frappe.db.get_value("Account", {"company": company_name, "account_type": "Cash", "is_group": 0})
+		mode_of_payment = frappe.get_doc("Mode of Payment", "Cash")
+		if not any(row.company == company_name for row in mode_of_payment.accounts):
+			mode_of_payment.append("accounts", {"company": company_name, "default_account": cash})
+			mode_of_payment.save()
+		cash = next(row.default_account for row in mode_of_payment.accounts if row.company == company_name)
+
+		expense_claim = make_expense_claim(
+			get_payable_account(company_name),
+			300,
+			200,
+			company_name,
+			"Travel Expenses - _TC3",
+			do_not_submit=True,
+			employee=claimant,
+		)
+		expense_claim.update({"is_paid": 1, "mode_of_payment": "Cash", "expense_approver": approver})
+		expense_claim.save()
+		self.assertFalse(frappe.has_permission("Mode of Payment", "select", "Cash", user=approver))
+
+		frappe.set_user(approver)
+		expense_claim.reload()
+		expense_claim.submit()
+		frappe.set_user("Administrator")
+
+		credit = frappe.db.get_value(
+			"GL Entry", {"voucher_no": expense_claim.name, "account": cash, "is_cancelled": 0}, "credit"
+		)
+		self.assertEqual(flt(credit), 200)
+
 	def test_multiple_payment_entries_against_expense(self):
 		# Creating expense claim
 		payable_account = get_payable_account("_Test Company")
