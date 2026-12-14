@@ -50,7 +50,7 @@ frappe.ui.form.on("TDS Return Form 24Q", {
 						});
 					});
 				},
-				__("Phase 6B")
+				__("Actions")
 			);
 		}
 
@@ -91,7 +91,7 @@ frappe.ui.form.on("TDS Return Form 24Q", {
 						__("Confirm")
 					);
 				},
-				__("Phase 6B")
+				__("Actions")
 			);
 		}
 

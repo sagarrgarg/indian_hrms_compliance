@@ -61,6 +61,7 @@ def generate_form_16(employee, fiscal_year, company):
 
 	Drafts are HR's starting point — manual edits override the autofill on
 	the next save."""
+	frappe.has_permission("Form 16", "create", throw=True)
 	existing = frappe.db.exists(
 		"Form 16",
 		{"employee": employee, "fiscal_year": fiscal_year, "company": company},

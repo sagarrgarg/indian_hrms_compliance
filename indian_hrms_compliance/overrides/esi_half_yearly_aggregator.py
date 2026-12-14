@@ -50,6 +50,7 @@ def aggregate_esi_half_yearly(esi_hy_name):
 	"""Refresh linked monthly filings + totals + summary HTML for an
 	ESI Half Yearly Return doc."""
 	doc = frappe.get_doc("ESI Half Yearly Return", esi_hy_name)
+	doc.check_permission("write")
 	if doc.filing_status == "Filed":
 		frappe.throw(
 			_(

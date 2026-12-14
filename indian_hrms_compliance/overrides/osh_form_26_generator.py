@@ -106,6 +106,7 @@ def _build_summary_html(doc):
 def generate_osh_form_26(form_name):
 	"""Generate the Form 26 summary PDF and stamp the doc as Generated."""
 	doc = frappe.get_doc("OSH Annual Return Form 26", form_name)
+	doc.check_permission("write")
 	if doc.filing_status == "Filed":
 		frappe.throw(_("Cannot regenerate — this return has already been Filed."))
 

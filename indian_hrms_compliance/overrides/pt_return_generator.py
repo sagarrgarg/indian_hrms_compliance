@@ -217,6 +217,7 @@ def _attach_csv(doc, csv_content, fieldname="pt_csv"):
 def generate_pt_return(pt_return_name):
 	"""Build per-employee PT rows + CSV. Idempotent."""
 	doc = frappe.get_doc("Professional Tax Return", pt_return_name)
+	doc.check_permission("write")
 	if doc.filing_status == "Filed":
 		frappe.throw(
 			_("PT Return {0} is already Filed — cancel it first.").format(doc.name)
@@ -333,6 +334,7 @@ def generate_pt_return(pt_return_name):
 @frappe.whitelist()
 def mark_pt_return_filed(pt_return_name, challan_number=None):
 	doc = frappe.get_doc("Professional Tax Return", pt_return_name)
+	doc.check_permission("write")
 	if doc.filing_status != "Generated":
 		frappe.throw(
 			_("Only Generated PT Returns can be marked as Filed. Current status: {0}").format(

@@ -76,6 +76,7 @@ def mark_as_filed(name, acknowledgement_number=None, filed_on=None, amount_filed
 	from indian_hrms_compliance.overrides.compliance_calendar import _compute_penalty
 
 	doc = frappe.get_doc("Compliance Filing", name)
+	doc.check_permission("write")
 	if doc.filing_status in ("Filed", "Late Filed", "Waived", "Not Applicable"):
 		frappe.throw(
 			_("Compliance Filing {0} is already {1}. Cannot re-mark.").format(
@@ -111,6 +112,7 @@ def mark_as_filed(name, acknowledgement_number=None, filed_on=None, amount_filed
 def waive(name, reason=None):
 	"""Mark a Compliance Filing as Waived (Not applicable for this period)."""
 	doc = frappe.get_doc("Compliance Filing", name)
+	doc.check_permission("write")
 	doc.filing_status = "Waived"
 	if reason:
 		existing = doc.notes or ""

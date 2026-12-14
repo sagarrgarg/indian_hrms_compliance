@@ -41,7 +41,7 @@ frappe.ui.form.on("ESI Monthly Contribution", {
 						}
 					);
 				},
-				__("Phase 6B")
+				__("Actions")
 			);
 		}
 
@@ -79,7 +79,7 @@ frappe.ui.form.on("ESI Monthly Contribution", {
 						__("Confirm")
 					);
 				},
-				__("Phase 6B")
+				__("Actions")
 			);
 		}
 

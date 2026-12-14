@@ -29,7 +29,7 @@ frappe.ui.form.on("ESI Half Yearly Return", {
 					},
 				});
 			},
-			__("Phase 6B")
+			__("Actions")
 		);
 
 		if (frm.doc.summary_html) {

@@ -68,7 +68,7 @@ frappe.ui.form.on("Compliance Return Definition", {
 					__("Generate")
 				);
 			},
-			__("Phase 6C")
+			__("Actions")
 		);
 	},
 });

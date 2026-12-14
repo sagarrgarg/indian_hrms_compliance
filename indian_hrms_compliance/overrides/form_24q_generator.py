@@ -517,6 +517,7 @@ def generate_form_24q(form_24q_name):
 	Challans on the doc are PRESERVED across regeneration (HR enters them
 	manually based on actual OLTAS/e-pay receipts; we never auto-create)."""
 	doc = frappe.get_doc("TDS Return Form 24Q", form_24q_name)
+	doc.check_permission("write")
 	if doc.filing_status == "Filed":
 		frappe.throw(
 			_("TDS Return {0} is already Filed — cancel it first to regenerate.").format(doc.name)
@@ -609,6 +610,7 @@ def generate_form_24q(form_24q_name):
 def mark_form_24q_filed(form_24q_name, ack_number):
 	"""Capture acknowledgement number + flip to Filed."""
 	doc = frappe.get_doc("TDS Return Form 24Q", form_24q_name)
+	doc.check_permission("write")
 	if doc.filing_status != "Generated":
 		frappe.throw(
 			_("Only Generated TDS Returns can be marked as Filed. Current status: {0}").format(

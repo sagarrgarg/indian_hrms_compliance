@@ -50,7 +50,7 @@ frappe.ui.form.on("PF ECR Filing", {
 						}
 					);
 				},
-				__("Phase 6B")
+				__("Actions")
 			);
 		}
 
@@ -89,7 +89,7 @@ frappe.ui.form.on("PF ECR Filing", {
 						__("Confirm")
 					);
 				},
-				__("Phase 6B")
+				__("Actions")
 			);
 		}
 

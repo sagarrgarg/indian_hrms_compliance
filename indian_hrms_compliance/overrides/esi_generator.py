@@ -398,6 +398,7 @@ def build_esi_rows(company, wage_month, settings=None, mapping=None):
 def generate_esi_monthly(esi_monthly_name):
 	"""Generate the ESI monthly contribution CSV + populate rows + totals."""
 	doc = frappe.get_doc("ESI Monthly Contribution", esi_monthly_name)
+	doc.check_permission("write")
 	if doc.filing_status == "Filed":
 		frappe.throw(
 			_("ESI Monthly Contribution {0} is already Filed — cancel it first to regenerate.").format(
@@ -459,6 +460,7 @@ def generate_esi_monthly(esi_monthly_name):
 @frappe.whitelist()
 def mark_esi_filed(esi_monthly_name, challan_number=None):
 	doc = frappe.get_doc("ESI Monthly Contribution", esi_monthly_name)
+	doc.check_permission("write")
 	if doc.filing_status != "Generated":
 		frappe.throw(
 			_("Only Generated ESI Monthly Contributions can be marked as Filed. Current status: {0}").format(

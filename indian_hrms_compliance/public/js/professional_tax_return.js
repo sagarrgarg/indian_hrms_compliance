@@ -44,7 +44,7 @@ frappe.ui.form.on("Professional Tax Return", {
 						});
 					});
 				},
-				__("Phase 6B")
+				__("Actions")
 			);
 		}
 
@@ -82,7 +82,7 @@ frappe.ui.form.on("Professional Tax Return", {
 						__("Confirm")
 					);
 				},
-				__("Phase 6B")
+				__("Actions")
 			);
 		}
 

@@ -38,7 +38,7 @@ frappe.ui.form.on("Compliance Filing", {
 						frm.doc.linked_filing_name
 					);
 				},
-				__("Phase 6C")
+				__("Actions")
 			);
 		}
 
@@ -96,7 +96,7 @@ frappe.ui.form.on("Compliance Filing", {
 						__("Confirm")
 					);
 				},
-				__("Phase 6C")
+				__("Actions")
 			);
 
 			// Waive button.
@@ -130,7 +130,7 @@ frappe.ui.form.on("Compliance Filing", {
 						__("Confirm")
 					);
 				},
-				__("Phase 6C")
+				__("Actions")
 			);
 		}
 	},

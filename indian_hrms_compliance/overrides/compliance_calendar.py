@@ -389,6 +389,7 @@ def populate_compliance_filings_for_period(company, from_date, to_date):
 	belonging to `company` that's active in [from_date, to_date].
 
 	Idempotent: skips periods that already have a row. Returns counts."""
+	frappe.has_permission("Compliance Filing", "create", throw=True)
 	from_d = getdate(from_date)
 	to_d = getdate(to_date)
 	if to_d < from_d:

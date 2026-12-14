@@ -114,6 +114,10 @@ def download_salary_bank_statement(
 ):
 	"""Emit the exact per-company bank statement workbook (.xlsx): company header,
 	period title, the columns, and a TOTAL row — the firm's ready-to-upload format."""
+	# The workbook holds every employee's pay and bank account: only for users the
+	# report itself is open to.
+	if not frappe.get_doc("Report", "Salary Bank Statement").is_permitted():
+		frappe.throw(_("Not permitted to download the Salary Bank Statement."), frappe.PermissionError)
 	from openpyxl import Workbook
 	from openpyxl.styles import Alignment, Font
 

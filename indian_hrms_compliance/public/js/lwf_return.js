@@ -43,7 +43,7 @@ frappe.ui.form.on("LWF Return", {
 						});
 					});
 				},
-				__("Phase 6B")
+				__("Actions")
 			);
 		}
 
@@ -64,7 +64,7 @@ frappe.ui.form.on("LWF Return", {
 						},
 					});
 				},
-				__("Phase 6B")
+				__("Actions")
 			);
 		}
 

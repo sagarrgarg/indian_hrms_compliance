@@ -481,6 +481,7 @@ def generate_pf_ecr(pf_ecr_filing_name):
 	rows and regenerates from scratch (HR may have submitted a missed
 	Salary Slip mid-cycle)."""
 	doc = frappe.get_doc("PF ECR Filing", pf_ecr_filing_name)
+	doc.check_permission("write")
 	if doc.filing_status == "Filed":
 		frappe.throw(
 			_(
@@ -578,6 +579,7 @@ def generate_pf_ecr(pf_ecr_filing_name):
 def mark_pf_ecr_filed(pf_ecr_filing_name, challan_number=None):
 	"""Flip filing_status to Filed and capture challan_number + filed_on."""
 	doc = frappe.get_doc("PF ECR Filing", pf_ecr_filing_name)
+	doc.check_permission("write")
 	if doc.filing_status != "Generated":
 		frappe.throw(
 			_("Only Generated PF ECR Filings can be marked as Filed. Current status: {0}").format(
