@@ -34,6 +34,11 @@ frappe.ui.form.on("Employee Advance", {
 	},
 
 	refresh: function (frm) {
+		// Approve is what submits an advance: until then the plain Submit only fails the approval gate
+		if (frm.doc.docstatus === 0 && !frm.is_new() && !frm.is_dirty() && frm.doc.approval_status !== "Approved") {
+			frm.page.clear_primary_action();
+		}
+
 		// A draft advance can't be submitted directly — it must be approved.
 		// Offer "Send for Approval" so it routes to HR (or the requester's manager
 		// if the requester is HR).

@@ -19,6 +19,10 @@ class EmployeeAdvanceOverPayment(frappe.ValidationError):
 	pass
 
 
+# Set only by Send for Approval, Approve and Reject (which flag the document), never by a plain save
+APPROVAL_FIELDS = ("approval_status", "approver", "decided_by")
+
+
 class EmployeeAdvance(Document):
 	def autoname(self):
 		# {FY2}/{employee}/{MM}/#### by posting date; falls back to naming_series.
@@ -36,12 +40,51 @@ class EmployeeAdvance(Document):
 
 	def validate(self):
 		validate_active_employee(self.employee)
+		if self.is_new():
+			self.send_new_advance_for_approval()
+		else:
+			self.validate_approval_fields()
 		if not self.get("approval_status"):
 			self.approval_status = "Draft"
 		self.validate_exchange_rate()
 		self.validate_advance_account_type()
 		self.set_status()
 		self.set_pending_amount()
+
+	def _approval_set_elsewhere(self) -> bool:
+		flags = frappe.flags
+		return bool(self.flags.approval_action or flags.in_patch or flags.in_install or flags.in_migrate or flags.in_import)
+
+	def send_new_advance_for_approval(self):
+		"""Raising an advance asks for it, as a leave or expense request does: it goes straight
+		to the approver's inbox (the app has no other way to send it). However it was made (a
+		copy, an amendment, the API), a new advance starts unapproved."""
+		if self._approval_set_elsewhere():
+			return
+		self.update({"decided_by": None, "decided_on": None, "clarification_note": None})
+		self.approver = self.resolve_approver()
+		self.approval_status = "Pending Approval"
+
+	def validate_approval_fields(self):
+		"""The read-only approval fields are read-only on the server too. Otherwise a
+		requester could save their own advance as Approved through the API, and the next
+		person with submit rights could pay it without anyone approving it."""
+		if self._approval_set_elsewhere():
+			return
+		before = self.get_doc_before_save()
+		for field in APPROVAL_FIELDS:
+			old = before.get(field) if before else None
+			new = self.get(field)
+			if field == "approval_status":
+				old, new = old or "Draft", new or "Draft"
+			if (old or None) != (new or None):
+				frappe.throw(
+					_("{0} is set by Send for Approval, Approve and Reject, not by editing the advance.").format(
+						_(self.meta.get_label(field))
+					),
+					frappe.PermissionError,
+					title=_("Not Permitted"),
+				)
 
 	def _is_hr_employee(self) -> bool:
 		"""True if the requester's user holds an HR role — so their own advance
@@ -355,6 +398,7 @@ def submit_advance_for_approval(name):
 	doc.approver = doc.resolve_approver()
 	doc.approval_status = "Pending Approval"
 	doc.clarification_note = None
+	doc.flags.approval_action = True
 	doc.save()
 	return {"approval_status": doc.approval_status, "approver": doc.approver}
 

@@ -402,6 +402,9 @@ def make_employee_advance(employee_name, args=None):
 		doc.update(args)
 
 	doc.insert()
+	# an advance is paid only once approved
+	doc.approval_status = "Approved"
+	doc.flags.approval_action = True
 	doc.submit()
 
 	return doc

@@ -1,7 +1,8 @@
 import frappe
 
-# Roles the Frappe HR v16 port added to these doctypes' standard permissions.
+# Roles the Frappe HR v16 port, or this app since, added to these doctypes' standard permissions.
 PORTED_ROLES = {
+	"Employee Advance": ["HR Manager", "HR User"],  # HR approves advances
 	"Employee Document Type": ["HR Manager", "HR User", "Employee"],
 	"Interview Type": ["Interviewer"],
 	"Job Applicant": ["HR Manager", "System Manager"],

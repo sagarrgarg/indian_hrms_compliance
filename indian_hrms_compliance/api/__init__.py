@@ -4918,10 +4918,15 @@ def notify_approver_of_new_request(doc, method: str | None = None) -> None:
 		emp = doc.get("employee")
 		if not emp:
 			return
-		reports_to = frappe.db.get_value("Employee", emp, "reports_to")
-		manager_user = (
-			frappe.db.get_value("Employee", reports_to, "user_id") if reports_to else None
-		)
+		if doc.doctype == "Employee Advance":
+			# HR approves advances, from the inbox. Only a named approver (the reporting
+			# manager of an HR requester) is told; the manager of anyone else cannot act on it.
+			manager_user = doc.get("approver")
+		else:
+			reports_to = frappe.db.get_value("Employee", emp, "reports_to")
+			manager_user = (
+				frappe.db.get_value("Employee", reports_to, "user_id") if reports_to else None
+			)
 		from_user = frappe.session.user
 		if not manager_user or manager_user == from_user:
 			return
@@ -5001,6 +5006,7 @@ def approve_request(doctype: str, name: str, comment: str | None = None) -> dict
 		doc.approval_status = "Approved"
 		doc.decided_by = frappe.session.user
 		doc.decided_on = now_datetime()
+		doc.flags.approval_action = True
 		doc.save(ignore_permissions=True)
 		if doc.docstatus == 0:
 			doc.submit()
@@ -5195,6 +5201,7 @@ def reject_request(doctype: str, name: str, comment: str | None = None) -> dict:
 		doc.decided_by = frappe.session.user
 		doc.decided_on = now_datetime()
 		doc.clarification_note = strip_html(comment).strip()
+		doc.flags.approval_action = True
 		doc.save(ignore_permissions=True)
 	elif doctype == "Additional Salary":
 		# Keep the record (docstatus 0) so the requester sees it was rejected,
