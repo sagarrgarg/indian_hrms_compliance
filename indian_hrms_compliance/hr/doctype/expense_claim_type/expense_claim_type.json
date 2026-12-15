@@ -48,7 +48,7 @@
  "icon": "fa fa-flag",
  "idx": 1,
  "links": [],
- "modified": "2020-09-18 17:26:09.703215",
+ "modified": "2026-12-16 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Expense Claim Type",
@@ -67,6 +67,12 @@
   {
    "read": 1,
    "role": "Employee"
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "role": "HR User",
+   "write": 1
   }
  ],
  "sort_field": "modified",

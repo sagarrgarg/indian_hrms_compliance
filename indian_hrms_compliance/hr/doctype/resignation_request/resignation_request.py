@@ -165,8 +165,9 @@ def _notify_separation_kickoff(doc):
 			reports_to_user = frappe.db.get_value("Employee", reports_to, "user_id")
 			if reports_to_user:
 				recipients.add(reports_to_user)
-	hr_users = frappe.get_all("Has Role", filters={"role": "HR Manager"}, pluck="parent")
-	recipients.update(u for u in hr_users if u and u not in ("Administrator", "Guest"))
+	from indian_hrms_compliance.hr.utils import get_users_with_roles
+
+	recipients.update(get_users_with_roles("HR Manager"))
 	if not recipients:
 		return
 

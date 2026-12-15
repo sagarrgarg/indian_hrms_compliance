@@ -21,7 +21,48 @@ def after_install():
 	set_single_defaults()
 	create_default_role_profiles()
 	seed_backdated_attendance_role()
+	add_default_hr_permissions()
 	run_post_install_patches()
+
+
+def add_default_hr_permissions():
+	"""Access HR roles need on other apps' doctypes (Frappe HR v16 plus ERPNext's
+	own select rows). Company: HR forms fetch company defaults. Currency: report
+	filters such as the Salary Register's need select on it. Account / Cost Center:
+	Payroll Entry, Salary Structure Assignment and Expense Claim fill them from the
+	company. Project / Task: Employee Onboarding and Separation create and assign
+	them. ERPNext ships the Account and Cost Center select rows, but once a doctype
+	has Custom DocPerms (the ESS user type adds some) the standard rows stop
+	counting, so an HR Manager without an Accounts role hit "No permission for
+	Company" or "Insufficient Permission for Account". add_permission writes
+	Custom DocPerms and leaves a role's existing row alone."""
+	from frappe.permissions import add_permission, update_permission_property
+
+	project_task = {
+		"Project": {"read": 1, "write": 1, "create": 1, "delete": 1},
+		"Task": {"read": 1, "write": 1, "create": 1, "delete": 1},
+	}
+	common = {
+		"Role": {"read": 1},
+		"Company": {"read": 1},
+		"Currency": {"read": 1},
+		"Account": {"select": 1},
+		"Cost Center": {"select": 1},
+		**project_task,
+	}
+	role_permissions = {
+		"HR User": common,
+		"HR Manager": {**common, "Email Account": {"read": 1}},
+	}
+	for role, permissions in role_permissions.items():
+		if not frappe.db.exists("Role", role):
+			continue
+		for doctype, ptypes in permissions.items():
+			if not frappe.db.exists("DocType", doctype):
+				continue
+			add_permission(doctype, role, ptype="read" if ptypes.get("read") else next(iter(ptypes)))
+			for ptype, value in ptypes.items():
+				update_permission_property(doctype, role, permlevel=0, ptype=ptype, value=value)
 
 
 def before_uninstall():

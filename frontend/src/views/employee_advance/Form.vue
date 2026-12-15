@@ -54,7 +54,7 @@ const formFields = createResource({
 		return applyFilters(fields)
 	},
 	onSuccess(_) {
-		employeeCurrency.reload()
+		employeeCurrency.reload().catch(() => {}) // handled in its onError
 		advanceAccount.reload()
 	},
 })
@@ -65,6 +65,12 @@ const employeeCurrency = createResource({
 	params: { employee: employee.data.name },
 	onSuccess(data) {
 		employeeAdvance.value.currency = data
+		setExchangeRate()
+	},
+	// No Salary Structure Assignment yet (a new joiner): the server throws. Use the
+	// company currency, as the desk form does, so the advance can still be raised.
+	onError() {
+		employeeAdvance.value.currency = companyCurrency.value
 		setExchangeRate()
 	},
 })
@@ -89,6 +95,12 @@ watch(
 	() => employeeAdvance.value.currency,
 	() => setExchangeRate()
 )
+
+watch(companyCurrency, (currency) => {
+	if (!employeeAdvance.value.currency && employeeCurrency.error)
+		employeeAdvance.value.currency = currency
+	setExchangeRate()
+})
 
 // helper functions
 function getFilteredFields(fields) {
@@ -130,7 +142,9 @@ function applyFilters(fields) {
 }
 
 function setExchangeRate() {
-	if (!employeeAdvance.value.currency) return
+	// company currencies load asynchronously: without one the server call fails
+	// (get_exchange_rate needs to_currency); the watcher below retries once loaded
+	if (!employeeAdvance.value.currency || !companyCurrency.value) return
 	const exchange_rate_field = formFields.data?.find(
 		(field) => field.fieldname === "exchange_rate"
 	)

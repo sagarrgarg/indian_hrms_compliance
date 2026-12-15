@@ -8,7 +8,12 @@ frappe.ui.form.on("Arrear", {
 		frm.set_query("employee", () => companyFilter());
 		// Payroll Period is not filtered by company: a period with no company is
 		// national (group-wide), so a company filter would hide it.
-		frm.set_query("salary_structure", () => companyFilter());
+		// Salary Structure: the ones the employee is assigned (an arrear needs an
+		// assignment), which may be company-independent templates.
+		frm.set_query("salary_structure", () => ({
+			query: "indian_hrms_compliance.payroll.doctype.arrear.arrear.assigned_structure_query",
+			filters: { employee: frm.doc.employee, company: frm.doc.company },
+		}));
 	},
 
 	employee: (frm) => {

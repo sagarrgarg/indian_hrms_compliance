@@ -499,3 +499,34 @@ class Arrear(Document):
 					"flexible_benefit": is_flexible_benefit,
 				}
 			).insert(ignore_permissions=True)
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def assigned_structure_query(doctype, txt, searchfield, start, page_len, filters):
+	"""Salary Structure picker for an arrear: the structures the employee has a
+	submitted assignment for, latest first. These can be company-independent
+	templates, which a plain company filter would hide. Before an employee is
+	picked, the assignment picker (this company's structures and templates)."""
+	filters = frappe._dict(filters or {})
+	if not filters.employee:
+		from indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure import (
+			salary_structure_query,
+		)
+
+		return salary_structure_query(
+			doctype, txt, searchfield, start, page_len, {"company": filters.company}
+		)
+
+	rows = frappe.get_list(
+		"Salary Structure Assignment",
+		filters={"employee": filters.employee, "docstatus": 1, "salary_structure": ("like", f"%{txt}%")},
+		fields=["salary_structure", "from_date"],
+		order_by="from_date desc",
+		limit_page_length=500,
+	)
+	seen = {}
+	for r in rows:
+		seen.setdefault(r.salary_structure, r.from_date)
+	out = [(name, _("assigned from {0}").format(formatdate(d))) for name, d in seen.items()]
+	return out[start : start + page_len]

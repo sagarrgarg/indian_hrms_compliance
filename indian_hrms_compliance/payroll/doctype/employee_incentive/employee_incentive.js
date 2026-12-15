@@ -45,9 +45,12 @@ frappe.ui.form.on("Employee Incentive", {
 
 	set_earning_component: function (frm) {
 		if (!frm.doc.company) return;
+		// Salary Component has no company field: a plain company filter fails the
+		// search. get_salary_component lists earnings with this company's account.
 		frm.set_query("salary_component", function () {
 			return {
-				filters: { type: "earning", company: frm.doc.company },
+				filters: { component_type: "Earning", company: frm.doc.company },
+				query: "indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure.get_salary_component",
 			};
 		});
 	},

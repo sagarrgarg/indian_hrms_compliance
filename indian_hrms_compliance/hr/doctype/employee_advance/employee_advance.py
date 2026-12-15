@@ -408,6 +408,7 @@ def submit_advance_for_approval(name):
 	return {"approval_status": doc.approval_status, "approver": doc.approver}
 
 
+@frappe.whitelist()
 def create_return_through_additional_salary(doc):
 	import json
 

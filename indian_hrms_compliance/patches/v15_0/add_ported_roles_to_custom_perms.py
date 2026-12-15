@@ -16,6 +16,25 @@ PORTED_ROLES = {
 	"Leave Control Panel": ["HR Manager"],
 	"Offer Term": ["HR Manager", "System Manager"],
 	"Payroll Settings": ["HR Manager"],  # HR sets the sandwich and arrear rules
+	# HR roles Frappe HR v16 has and this fork's older base lacked (2026-12-16)
+	"Additional Salary": ["HR Manager"],
+	"Bulk Salary Structure Assignment": ["HR Manager"],
+	"Employee Onboarding": ["HR User"],
+	"Employee Onboarding Template": ["HR Manager", "HR User"],
+	"Employee Separation": ["HR Manager", "HR User"],
+	"Employee Separation Template": ["HR Manager", "HR User"],
+	"Employee Skill Map": ["HR Manager", "HR User"],
+	"Exit Interview": ["HR Manager", "HR User"],
+	"Expense Claim Type": ["HR User"],
+	"Leave Block List": ["HR Manager"],
+	"Salary Component": ["HR Manager"],
+	"Skill": ["HR User"],
+	"Training Event": ["HR User"],
+	"Training Feedback": ["HR User"],
+	"Training Program": ["HR User"],
+	"Training Result": ["HR User"],
+	"Travel Request": ["HR Manager", "HR User"],
+	"Purpose of Travel": ["HR Manager", "HR User"],
 }
 
 

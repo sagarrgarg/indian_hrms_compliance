@@ -107,10 +107,9 @@ def _resolve_workflow_recipients(doc, state):
 				recipients.add(u)
 	elif state == "HR Review":
 		# HR Users + HR Managers
-		for role in ("HR User", "HR Manager"):
-			for u in frappe.get_all("Has Role", filters={"role": role}, pluck="parent"):
-				if u and u not in ("Administrator", "Guest"):
-					recipients.add(u)
+		from indian_hrms_compliance.hr.utils import get_users_with_roles
+
+		recipients.update(get_users_with_roles("HR User", "HR Manager"))
 	elif state == "Skip-Level Review":
 		# Skip-level = raised_by → reports_to → reports_to
 		mgr = frappe.db.get_value("Employee", doc.raised_by, "reports_to")
@@ -237,8 +236,9 @@ def send_overdue_grievance_reminders():
 	if not int(_hr_setting("send_overdue_grievance_hr_digest", 1) or 0):
 		return
 	recipients_role = _hr_setting("grievance_overdue_recipients_role", "HR Manager") or "HR Manager"
-	hr_users = frappe.get_all("Has Role", filters={"role": recipients_role}, pluck="parent")
-	hr_users = [u for u in hr_users if u and u not in ("Administrator", "Guest")]
+	from indian_hrms_compliance.hr.utils import get_users_with_roles
+
+	hr_users = get_users_with_roles(recipients_role)
 	if not hr_users:
 		return
 

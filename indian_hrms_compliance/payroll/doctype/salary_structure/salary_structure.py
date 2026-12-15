@@ -647,33 +647,35 @@ def salary_structure_query(doctype, txt, searchfield, start, page_len, filters):
 
 
 @frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
 def get_salary_component(doctype, txt, searchfield, start, page_len, filters):
+	"""Salary Component picker: active components of the type, one row each, with
+	this company's account when set. The company is matched in the join: limiting
+	component x company account rows first and filtering in Python left a page of
+	other companies' rows, so with several companies the picker came up nearly empty."""
+	filters = frappe._dict(filters or {})
 	sc = frappe.qb.DocType("Salary Component")
 	sca = frappe.qb.DocType("Salary Component Account")
 
-	salary_components = (
+	join_on = sca.parent == sc.name
+	if filters.company:
+		join_on &= sca.company == filters.company
+	else:
+		join_on &= sca.company.isnull()  # no company: just the components
+
+	query = (
 		frappe.qb.from_(sc)
 		.left_join(sca)
-		.on(sca.parent == sc.name)
+		.on(join_on)
 		.select(sc.name, sca.account, sca.company)
-		.where(
-			(sc.type == filters.get("component_type"))
-			& (sc.disabled == 0)
-			& (sc[searchfield].like(f"%{txt}%") | sc.name.like(f"%{txt}%"))
-		)
+		.where((sc.disabled == 0) & (sc[searchfield].like(f"%{txt}%") | sc.name.like(f"%{txt}%")))
+		.orderby(sc.name)
 		.limit(page_len)
 		.offset(start)
-	).run(as_dict=True)
-
-	accounts = []
-	for component in salary_components:
-		if not component.company:
-			accounts.append((component.name, component.account, component.company))
-		else:
-			if component.company == filters["company"]:
-				accounts.append((component.name, component.account, component.company))
-
-	return accounts
+	)
+	if filters.component_type:
+		query = query.where(sc.type == filters.component_type)
+	return query.run()
 
 
 def validate_max_benefit_for_flexible_benefit(employee_benefits, max_benefits=None):

@@ -969,8 +969,9 @@ def send_overdue_task_reminders():
 	recipients_role = (
 		frappe.db.get_single_value("HR Settings", "task_overdue_recipients_role") or "HR Manager"
 	)
-	hr_users = frappe.get_all("Has Role", filters={"role": recipients_role}, pluck="parent")
-	hr_users = [u for u in hr_users if u and u not in ("Administrator", "Guest")]
+	from indian_hrms_compliance.hr.utils import get_users_with_roles
+
+	hr_users = get_users_with_roles(recipients_role)
 	if not hr_users:
 		return
 

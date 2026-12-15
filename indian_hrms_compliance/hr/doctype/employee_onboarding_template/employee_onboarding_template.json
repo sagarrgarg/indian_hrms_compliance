@@ -285,7 +285,7 @@
  "issingle": 0, 
  "istable": 0, 
  "max_attachments": 0, 
- "modified": "2023-10-09 12:00:07.493656", 
+ "modified": "2026-12-16 12:00:00.000000", 
  "modified_by": "Administrator", 
  "module": "HR", 
  "name": "Employee Onboarding Template", 
@@ -309,6 +309,22 @@
    "set_user_permissions": 0, 
    "share": 1, 
    "submit": 0, 
+   "write": 1
+  }, 
+  {
+   "create": 1, 
+   "read": 1, 
+   "report": 1, 
+   "role": "HR User", 
+   "write": 1
+  }, 
+  {
+   "create": 1, 
+   "delete": 1, 
+   "export": 1, 
+   "read": 1, 
+   "report": 1, 
+   "role": "HR Manager", 
    "write": 1
   }
  ], 

@@ -10,12 +10,11 @@ frappe.ui.form.on("Job Offer", {
 		});
 
 		frm.set_query("salary_structure", function () {
+			// Same picker as the assignment: this company's structures plus
+			// company-independent templates, valid for the offer's branch.
 			return {
-				filters: {
-					company: frm.doc.company,
-					docstatus: 1,
-					is_active: "Yes",
-				},
+				query: "indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure.salary_structure_query",
+				filters: { company: frm.doc.company, branch: frm.doc.branch },
 			};
 		});
 

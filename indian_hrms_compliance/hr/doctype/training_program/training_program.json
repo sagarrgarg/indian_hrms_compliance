@@ -414,7 +414,7 @@
  "issingle": 0, 
  "istable": 0, 
  "max_attachments": 0, 
- "modified": "2017-11-27 08:12:03.649247", 
+ "modified": "2026-12-16 12:00:00.000000", 
  "modified_by": "Administrator", 
  "module": "HR", 
  "name": "Training Program", 
@@ -439,6 +439,12 @@
    "set_user_permissions": 0, 
    "share": 1, 
    "submit": 0, 
+   "write": 1
+  }, 
+  {
+   "read": 1, 
+   "report": 1, 
+   "role": "HR User", 
    "write": 1
   }
  ], 

@@ -278,12 +278,31 @@ class PayrollEntry(Document):
 				employee.is_salary_withheld = 1
 
 	@frappe.whitelist()
+	def validate_employees_still_active(self, employees):
+		"""An employee made Inactive after being added to this entry fails slip
+		creation for the whole batch, and the error names only the first one. Name
+		them all before anything is queued."""
+		if not employees:
+			return
+		inactive = frappe.get_all(
+			"Employee", filters={"name": ("in", employees), "status": "Inactive"}, pluck="name"
+		)
+		if inactive:
+			frappe.throw(
+				_(
+					"These employees are now Inactive, so no salary slip can be made for them: {0}. "
+					"Remove them from the Employees table, or set them Active, then create the slips again."
+				).format(", ".join(get_link_to_form("Employee", e) for e in sorted(inactive))),
+				title=_("Inactive Employees"),
+			)
+
 	def create_salary_slips(self):
 		"""
 		Creates salary slip for selected employees if already not created
 		"""
 		self.check_permission("write")
 		employees = [emp.employee for emp in self.employees]
+		self.validate_employees_still_active(employees)
 
 		if employees:
 			# Auto-recover Employee Advances: schedule the recovery deductions BEFORE

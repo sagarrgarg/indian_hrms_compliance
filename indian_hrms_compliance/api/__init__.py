@@ -75,12 +75,9 @@ def _resolve_org_attendance_recipients() -> set[str]:
 	recipients: set[str] = set()
 
 	# HR roles
-	hr_users = frappe.get_all(
-		"Has Role",
-		filters={"role": ("in", ("HR Manager", "HR User", "System Manager"))},
-		pluck="parent",
-	)
-	recipients.update(u for u in hr_users if u and u not in ("Administrator", "Guest"))
+	from indian_hrms_compliance.hr.utils import get_users_with_roles
+
+	recipients.update(get_users_with_roles("HR Manager", "HR User", "System Manager"))
 
 	# Reporting managers with at least one Active direct report.
 	manager_users = frappe.db.sql_list(
@@ -132,12 +129,9 @@ def publish_org_attendance_refetch(doc=None, method=None) -> None:
 
 def _broadcast_hr_inbox_refresh() -> None:
 	"""All HR-role users refresh their inbox. Small fan-out — HR teams are small."""
-	hr_users = frappe.get_all(
-		"Has Role",
-		filters={"role": ("in", ("HR Manager", "HR User"))},
-		pluck="parent",
-	)
-	for u in {u for u in hr_users if u and u not in ("Administrator", "Guest")}:
+	from indian_hrms_compliance.hr.utils import get_users_with_roles
+
+	for u in get_users_with_roles("HR Manager", "HR User"):
 		_pwa_refetch(list(_INBOX_CACHE_KEYS), user=u)
 
 

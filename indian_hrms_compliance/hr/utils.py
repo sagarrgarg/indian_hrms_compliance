@@ -1113,3 +1113,17 @@ def notify_hr(doc: Document, subject: str, message: str | None = None):
 			"from_user": doc.owner,
 		},
 	)
+
+
+def get_users_with_roles(*roles: str) -> list[str]:
+	"""Enabled users holding any of the roles, without Administrator and Guest.
+	Has Role rows also belong to Reports, Pages and Workspaces: reading the table
+	without parenttype = User returns their names as if they were users (on prod,
+	notifications went to "Salary Register" and "HR & Payroll")."""
+	from frappe.utils.user import get_users_with_role
+
+	users = set()
+	for role in roles:
+		users.update(get_users_with_role(role))
+	users.difference_update({"Administrator", "Guest"})
+	return sorted(users)

@@ -63,14 +63,8 @@ frappe.query_reports["Accrued Earnings Report"] = {
 			fieldtype: "Link",
 			options: "Payroll Period",
 			reqd: 1,
-			get_query: function () {
-				let company = frappe.query_report.get_filter_value("company");
-				return {
-					filters: {
-						company: company,
-					},
-				};
-			},
+			// Not filtered by company: a period with no company is national
+			// (group-wide), so a company filter would hide it.
 		},
 		{
 			fieldname: "salary_component",

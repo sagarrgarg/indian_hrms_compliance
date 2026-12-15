@@ -550,12 +550,9 @@ def _notify_hr_of_new_request(doc):
 		from indian_hrms_compliance.hr.doctype.hrms_task.hrms_task import _safe_pwa_notification
 	except Exception:
 		return
-	hr_users = frappe.get_all(
-		"Has Role",
-		filters={"role": ("in", ("HR Manager", "HR User"))},
-		pluck="parent",
-	)
-	hr_users = [u for u in set(hr_users) if u and u not in ("Administrator", "Guest")]
+	from indian_hrms_compliance.hr.utils import get_users_with_roles
+
+	hr_users = get_users_with_roles("HR Manager", "HR User")
 	for u in hr_users:
 		_safe_pwa_notification(
 			to_user=u,

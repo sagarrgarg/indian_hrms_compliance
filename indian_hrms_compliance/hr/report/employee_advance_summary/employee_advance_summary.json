@@ -7,7 +7,7 @@
  "doctype": "Report", 
  "idx": 0, 
  "is_standard": "Yes", 
- "modified": "2018-02-22 13:33:41.532005", 
+ "modified": "2026-12-16 12:00:00.000000", 
  "modified_by": "Administrator", 
  "module": "HR", 
  "name": "Employee Advance Summary", 
@@ -21,6 +21,12 @@
   }, 
   {
    "role": "Expense Approver"
+  }, 
+  {
+   "role": "HR Manager"
+  }, 
+  {
+   "role": "HR User"
   }
  ]
 }

@@ -198,7 +198,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2022-04-28 13:29:35.139497",
+ "modified": "2026-12-16 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Training Event",
@@ -219,6 +219,12 @@
    "role": "HR Manager",
    "share": 1,
    "submit": 1,
+   "write": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "HR User",
    "write": 1
   }
  ],

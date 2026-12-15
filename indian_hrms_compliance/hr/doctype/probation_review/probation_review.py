@@ -180,8 +180,9 @@ def create_probation_review_reminders():
 			manager_user = frappe.db.get_value("Employee", emp.reports_to, "user_id")
 			if manager_user:
 				recipients.add(manager_user)
-		hr_users = frappe.get_all("Has Role", filters={"role": "HR Manager"}, pluck="parent")
-		recipients.update(filter(lambda u: u and u != "Administrator", hr_users))
+		from indian_hrms_compliance.hr.utils import get_users_with_roles
+
+		recipients.update(get_users_with_roles("HR Manager"))
 
 		description = _(
 			"Probation review due for <a href='/app/employee/{0}'>{1}</a> by {2}. "

@@ -55,7 +55,7 @@
  "issingle": 0, 
  "istable": 0, 
  "max_attachments": 0, 
- "modified": "2018-05-15 07:05:26.219209", 
+ "modified": "2026-12-16 12:00:00.000000", 
  "modified_by": "Administrator", 
  "module": "HR", 
  "name": "Purpose of Travel", 
@@ -80,6 +80,23 @@
    "share": 1, 
    "submit": 0, 
    "write": 1
+  }, 
+  {
+   "create": 1, 
+   "delete": 1, 
+   "email": 1, 
+   "export": 1, 
+   "print": 1, 
+   "read": 1, 
+   "report": 1, 
+   "role": "HR Manager", 
+   "share": 1, 
+   "write": 1
+  }, 
+  {
+   "read": 1, 
+   "report": 1, 
+   "role": "HR User"
   }
  ], 
  "quick_entry": 1, 
