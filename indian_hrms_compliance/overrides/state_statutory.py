@@ -6,8 +6,8 @@
 A single Salary Structure can serve employees across states: at slip time we
 resolve the employee's work state and overwrite the mapped PT / LWF deduction
 with the amount that state actually mandates (PT from the state's slab, LWF in
-the state's deduction months, flat or a capped percentage of gross wages).
-Both go by wages, which leave out the Statutory Bonus.
+the state's deduction months, flat or a capped percentage of gross wages,
+which leave out the Statutory Bonus).
 
 The employer LWF share goes on the slip as a statistical earning (employer cost,
 never a deduction) when the mapping names an lwf_employer_component.
@@ -53,22 +53,21 @@ def apply_state_statutory_overrides(slip):
 	if mapping.get("pt_component") and state.pt_applicable:
 		from indian_hrms_compliance.overrides.pt_return_generator import _compute_expected_pt
 
-		pt = flt(_compute_expected_pt(state, statutory_wages(slip), gender, month))
+		pt = flt(_compute_expected_pt(state, flt(slip.gross_pay), gender, month))
 		_set_deduction(slip, mapping.pt_component, pt)
 
 	# --- LWF (only in the state's deduction months) ---
 	if mapping.get("lwf_employee_component") and state.lwf_applicable and _is_lwf_month(state, month):
-		employee, employer = lwf_amounts(state, statutory_wages(slip)) if flt(slip.payment_days) else (0, 0)
+		employee, employer = lwf_amounts(state, lwf_wages(slip)) if flt(slip.payment_days) else (0, 0)
 		_set_deduction(slip, mapping.lwf_employee_component, employee)
 		if mapping.get("lwf_employer_component"):
 			_set_statistical_earning(slip, mapping.lwf_employer_component, employer)
 
 
-def statutory_wages(slip):
-	"""Wages PT and LWF are worked out on: gross pay without the earnings flagged
+def lwf_wages(slip):
+	"""Wages LWF is worked out on: gross pay without the earnings flagged
 	'Exclude from Gross Wages' on Salary Component (the monthly Statutory Bonus).
-	The bonus is paid in hand and is not wages, so it must not move the employee
-	into a higher PT slab or raise a percentage-of-gross LWF."""
+	Bonus is not wages, so it must not raise a percentage-of-gross LWF."""
 	excluded = set()
 	if frappe.get_meta("Salary Component").has_field("exclude_from_gross_wages"):
 		excluded = set(

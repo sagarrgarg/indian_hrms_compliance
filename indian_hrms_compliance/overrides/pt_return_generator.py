@@ -138,12 +138,7 @@ def _slip_pt_amount(slip, mapping):
 
 
 def _slip_gross_earnings(slip):
-	"""Wages PT was worked out on. Summing every earning row counted statistical
-	rows (employer PF / ESI, not paid to the employee) and the Statutory Bonus
-	(paid in hand, not wages)."""
-	from indian_hrms_compliance.overrides.state_statutory import statutory_wages
-
-	return statutory_wages(slip)
+	return sum(flt(r.amount) for r in (slip.get("earnings") or []))
 
 
 # ---------------------------------------------------------------------------

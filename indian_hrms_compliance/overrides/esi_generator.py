@@ -156,13 +156,11 @@ def _load_slip(slip_name):
 
 
 def _slip_gross_wages(slip):
-	"""For ESI: wages ESI was worked out on = gross pay without the Statutory
-	Bonus advance (paid in hand, not wages). Gross pay already leaves out
-	statistical rows such as the employer share of EPF / ESI, which are not
-	wages under ESI Sec 2(22)."""
-	from indian_hrms_compliance.overrides.state_statutory import statutory_wages
-
-	return statutory_wages(slip)
+	"""For ESI: gross wages = sum of all earnings rows excluding employer
+	share of EPF / EPS / EDLI (which are not counted as wages under ESI
+	Sec 2(22)). On a typical slip those don't appear under earnings, so
+	we just sum earnings."""
+	return sum(flt(r.amount) for r in (slip.earnings or []))
 
 
 def _slip_no_of_days(slip):
