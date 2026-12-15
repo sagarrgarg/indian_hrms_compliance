@@ -30,7 +30,8 @@
    "label": "Owner",
    "options": "User",
    "in_list_view": 1,
-   "reqd": 1,
+   "mandatory_depends_on": "eval:doc.clearance_area != 'Reporting Manager'",
+   "description": "Leave empty on a Reporting Manager row: the leaver's own manager is filled in.",
    "columns": 2
   },
   {
@@ -81,7 +82,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-05-30 10:00:00.000000",
+ "modified": "2026-12-17 09:10:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Employee No Dues Item",

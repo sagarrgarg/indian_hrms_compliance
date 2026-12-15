@@ -1,11 +1,7 @@
-# Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
-# License: GNU General Public License v3. See license.txt
-
-from indian_hrms_compliance.overrides.resignation_request_workflow import (
-	setup_resignation_request_workflow,
-)
-
-
 def execute():
-	"""Install the default Resignation Request Approval workflow."""
-	setup_resignation_request_workflow()
+	"""Formerly installed the Resignation Request Approval workflow.
+
+	The doctype is now Exit Request and moves through its own status field, so
+	there is no workflow to install. Kept as a no-op because the patch is listed
+	in patches.txt and is re-run on a fresh install.
+	"""

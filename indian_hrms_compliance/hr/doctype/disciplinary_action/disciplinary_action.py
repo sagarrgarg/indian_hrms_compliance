@@ -7,7 +7,7 @@ The closer of the compliance arc. Receives input from Grievance / POSH
 Complaint / direct HR initiation, runs the show-cause → inquiry →
 outcome workflow, and fires downstream documents based on outcome:
 
-  Termination / Dismissal → auto-create Phase 4 Resignation Request
+  Termination / Dismissal → auto-create a draft Exit Request
                            (request_type=Termination, reason=Misconduct)
                            → triggers the full Phase 4 exit chain.
   Written / Final Warning → auto-create Appointment Letter with
@@ -81,44 +81,40 @@ class DisciplinaryAction(Document):
 		self._back_link_source()
 
 	def _trigger_termination(self):
+		"""A Termination / Dismissal outcome opens a draft Exit Request, with the
+		outcome date as the last working day. HR confirms it; nothing happens to
+		the employee before that."""
 		if self.outcome not in ("Termination", "Dismissal"):
 			return
-		if self.linked_resignation_request:
+		if self.linked_exit_request:
 			return  # already triggered
 		if not int(_hr_setting("auto_trigger_resignation_on_termination_outcome", 1) or 0):
 			return
-		rr = frappe.get_doc(
-			{
-				"doctype": "Resignation Request",
-				"request_type": "Termination",
-				"employee": self.employee,
-				"submission_date": self.outcome_decided_on or today(),
-				"reason_category": "Misconduct (Termination)",
-				"reason_details": (
-					f"Auto-created from Disciplinary Action {self.name}: "
-					f"{self.outcome}. {self.outcome_narrative or ''}"
-				).strip(),
-				"notice_required_days": 0,
-				"notice_offered_days": 0,
-				"notice_disposition": "Pay in Lieu of Notice",
-			}
-		)
-		rr.insert(ignore_permissions=True)
-		# Walk the workflow legally from Draft → Pending HR Approval using the
-		# "Forward to HR" transition (intended for HR-initiated termination).
-		try:
-			from frappe.model.workflow import apply_workflow
+		from indian_hrms_compliance.hr.doctype.exit_request.exit_request import open_exit_request
 
-			apply_workflow(rr, "Forward to HR")
-		except Exception:
-			# Workflow transition may fail if user lacks HR User role at the
-			# time the trigger fires (e.g., scheduler context). The RR is
-			# still created in Draft — HR can move it manually.
-			pass
-		self.db_set("linked_resignation_request", rr.name, update_modified=False)
+		name = open_exit_request(self.employee)
+		if not name:
+			decided_on = self.outcome_decided_on or today()
+			exit_request = frappe.get_doc(
+				{
+					"doctype": "Exit Request",
+					"request_type": "Termination",
+					"employee": self.employee,
+					"submission_date": decided_on,
+					"intended_last_working_date": decided_on,
+					"reason_category": "Misconduct (Termination)",
+					"reason_details": (
+						f"Auto-created from Disciplinary Action {self.name}: "
+						f"{self.outcome}. {self.outcome_narrative or ''}"
+					).strip(),
+				}
+			)
+			exit_request.insert(ignore_permissions=True)
+			name = exit_request.name
+		self.db_set("linked_exit_request", name, update_modified=False)
 		frappe.msgprint(
-			_("Created Resignation Request {0} (Termination) for this outcome.").format(
-				frappe.utils.get_link_to_form("Resignation Request", rr.name)
+			_("Exit Request {0} (Termination) is ready for HR to confirm.").format(
+				frappe.utils.get_link_to_form("Exit Request", name)
 			)
 		)
 

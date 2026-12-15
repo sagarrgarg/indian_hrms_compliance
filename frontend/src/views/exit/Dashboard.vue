@@ -13,7 +13,7 @@
 					<div class="text-sm text-gray-600 leading-relaxed">
 						{{
 							__(
-								"Initiating your resignation notifies your reporting manager and HR. You'll pick your notice period, see your computed last working day, and then track no-dues clearance and exit documents right here."
+								"Pick a reason and your last working day. Your manager approves once; clearance, final settlement and exit documents are then tracked here."
 							)
 						}}
 					</div>
@@ -22,8 +22,11 @@
 						class="w-full py-5 text-base"
 						@click="goToResign"
 					>
-						{{ __("Initiate Resignation") }}
+						{{ __("Resign") }}
 					</Button>
+					<div v-if="lastOutcome" class="text-xs text-gray-500">
+						{{ lastOutcome }}
+					</div>
 				</div>
 
 				<!-- Active resignation: status card -->
@@ -36,7 +39,7 @@
 							{{ resignation.request_type }}
 						</div>
 						<ion-badge :color="stateColor">
-							{{ resignation.workflow_state }}
+							{{ __(resignation.status) }}
 						</ion-badge>
 					</div>
 
@@ -70,7 +73,7 @@
 							class="flex flex-row justify-between"
 						>
 							<span class="text-sm text-gray-500">
-								{{ __("Notice Disposition") }}
+								{{ __("Notice") }}
 							</span>
 							<span class="text-sm font-medium text-gray-800">
 								{{ resignation.notice_disposition }}
@@ -84,6 +87,24 @@
 							<span class="text-sm font-medium text-gray-800">
 								{{ resignation.reason_category }}
 							</span>
+						</div>
+					</div>
+
+					<!-- The whole exit as steps: approval, clearance, last day, settlement, letters -->
+					<div class="flex flex-col gap-3 mt-2 border-t pt-3">
+						<div
+							v-for="step in resignation.steps || []"
+							:key="step.key"
+							class="flex flex-row items-start gap-3"
+						>
+							<span
+								class="mt-1 h-2.5 w-2.5 rounded-full shrink-0"
+								:class="STEP_DOT[step.state] || 'bg-gray-300'"
+							/>
+							<div class="flex flex-col">
+								<span class="text-sm font-medium text-gray-800">{{ step.label }}</span>
+								<span class="text-xs text-gray-500 whitespace-pre-line">{{ step.detail }}</span>
+							</div>
 						</div>
 					</div>
 
@@ -185,8 +206,23 @@ const __ = inject("$translate")
 const dayjs = inject("$dayjs")
 const router = useRouter()
 
+const STEP_DOT = {
+	done: "bg-green-500",
+	current: "bg-blue-500",
+	pending: "bg-gray-300",
+	blocked: "bg-red-500",
+}
+
 const resignation = computed(() => myResignationStatus.data || {})
-const hasActiveResignation = computed(() => !!resignation.value?.name)
+const hasActiveResignation = computed(() => !!resignation.value?.name && resignation.value.is_open)
+const lastOutcome = computed(() =>
+	resignation.value?.name && !resignation.value.is_open
+		? __("Your last request ({0}) was {1}.", [
+				dayjs(resignation.value.submission_date).format("D MMM YYYY"),
+				__(resignation.value.status).toLowerCase(),
+		  ])
+		: ""
+)
 
 const clearanceItems = computed(
 	() => myExitClearance.data?.no_dues_items || []
@@ -204,12 +240,10 @@ const hasDocuments = computed(
 )
 
 const stateColor = computed(() => {
-	switch (resignation.value?.workflow_state) {
+	switch (resignation.value?.status) {
 		case "Approved":
+		case "Completed":
 			return "success"
-		case "Rejected":
-		case "Withdrawn":
-			return "danger"
 		default:
 			return "warning"
 	}

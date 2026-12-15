@@ -983,8 +983,8 @@
    "default": "1",
    "fieldname": "auto_trigger_resignation_on_termination_outcome",
    "fieldtype": "Check",
-   "label": "Auto-create Resignation Request on Termination Outcome",
-   "description": "When ticked, Disciplinary Action with outcome=Termination/Dismissal auto-creates a Resignation Request and walks it to Pending HR Approval. When unticked, HR must initiate the RR manually."
+   "label": "Auto-create Exit Request on Termination Outcome",
+   "description": "When ticked, a Disciplinary Action with outcome Termination or Dismissal opens a draft Exit Request for HR to confirm. When unticked, HR raises the Exit Request manually."
   },
   {
    "fieldname": "column_break_disc_1",

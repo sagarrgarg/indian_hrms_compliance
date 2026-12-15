@@ -9,7 +9,7 @@ def get_phase4_fnf_fields():
 	"""Custom Fields adding the notice-period math + TDS-on-FnF surface to
 	Full and Final Statement.
 
-	resignation_request is the bridge from Stage 1; the rest are computed
+	exit_request is the bridge from Stage 1; the rest are computed
 	in overrides/full_and_final_extension.compute_phase4_lines."""
 	return {
 		"Full and Final Statement": [
@@ -20,15 +20,15 @@ def get_phase4_fnf_fields():
 				"insert_after": "total_receivable_amount",
 				"collapsible": 0,
 				"description": (
-					"Auto-computed from the linked Resignation Request and Employee's "
+					"Auto-computed from the linked Exit Request and Employee's "
 					"last Salary Slip. Recompute via the 'Recompute Notice + TDS' button."
 				),
 			},
 			{
-				"fieldname": "resignation_request",
+				"fieldname": "exit_request",
 				"fieldtype": "Link",
-				"options": "Resignation Request",
-				"label": "Resignation Request",
+				"options": "Exit Request",
+				"label": "Exit Request",
 				"insert_after": "phase4_notice_section",
 				"description": "Auto-linked when one exists for this Employee + Company. Drives notice math.",
 			},
@@ -36,9 +36,9 @@ def get_phase4_fnf_fields():
 				"fieldname": "notice_required_days",
 				"fieldtype": "Int",
 				"label": "Notice Required (days)",
-				"insert_after": "resignation_request",
+				"insert_after": "exit_request",
 				"read_only": 1,
-				"fetch_from": "resignation_request.notice_required_days",
+				"fetch_from": "exit_request.notice_required_days",
 			},
 			{
 				"fieldname": "notice_served_days",
@@ -46,7 +46,7 @@ def get_phase4_fnf_fields():
 				"label": "Notice Served (days)",
 				"insert_after": "notice_required_days",
 				"read_only": 1,
-				"description": "relieving_date − Resignation submission_date.",
+				"description": "Relieving Date − Notice Date of the Exit Request.",
 			},
 			{
 				"fieldname": "notice_balance_days",

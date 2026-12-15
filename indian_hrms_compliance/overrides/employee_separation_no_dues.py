@@ -143,8 +143,8 @@ def stamp_relieving_date_on_completion(doc, method=None):
 	"""on_update: when boarding_status flips to Completed, set
 	Employee.relieving_date if not already set.
 
-	Uses the linked Resignation Request's intended_last_working_date when
-	available; otherwise today."""
+	Uses the linked Exit Request's last working day when available;
+	otherwise today."""
 	before = doc.get_doc_before_save()
 	prev_status = getattr(before, "boarding_status", None) if before else None
 	if doc.boarding_status != "Completed" or prev_status == "Completed":
@@ -156,10 +156,10 @@ def stamp_relieving_date_on_completion(doc, method=None):
 		return
 	from frappe.utils import today
 
-	# Prefer the resignation request's intended date if linked.
+	# Prefer the exit request's last working day if linked.
 	rr = frappe.db.get_value(
-		"Resignation Request",
-		{"linked_employee_separation": doc.name, "workflow_state": "Approved"},
+		"Exit Request",
+		{"linked_employee_separation": doc.name, "status": ("in", ("Approved", "Completed"))},
 		"intended_last_working_date",
 	)
 	relieving = rr or today()

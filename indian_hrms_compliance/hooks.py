@@ -365,12 +365,9 @@ doc_events = {
 		"after_insert": "indian_hrms_compliance.api.notify_approver_of_new_request",
 		"before_submit": "indian_hrms_compliance.overrides.attendance_backdated.guard_attendance_request",
 	},
-	# Employee Advance & Resignation Request likewise lack the approver-notify
-	# mixin — tell the reporting manager when a fresh one is raised.
+	# Employee Advance likewise lacks the approver-notify mixin — tell the
+	# approver when a fresh one is raised. (An Exit Request notifies its own.)
 	"Employee Advance": {
-		"after_insert": "indian_hrms_compliance.api.notify_approver_of_new_request",
-	},
-	"Resignation Request": {
 		"after_insert": "indian_hrms_compliance.api.notify_approver_of_new_request",
 	},
 	# Marked Attendance (scheduler overnight + HR mid-day) flips an employee
@@ -401,7 +398,14 @@ doc_events = {
 	},
 	"Full and Final Statement": {
 		"validate": "indian_hrms_compliance.overrides.full_and_final_extension.compute_phase4_lines",
-		"on_submit": "indian_hrms_compliance.overrides.full_and_final_extension.auto_generate_exit_letters_on_submit",
+		"after_insert": "indian_hrms_compliance.hr.doctype.exit_request.exit_request.sync_settlement",
+		"before_submit": "indian_hrms_compliance.hr.doctype.exit_request.exit_request.sync_settlement",
+		"on_submit": [
+			"indian_hrms_compliance.overrides.full_and_final_extension.auto_generate_exit_letters_on_submit",
+			"indian_hrms_compliance.hr.doctype.exit_request.exit_request.sync_settlement",
+		],
+		"on_cancel": "indian_hrms_compliance.hr.doctype.exit_request.exit_request.sync_settlement",
+		"on_trash": "indian_hrms_compliance.hr.doctype.exit_request.exit_request.sync_settlement",
 	},
 	"Employee Grievance": {
 		"validate": "indian_hrms_compliance.overrides.grievance_workflow.compute_sla_due_date",
@@ -479,6 +483,7 @@ scheduler_events = {
 		"indian_hrms_compliance.overrides.lwf_return_generator.send_lwf_return_due_reminders",
 		"indian_hrms_compliance.overrides.compliance_calendar.send_compliance_calendar_reminders",
 		"indian_hrms_compliance.hr.missing_attendance.send_missing_attendance_alerts",
+		"indian_hrms_compliance.hr.doctype.exit_request.exit_request.process_exits",
 	],
 	"daily_long": [
 		"indian_hrms_compliance.hr.doctype.leave_ledger_entry.leave_ledger_entry.process_expired_allocation",

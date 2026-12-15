@@ -39,7 +39,7 @@
   "suspension_to",
   "pip_period_days",
   "linkage_section",
-  "linked_resignation_request",
+  "linked_exit_request",
   "linked_warning_letter",
   "linked_salary_withholding"
  ],
@@ -250,14 +250,14 @@
    "fieldname": "linkage_section",
    "fieldtype": "Section Break",
    "label": "Downstream Linkage",
-   "description": "Auto-set when the outcome triggers a downstream document (Resignation Request, Warning Letter, Salary Withholding).",
+   "description": "Auto-set when the outcome triggers a downstream document (Exit Request, Warning Letter, Salary Withholding).",
    "collapsible": 1
   },
   {
-   "fieldname": "linked_resignation_request",
+   "fieldname": "linked_exit_request",
    "fieldtype": "Link",
-   "options": "Resignation Request",
-   "label": "Linked Resignation Request",
+   "options": "Exit Request",
+   "label": "Linked Exit Request",
    "read_only": 1,
    "description": "Auto-created on Termination / Dismissal outcomes."
   },
@@ -280,7 +280,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-05-30 15:00:00.000000",
+ "modified": "2026-12-17 09:05:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Disciplinary Action",

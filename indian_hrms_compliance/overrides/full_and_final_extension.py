@@ -29,44 +29,42 @@ def _hr_setting(field, default=None):
 	return default if val in (None, "") else val
 
 
-def link_resignation_request(doc, method=None):
-	"""before_save: if resignation_request not set, find one for this
-	Employee + Company in Approved state and link it. Auto-link is best-
-	effort; HR can pick a different one manually."""
-	if doc.get("resignation_request"):
+def link_exit_request(doc, method=None):
+	"""If exit_request is not set, link this employee's approved Exit Request.
+	Best effort: HR can pick a different one manually."""
+	if doc.get("exit_request"):
 		return
 	if not (doc.employee and doc.company):
 		return
-	rr = frappe.db.get_value(
-		"Resignation Request",
+	doc.exit_request = frappe.db.get_value(
+		"Exit Request",
 		{
 			"employee": doc.employee,
 			"company": doc.company,
-			"workflow_state": "Approved",
+			"status": ("in", ("Approved", "Completed")),
 		},
 		"name",
 		order_by="submission_date desc",
 	)
-	if rr:
-		doc.resignation_request = rr
 
 
 def compute_phase4_lines(doc, method=None):
-	"""validate: link the Resignation Request, then recompute the notice
+	"""validate: link the Exit Request, then recompute the notice
 	math + ensure auto-derived rows are present. Idempotent — won't
 	duplicate component rows on re-save."""
-	link_resignation_request(doc)
+	link_exit_request(doc)
 	_compute_notice_math(doc)
 	_apply_notice_line(doc)
 	_apply_auto_gratuity_line(doc)
 	_apply_auto_leave_encashment_lines(doc)
 	_apply_tds_line(doc)
+	_sync_line_status(doc)
 	_recompute_totals(doc)
 
 
 def _compute_notice_math(doc):
 	"""Populate notice_served / balance / per-day / amount fields."""
-	if not doc.resignation_request:
+	if not doc.exit_request:
 		# Nothing to compute — clear stale auto values.
 		doc.notice_served_days = 0
 		doc.notice_balance_days = 0
@@ -75,9 +73,10 @@ def _compute_notice_math(doc):
 		return
 
 	rr = frappe.db.get_value(
-		"Resignation Request",
-		doc.resignation_request,
+		"Exit Request",
+		doc.exit_request,
 		[
+			"request_type",
 			"submission_date",
 			"notice_required_days",
 			"notice_disposition",
@@ -88,7 +87,9 @@ def _compute_notice_math(doc):
 	if not rr:
 		return
 
-	doc.notice_required_days = rr.notice_required_days or 0
+	# Retirement, end of contract and death carry no notice to serve.
+	no_notice = rr.request_type in ("Retirement", "End of Contract", "Death")
+	doc.notice_required_days = 0 if no_notice else (rr.notice_required_days or 0)
 
 	relieving = doc.relieving_date or rr.intended_last_working_date
 	if relieving and rr.submission_date:
@@ -151,12 +152,10 @@ def _apply_notice_line(doc):
 
 	HR override negotiated_waiver_amount, if set and allowed, replaces the
 	auto computation on the line."""
-	if not doc.resignation_request:
+	if not doc.exit_request:
 		return
 
-	rr_disp = frappe.db.get_value(
-		"Resignation Request", doc.resignation_request, "notice_disposition"
-	)
+	rr_disp = frappe.db.get_value("Exit Request", doc.exit_request, "notice_disposition")
 
 	# Decide effective amount on the line. Negotiated waiver wins if non-zero
 	# and HR Settings allows it.
@@ -464,7 +463,6 @@ def _upsert_component_line(doc, table, component, amount, ref_type=None, ref_nam
 				row.reference_document_type = ref_type
 			if ref_name:
 				row.reference_document = ref_name
-			row.status = "Settled" if flt(amount) == 0 else "Unsettled"
 			return
 	doc.append(
 		table,
@@ -476,6 +474,26 @@ def _upsert_component_line(doc, table, component, amount, ref_type=None, ref_nam
 			"reference_document": ref_name,
 		},
 	)
+
+
+def _sync_line_status(doc):
+	"""A line with no amount has nothing to settle. A line whose amount changed
+	since the last save goes back to Unsettled, unless HR set its status in the
+	same save. Every other line keeps the status HR gave it: the computed lines
+	are refreshed on every save, and resetting them there made a statement with
+	a notice, gratuity, encashment or TDS line impossible to submit."""
+	before = doc.get_doc_before_save()
+	saved = {}
+	for table in ("payables", "receivables"):
+		for row in (before.get(table) if before else None) or []:
+			saved[row.name] = row
+	for table in ("payables", "receivables"):
+		for row in doc.get(table) or []:
+			old = saved.get(row.name)
+			if not flt(row.amount):
+				row.status = "Settled"
+			elif not old or (flt(old.amount) != flt(row.amount) and old.status == row.status):
+				row.status = "Unsettled"
 
 
 def _remove_component_line(doc, table, component):
@@ -502,8 +520,8 @@ EXIT_LETTER_TYPES = ("Relieving Letter", "Experience Letter", "Service Certifica
 
 
 @frappe.whitelist()
-def make_full_and_final(employee, resignation_request=None):
-	"""Start the employee's settlement from their record, resignation or separation:
+def make_full_and_final(employee, exit_request=None):
+	"""Start the employee's settlement from their record or exit request:
 	the existing Full and Final Statement if there is one, otherwise a new one with
 	the outstanding payables, receivables and allocated assets filled in."""
 	frappe.has_permission("Full and Final Statement", "create", throw=True)
@@ -534,8 +552,8 @@ def make_full_and_final(employee, resignation_request=None):
 			"transaction_date": frappe.utils.today(),
 		}
 	)
-	if resignation_request and doc.meta.has_field("resignation_request"):
-		doc.resignation_request = resignation_request
+	if exit_request and doc.meta.has_field("exit_request"):
+		doc.exit_request = exit_request
 	doc.get_outstanding_statements()
 	return {"doc": doc.as_dict()}
 

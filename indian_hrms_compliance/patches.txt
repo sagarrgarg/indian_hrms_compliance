@@ -2,6 +2,7 @@
 indian_hrms_compliance.patches.v15_0.nativize_hr_settings_drop_stale_custom_fields #2026-07-13
 indian_hrms_compliance.patches.v15_0.check_version_compatibility_with_frappe #2023-06-27
 indian_hrms_compliance.patches.v15_0.rename_identification_document_type #2026-12-14
+indian_hrms_compliance.patches.v15_0.rename_resignation_request_to_exit_request #2026-12-17
 
 [post_model_sync]
 indian_hrms_compliance.patches.v15_0.nativize_hr_settings_seed #2026-07-13
@@ -138,3 +139,4 @@ indian_hrms_compliance.patches.v15_0.fill_state_return_period_labels #2026-12-14
 indian_hrms_compliance.patches.v15_0.set_defaults_for_new_settings #2026-12-14
 indian_hrms_compliance.patches.v15_0.recompute_salary_structure_assignment_ctc
 indian_hrms_compliance.patches.v15_0.add_default_hr_role_permissions #2026-12-16b
+indian_hrms_compliance.patches.v15_0.migrate_exit_request_status #2026-12-17

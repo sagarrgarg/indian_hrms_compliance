@@ -149,7 +149,7 @@ _REQUESTER_CACHE_KEYS_BY_DOCTYPE: dict[str, tuple[str, ...]] = {
 	"Employee Advance": ("indian_hrms_compliance:employee_advance_balance",),
 	"Shift Request": ("indian_hrms_compliance:my_shift_requests",),
 	"Attendance Request": ("indian_hrms_compliance:my_attendance_requests",),
-	"Resignation Request": (
+	"Exit Request": (
 		"indian_hrms_compliance:my_resignation_status",
 		"indian_hrms_compliance:my_exit_clearance",
 		"indian_hrms_compliance:my_exit_documents",
@@ -2472,42 +2472,36 @@ def create_team_task(employee, title, due_date=None, description=None):
 # Phase 7C — Resignation & Exit (ESS)
 # ---------------------------------------------------------------------------
 
-# States from which an employee may still withdraw their own resignation.
-_RESIGNATION_WITHDRAWABLE_STATES = (
-	"Draft",
-	"Pending Manager Acknowledgement",
-)
-# Resignation Requests in these states are considered "closed" — a new one is allowed.
-_RESIGNATION_CLOSED_STATES = ("Withdrawn", "Rejected")
+# Statuses from which an employee may still withdraw their own resignation.
+_RESIGNATION_WITHDRAWABLE_STATES = ("Draft", "Pending Approval")
+# Reasons only HR records; an employee resigning does not pick these.
+_EMPLOYER_ONLY_REASONS = ("Retirement", "End of Contract", "Absconding", "Death")
 
 _RESIGNATION_STATUS_FIELDS = [
 	"name",
 	"request_type",
-	"initiated_by",
 	"submission_date",
 	"reason_category",
 	"reason_details",
 	"notice_required_days",
-	"notice_offered_days",
+	"notice_shortfall_days",
 	"intended_last_working_date",
 	"notice_disposition",
-	"workflow_state",
-	"linked_employee_separation",
+	"status",
 	"linked_full_and_final",
 ]
 
 
 @frappe.whitelist()
 def get_my_resignation_status() -> dict:
-	"""The current employee's most-recent Resignation Request, or {} if none.
+	"""The current employee's most recent Exit Request, or {} if none.
 
-	Surfaces only the fields the ESS exit tracker needs. The newest request
-	(by submission_date, then creation) wins so a withdrawn-then-refiled
-	employee sees the live one.
+	Carries the fields and the progress steps the app's exit tracker shows. The
+	newest request wins, so someone who withdrew and filed again sees the live one.
 	"""
 	employee = get_current_employee()
 	rows = frappe.get_all(
-		"Resignation Request",
+		"Exit Request",
 		filters={"employee": employee},
 		fields=_RESIGNATION_STATUS_FIELDS,
 		order_by="submission_date desc, creation desc",
@@ -2516,13 +2510,21 @@ def get_my_resignation_status() -> dict:
 	if not rows:
 		return {}
 	row = rows[0]
-	row["can_withdraw"] = row.get("workflow_state") in _RESIGNATION_WITHDRAWABLE_STATES
+	row["can_withdraw"] = row.status in _RESIGNATION_WITHDRAWABLE_STATES
+	# A rejected or withdrawn request leaves the employee free to resign again.
+	row["is_open"] = row.status not in ("Rejected", "Withdrawn")
+	steps = frappe.get_doc("Exit Request", row.name).get_progress()["steps"]
+	for step in steps:
+		# Why an automatic HR step is held up is not the leaver's to read.
+		if step["state"] == "blocked" and step["key"] != "approval":
+			step["detail"] = _("With HR")
+	row["steps"] = steps
 	return row
 
 
 @frappe.whitelist()
 def get_resignation_form_defaults() -> dict:
-	"""Pre-fill values + Select options for the ESS resignation create form."""
+	"""Pre-fill values and reason options for the app's resignation form."""
 	employee = get_current_employee()
 	emp = frappe.db.get_value(
 		"Employee",
@@ -2530,20 +2532,20 @@ def get_resignation_form_defaults() -> dict:
 		["employee_name", "company", "notice_number_of_days", "date_of_joining"],
 		as_dict=True,
 	) or frappe._dict()
-
-	reason_options = _select_options("Resignation Request", "reason_category")
-	disposition_options = _select_options("Resignation Request", "notice_disposition")
-	# Pay in Lieu of Notice is employer-only — never offer it to the employee.
-	disposition_options = [d for d in disposition_options if d != "Pay in Lieu of Notice"]
+	notice_days = cint(emp.get("notice_number_of_days"))
 
 	return {
 		"employee": employee,
 		"employee_name": emp.get("employee_name"),
 		"company": emp.get("company"),
-		"notice_required_days": emp.get("notice_number_of_days") or 0,
+		"notice_required_days": notice_days,
 		"date_of_joining": emp.get("date_of_joining"),
-		"reason_category_options": reason_options,
-		"notice_disposition_options": disposition_options,
+		"default_last_working_date": str(add_days(getdate(), notice_days)),
+		"reason_category_options": [
+			r
+			for r in _select_options("Exit Request", "reason_category")
+			if "(Termination)" not in r and r not in _EMPLOYER_ONLY_REASONS
+		],
 	}
 
 
@@ -2560,137 +2562,80 @@ def _select_options(doctype: str, fieldname: str) -> list[str]:
 def submit_resignation_request(
 	reason_category: str,
 	reason_details: str | None = None,
-	notice_offered_days: int | None = None,
-	notice_disposition: str | None = None,
 	intended_last_working_date: str | None = None,
 ) -> dict:
-	"""Create + submit an employee-initiated Resignation Request.
-
-	Builds a request_type='Resignation' record for the active Employee with
-	submission_date=today, then advances the workflow Draft → Pending Manager
-	Acknowledgement via 'Submit Resignation'. Guards against a second active
-	request and against the employer-only 'Pay in Lieu of Notice' disposition.
-	"""
-	from frappe.model.workflow import apply_workflow
-
-	employee = get_current_employee()
-
-	# Guard: one active resignation at a time.
-	existing = frappe.get_all(
-		"Resignation Request",
-		filters={"employee": employee},
-		fields=["name", "workflow_state"],
-		order_by="submission_date desc, creation desc",
-		limit=1,
-	)
-	if existing and existing[0].get("workflow_state") not in _RESIGNATION_CLOSED_STATES:
-		frappe.throw(
-			_(
-				"You already have an active Resignation Request ({0}) in state '{1}'. "
-				"Withdraw it before filing a new one."
-			).format(existing[0].name, existing[0].get("workflow_state"))
-		)
-
-	if notice_disposition == "Pay in Lieu of Notice":
-		# Surface the controller rule cleanly before it throws on insert.
-		frappe.throw(
-			_(
-				"'Pay in Lieu of Notice' is for employer-initiated cases. "
-				"Choose 'Will Serve in Full' or 'Short Notice (recovery)'."
-			)
-		)
-
+	"""The employee resigns: an Exit Request of type Resignation, sent to the
+	reporting manager (HR when there is none) for its one approval. The document
+	works out the notice shortfall and refuses a second open request."""
 	doc = frappe.get_doc(
 		{
-			"doctype": "Resignation Request",
+			"doctype": "Exit Request",
 			"request_type": "Resignation",
-			"employee": employee,
+			"employee": get_current_employee(),
 			"submission_date": getdate(),
 			"reason_category": reason_category,
 			"reason_details": reason_details,
-			"notice_offered_days": notice_offered_days,
-			"notice_disposition": notice_disposition or "Will Serve in Full",
 			"intended_last_working_date": intended_last_working_date,
 		}
 	)
 	doc.insert(ignore_permissions=True)
-
-	# Advance Draft → Pending Manager Acknowledgement.
-	apply_workflow(doc, "Submit Resignation")
-
-	return {"name": doc.name, "workflow_state": doc.workflow_state}
+	doc.request_approval()
+	_broadcast_hr_inbox_refresh()
+	return {"name": doc.name, "status": doc.status}
 
 
 @frappe.whitelist()
 def withdraw_resignation_request(name: str) -> dict:
-	"""Ownership-guarded withdrawal of the employee's own Resignation Request."""
-	from frappe.model.workflow import apply_workflow
-
-	employee = get_current_employee()
-	doc = frappe.get_doc("Resignation Request", name)
-	if doc.employee != employee:
-		frappe.throw(
-			_("You are not permitted to withdraw this Resignation Request."),
-			frappe.PermissionError,
-		)
-	if doc.workflow_state not in _RESIGNATION_WITHDRAWABLE_STATES:
-		frappe.throw(
-			_("This Resignation Request can no longer be withdrawn (state: {0}).").format(
-				doc.workflow_state
-			)
-		)
-	apply_workflow(doc, "Withdraw")
-	return {"name": doc.name, "workflow_state": doc.workflow_state}
+	"""The employee withdraws their own resignation before it is decided."""
+	doc = frappe.get_doc("Exit Request", name)
+	if doc.employee != get_current_employee():
+		frappe.throw(_("You are not permitted to withdraw this request."), frappe.PermissionError)
+	if doc.status not in _RESIGNATION_WITHDRAWABLE_STATES:
+		frappe.throw(_("This request can no longer be withdrawn (status: {0}).").format(_(doc.status)))
+	doc.withdraw()
+	_broadcast_hr_inbox_refresh()
+	return {"name": doc.name, "status": doc.status}
 
 
 @frappe.whitelist()
 def get_my_exit_clearance() -> dict:
-	"""Read-only no-dues clearance view for the active Employee.
-
-	Resolves the Employee Separation linked to the employee's latest
-	Resignation Request (falling back to the most-recent Separation for the
-	employee), and returns its no_dues_items + overall boarding_status.
-	Returns {} when there's no separation yet.
-	"""
-	employee = get_current_employee()
-
-	sep_name = None
-	status = get_my_resignation_status()
-	if status.get("linked_employee_separation"):
-		sep_name = status["linked_employee_separation"]
-	if not sep_name:
-		rows = frappe.get_all(
-			"Employee Separation",
-			filters={"employee": employee},
-			fields=["name"],
-			order_by="creation desc",
-			limit=1,
+	"""Read-only no-dues clearance of the active employee's latest Exit Request,
+	or {} when there is none. Requests approved before clearance moved onto the
+	Exit Request keep theirs on the linked Employee Separation."""
+	name = frappe.db.get_value(
+		"Exit Request",
+		{"employee": get_current_employee()},
+		"name",
+		order_by="submission_date desc, creation desc",
+	)
+	if not name:
+		return {}
+	doc = frappe.get_doc("Exit Request", name)
+	rows = doc.get("no_dues_items") or []
+	if not rows and doc.linked_employee_separation:
+		rows = (
+			frappe.get_doc("Employee Separation", doc.linked_employee_separation).get("no_dues_items") or []
 		)
-		if rows:
-			sep_name = rows[0].name
-	if not sep_name:
+	if not rows:
 		return {}
 
-	sep = frappe.get_doc("Employee Separation", sep_name)
-	items = []
-	for row in sep.get("no_dues_items") or []:
-		owner_name = None
-		if row.clearance_owner:
-			owner_name = frappe.db.get_value("User", row.clearance_owner, "full_name")
-		items.append(
+	return {
+		"name": doc.name,
+		"boarding_status": _("Cleared") if all(r.status == "Cleared" for r in rows) else _("Pending"),
+		"no_dues_items": [
 			{
 				"clearance_area": row.clearance_area,
-				"clearance_owner": owner_name or row.clearance_owner,
+				"clearance_owner": (
+					frappe.db.get_value("User", row.clearance_owner, "full_name") or row.clearance_owner
+					if row.clearance_owner
+					else None
+				),
 				"description": row.description,
 				"status": row.status,
 				"blocking": int(row.blocking or 0),
 			}
-		)
-
-	return {
-		"name": sep.name,
-		"boarding_status": sep.get("boarding_status"),
-		"no_dues_items": items,
+			for row in rows
+		],
 	}
 
 
@@ -3445,7 +3390,7 @@ _APPROVAL_CATEGORIES = (
 	"Shift",
 	"Attendance",
 	"Task",
-	"Resignation",
+	"Exit",
 	"Profile Update",
 	"Onboarding",
 	"Grievance",
@@ -3498,8 +3443,8 @@ def _approver_employees_for_user(user: str) -> list[str]:
 def _resignation_reports_to_user(user: str) -> set[str]:
 	"""Employee names whose ``reports_to`` resolves to an Employee owned by ``user``.
 
-	Used to decide which Resignation Requests this user may acknowledge as the
-	reporting manager.
+	Used to decide which Exit Requests (and advances / attendance requests) this
+	user may decide as the reporting manager.
 	"""
 	manager_emps = _approver_employees_for_user(user)
 	if not manager_emps:
@@ -3862,98 +3807,100 @@ def _pending_task_approvals(user: str) -> list[dict]:
 
 
 def _pending_resignation_approvals(user: str) -> list[dict]:
-	"""Resignations awaiting action. Two paths surface here:
-
-	  * Reporting managers see their direct reports' rows in
-	    'Pending Manager Acknowledgement'.
-	  * HR users see ALL rows in 'Pending HR Approval' (final approve step).
-
-	A single user holding both hats (reporting manager + HR Manager) sees both.
-	"""
-	collected: list[dict] = []
-	reports = _resignation_reports_to_user(user)
-
-	if reports:
-		collected.extend(
-			frappe.get_all(
-				"Resignation Request",
-				filters={
-					"workflow_state": "Pending Manager Acknowledgement",
-					"employee": ("in", list(reports)),
-				},
-				fields=[
-					"name",
-					"employee",
-					"employee_name",
-					"intended_last_working_date",
-					"submission_date",
-					"workflow_state",
-				],
-				order_by="submission_date desc",
-			)
-		)
-
+	"""Exit Requests awaiting their one approval. A reporting manager sees their
+	direct reports'; HR sees every one in its companies, so it can decide when the
+	manager does not. Nobody sees their own."""
+	filters: dict = {"status": "Pending Approval"}
 	if _is_hr_user(user):
-		hr_filters: dict = {"workflow_state": "Pending HR Approval"}
 		scope = _hr_company_scope(user)
 		if scope is not None:
-			# Resignation Request has no direct company field — resolve via employee.
-			emps_in_scope = frappe.get_all(
-				"Employee",
-				filters={"company": ("in", scope)},
-				pluck="name",
-			)
-			if not emps_in_scope:
-				emps_in_scope = ["__none__"]
-			hr_filters["employee"] = ("in", emps_in_scope)
-		collected.extend(
-			frappe.get_all(
-				"Resignation Request",
-				filters=hr_filters,
-				fields=[
-					"name",
-					"employee",
-					"employee_name",
-					"intended_last_working_date",
-					"submission_date",
-					"workflow_state",
-				],
-				order_by="submission_date desc",
-			)
-		)
+			filters["company"] = ("in", scope or ["__none__"])
+	else:
+		reports = _resignation_reports_to_user(user)
+		if not reports:
+			return []
+		filters["employee"] = ("in", list(reports))
 
-	# De-dupe by name (HR Manager who is also someone's reporting manager).
-	seen = set()
-	rows = []
-	for r in collected:
-		if r.name in seen:
-			continue
-		seen.add(r.name)
-		rows.append(r)
+	own = set(_approver_employees_for_user(user))
+	return [
+		{
+			"doctype": "Exit Request",
+			"name": r.name,
+			"category": "Exit",
+			"title": _("{0} — Approve").format(_(r.request_type)),
+			"subtitle": _("Last working day: {0}").format(r.intended_last_working_date or "—"),
+			"employee": r.employee,
+			"employee_name": r.employee_name,
+			"date": str(r.submission_date) if r.submission_date else None,
+			"action_type": "workflow",
+		}
+		for r in frappe.get_all(
+			"Exit Request",
+			filters=filters,
+			fields=[
+				"name",
+				"employee",
+				"employee_name",
+				"request_type",
+				"intended_last_working_date",
+				"submission_date",
+			],
+			order_by="submission_date desc",
+		)
+		if r.employee not in own
+	]
 
-	out = []
-	for r in rows:
-		stage = (
-			_("Acknowledge")
-			if r.workflow_state == "Pending Manager Acknowledgement"
-			else _("HR Approve")
+
+def _pending_clearance_approvals(user: str) -> list[dict]:
+	"""No-dues clearance rows of approved exits that this user owns. Approve
+	clears the row, reject holds it."""
+	rows = frappe.get_all(
+		"Employee No Dues Item",
+		filters={"parenttype": "Exit Request", "clearance_owner": user, "status": "Pending"},
+		fields=["name", "parent", "clearance_area", "description"],
+	)
+	if not rows:
+		return []
+	exits = {
+		e.name: e
+		for e in frappe.get_all(
+			"Exit Request",
+			filters={"name": ("in", [r.parent for r in rows]), "status": "Approved"},
+			fields=["name", "employee", "employee_name", "intended_last_working_date"],
 		)
-		out.append(
-			{
-				"doctype": "Resignation Request",
-				"name": r.name,
-				"category": "Resignation",
-				"title": _("Resignation — {0}").format(stage),
-				"subtitle": _("Last working day: {0}").format(r.intended_last_working_date)
-				if r.intended_last_working_date
-				else _("Last working day: —"),
-				"employee": r.employee,
-				"employee_name": r.employee_name,
-				"date": str(r.submission_date) if r.submission_date else None,
-				"action_type": "workflow",
-			}
-		)
-	return out
+	}
+	return [
+		{
+			"doctype": "Employee No Dues Item",
+			"name": r.name,
+			"category": "Exit",
+			"title": _("Clearance — {0}").format(_(r.clearance_area)),
+			"subtitle": r.description
+			or _("Last working day: {0}").format(exits[r.parent].intended_last_working_date),
+			"employee": exits[r.parent].employee,
+			"employee_name": exits[r.parent].employee_name,
+			"date": str(exits[r.parent].intended_last_working_date),
+			"action_type": "workflow",
+		}
+		for r in rows
+		if r.parent in exits
+	]
+
+
+def _decide_clearance(row: str, status: str, comment: str | None) -> dict:
+	"""Inbox decision on a no-dues row: set_clearance checks the owner."""
+	from indian_hrms_compliance.hr.doctype.exit_request.exit_request import set_clearance
+
+	parent = frappe.db.get_value(
+		"Employee No Dues Item", {"name": row, "parenttype": "Exit Request"}, "parent"
+	)
+	if not parent:
+		frappe.throw(_("Clearance row not found."))
+	set_clearance(parent, row, status, comment)
+	frappe.db.commit()
+	_pwa_refetch(list(_INBOX_CACHE_KEYS), user=frappe.session.user)
+	_broadcast_hr_inbox_refresh()
+	return {"name": row, "doctype": "Employee No Dues Item", "state": status}
 
 
 def _pending_profile_change_approvals(user: str) -> list[dict]:
@@ -4141,6 +4088,7 @@ _APPROVAL_PROVIDERS = (
 	_pending_attendance_approvals,
 	_pending_task_approvals,
 	_pending_resignation_approvals,
+	_pending_clearance_approvals,
 	_pending_profile_change_approvals,
 	_pending_onboarding_approvals,
 	_pending_grievance_approvals,
@@ -4150,38 +4098,23 @@ _APPROVAL_PROVIDERS = (
 
 @frappe.whitelist()
 def hr_withdraw_resignation(name: str, comment: str) -> dict:
-	"""HR-only: undo an already-Approved resignation (workflow supports the
-	transition). Used when an exit is called off after the formal approval.
-	Comment is mandatory — the audit trail needs the reason.
-	"""
-	if not (comment and strip_html(comment).strip()):
-		frappe.throw(_("A comment explaining the withdrawal is required."))
-
-	from frappe.model.workflow import apply_workflow, get_transitions
-
-	doc = frappe.get_doc("Resignation Request", name)
-	_assert_hr_role("resignation request")
-	if doc.get("workflow_state") != "Approved":
-		frappe.throw(
-			_("Only Approved resignations can be withdrawn by HR (currently {0}).").format(
-				doc.get("workflow_state")
-			)
-		)
-	actions = {t.get("action") for t in get_transitions(doc)}
-	if "Withdraw" not in actions:
-		frappe.throw(_("The Withdraw transition is not available from the current state."))
-
-	apply_workflow(doc, "Withdraw")
-	doc = frappe.get_doc("Resignation Request", name)
+	"""HR-only: call off an already approved exit. The Exit Request undoes the
+	relieving date, the clearance tasks and a draft Full and Final, and requires
+	the comment."""
+	_assert_hr_role("exit request")
+	doc = frappe.get_doc("Exit Request", name)
+	if doc.status != "Approved":
+		frappe.throw(_("Only approved exits can be called off by HR (currently {0}).").format(_(doc.status)))
+	doc.withdraw(comment)
 	_add_comment_if_any(doc, comment)
 	frappe.db.commit()
 
-	# Refresh the resigning employee's exit dashboard + every HR inbox.
+	# Refresh the leaver's exit dashboard and every HR inbox.
 	emp_user = frappe.db.get_value("Employee", doc.employee, "user_id")
 	if emp_user:
-		_refresh_requester("Resignation Request", emp_user)
+		_refresh_requester("Exit Request", emp_user)
 	_broadcast_hr_inbox_refresh()
-	return {"name": doc.name, "workflow_state": doc.get("workflow_state")}
+	return {"name": doc.name, "status": doc.status}
 
 
 @frappe.whitelist()
@@ -4342,15 +4275,10 @@ def _validate_approver(doc) -> None:
 		_assert_additional_salary_approver(doc)
 	elif dt == "Attendance Request":
 		_assert_attendance_approver(doc)
-	elif dt == "Resignation Request":
-		# Two valid approvers depending on the workflow state:
-		#  * Pending Manager Acknowledgement → the employee's reporting manager
-		#  * Pending HR Approval            → any HR user
-		state = doc.get("workflow_state")
-		if state == "Pending HR Approval":
-			_assert_hr_role("resignation request")
-		else:
-			_assert_reports_to_approver(doc, "resignation request")
+	elif dt == "Exit Request":
+		# One approval: the reporting manager, or HR as the backstop.
+		if not _is_hr_user(frappe.session.user):
+			_assert_reports_to_approver(doc, "exit request")
 	elif dt == "Goal":
 		_assert_task_approver(doc)
 	elif dt == "Employee Profile Change Request":
@@ -4817,7 +4745,8 @@ _APPROVAL_DOCTYPES = (
 	"Employee Advance",
 	"Shift Request",
 	"Attendance Request",
-	"Resignation Request",
+	"Exit Request",
+	"Employee No Dues Item",
 	"Goal",
 	"Employee Profile Change Request",
 	"Employee Onboarding Application",
@@ -4835,6 +4764,7 @@ _SELF_NOTIFIES_ON_DECISION = frozenset(
 		"Expense Claim",
 		"Shift Request",
 		"Employee Profile Change Request",
+		"Exit Request",
 	}
 )
 
@@ -4878,13 +4808,7 @@ def _notify_requester_decision(
 
 	from frappe import bold
 
-	if doctype == "Resignation Request" and approved:
-		# "Approve" here can be the intermediate manager Acknowledge (hands off to
-		# HR) rather than the final approval — don't tell the employee it's
-		# approved until it actually is.
-		phrase = "approved" if state == "Approved" else "acknowledged and forwarded to HR"
-	else:
-		phrase = _DECISION_PHRASE.get((doctype, bool(approved)), "approved" if approved else "rejected")
+	phrase = _DECISION_PHRASE.get((doctype, bool(approved)), "approved" if approved else "rejected")
 	from_name = frappe.db.get_value("User", from_user, "full_name", cache=True) or from_user
 
 	# "Your Goal HR-GOAL-2026-00042" is meaningless to an employee — a task
@@ -4919,8 +4843,8 @@ def _notify_requester_decision(
 def notify_approver_of_new_request(doc, method: str | None = None) -> None:
 	"""doc_events after_insert hook: tell the employee's reporting manager that a
 	new request awaits action. Covers the doctypes (Attendance Request, Employee
-	Advance, Resignation Request) that lack the Leave/Expense/Shift approver
-	notification. Best-effort — never blocks the insert."""
+	Advance) that lack the Leave/Expense/Shift approver notification. An Exit
+	Request notifies its approver itself. Best-effort — never blocks the insert."""
 	try:
 		emp = doc.get("employee")
 		if not emp:
@@ -4966,6 +4890,8 @@ def approve_request(doctype: str, name: str, comment: str | None = None) -> dict
 	the doctype."""
 	if doctype not in _APPROVAL_DOCTYPES:
 		frappe.throw(_("Unsupported approval document type: {0}").format(doctype))
+	if doctype == "Employee No Dues Item":
+		return _decide_clearance(name, "Cleared", comment)
 
 	doc = frappe.get_doc(doctype, name)
 	_validate_approver(doc)
@@ -5053,24 +4979,8 @@ def approve_request(doctype: str, name: str, comment: str | None = None) -> dict
 		# otherwise the head's Accountable instance would hang forever.
 		if doc.get("accountable_parent"):
 			_maybe_complete_accountable_parent(doc.accountable_parent)
-	elif doctype == "Resignation Request":
-		from frappe.model.workflow import apply_workflow, get_transitions
-
-		# Dispatch the right transition based on the current state:
-		#  * Pending Manager Acknowledgement → "Acknowledge" (manager hand-off to HR)
-		#  * Pending HR Approval            → "Approve" (final)
-		actions = {t.get("action") for t in get_transitions(doc)}
-		state = doc.get("workflow_state")
-		if state == "Pending HR Approval" and "Approve" in actions:
-			apply_workflow(doc, "Approve")
-		elif "Acknowledge" in actions:
-			apply_workflow(doc, "Acknowledge")
-		elif "Approve" in actions:
-			apply_workflow(doc, "Approve")
-		else:
-			frappe.throw(
-				_("No approval transition is available from state {0}.").format(state)
-			)
+	elif doctype == "Exit Request":
+		doc.approve(comment)
 	elif doctype == "Employee Profile Change Request":
 		from indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request import (
 			approve_profile_change_request,
@@ -5140,9 +5050,8 @@ def approve_request(doctype: str, name: str, comment: str | None = None) -> dict
 	if emp_field:
 		req_user = frappe.db.get_value("Employee", emp_field, "user_id")
 		_refresh_requester(doctype, req_user)
-	if doctype == "Resignation Request" and doc.get("workflow_state") == "Pending HR Approval":
-		# Stage shifted from Manager Ack → HR Approval — other HR users should
-		# see the row appear in their inbox too.
+	if doctype == "Exit Request":
+		# HR sees every pending exit: drop the decided row from their inboxes too.
 		_broadcast_hr_inbox_refresh()
 	elif doctype == "Goal":
 		# One task instance can sit in several inboxes at once (role-routed, HR
@@ -5164,6 +5073,8 @@ def reject_request(doctype: str, name: str, comment: str | None = None) -> dict:
 
 	if doctype not in _APPROVAL_DOCTYPES:
 		frappe.throw(_("Unsupported approval document type: {0}").format(doctype))
+	if doctype == "Employee No Dues Item":
+		return _decide_clearance(name, "Held", comment)
 
 	doc = frappe.get_doc(doctype, name)
 	_validate_approver(doc)
@@ -5254,18 +5165,8 @@ def reject_request(doctype: str, name: str, comment: str | None = None) -> dict:
 				doc.set(field, value)
 		doc.flags.ihc_governed_write = True
 		doc.save(ignore_permissions=True)
-	elif doctype == "Resignation Request":
-		from frappe.model.workflow import apply_workflow, get_transitions
-
-		actions = {t.get("action") for t in get_transitions(doc)}
-		if "Reject" in actions:
-			apply_workflow(doc, "Reject")
-		elif "Withdraw" in actions:
-			apply_workflow(doc, "Withdraw")
-		else:
-			frappe.throw(
-				_("No rejection transition is available for this resignation request.")
-			)
+	elif doctype == "Exit Request":
+		doc.reject(comment)
 	elif doctype == "Employee Profile Change Request":
 		from indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request import (
 			reject_profile_change_request,

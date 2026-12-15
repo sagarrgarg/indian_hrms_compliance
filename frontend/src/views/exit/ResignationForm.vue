@@ -13,7 +13,7 @@
 						<FeatherIcon name="chevron-left" class="h-5 w-5" />
 					</Button>
 					<h2 class="text-xl font-semibold text-gray-900 truncate">
-						{{ __("Initiate Resignation") }}
+						{{ __("Resign") }}
 					</h2>
 				</div>
 			</div>
@@ -40,36 +40,30 @@
 
 					<FormControl
 						type="select"
-						:label="__('Reason Category')"
+						:label="__('Reason')"
 						:options="reasonOptions"
 						v-model="form.reason_category"
 					/>
 
 					<FormControl
+						type="date"
+						:label="__('Last Working Day')"
+						v-model="form.intended_last_working_date"
+					/>
+					<div v-if="shortfallDays > 0" class="text-xs text-amber-700 -mt-3">
+						{{
+							__(
+								"{0} days short of your notice period. The shortfall may be recovered in your final settlement.",
+								[shortfallDays]
+							)
+						}}
+					</div>
+
+					<FormControl
 						type="textarea"
-						:label="__('Reason Details')"
+						:label="__('Remarks')"
 						v-model="form.reason_details"
 						:placeholder="__('Optional — a short note for your manager / HR')"
-					/>
-
-					<FormControl
-						type="number"
-						:label="__('Notice Offered (days)')"
-						v-model="form.notice_offered_days"
-						@input="recomputeLastWorkingDate"
-					/>
-
-					<FormControl
-						type="select"
-						:label="__('Notice Disposition')"
-						:options="dispositionOptions"
-						v-model="form.notice_disposition"
-					/>
-
-					<FormControl
-						type="date"
-						:label="__('Intended Last Working Date')"
-						v-model="form.intended_last_working_date"
 					/>
 				</div>
 
@@ -124,49 +118,36 @@ const reasonOptions = computed(() => [
 	})),
 ])
 
-const dispositionOptions = computed(() =>
-	(defaults.value.notice_disposition_options || []).map((o) => ({
-		label: o,
-		value: o,
-	}))
-)
-
 const form = reactive({
 	reason_category: "",
 	reason_details: "",
-	notice_offered_days: null,
-	notice_disposition: "Will Serve in Full",
 	intended_last_working_date: null,
 })
 
-// Seed notice_offered_days + last working day once defaults arrive.
+// Default the last working day to the end of the notice period.
 watch(
 	() => resignationFormDefaults.data,
 	(d) => {
-		if (!d) return
-		if (form.notice_offered_days == null) {
-			form.notice_offered_days = d.notice_required_days || 0
+		if (d && !form.intended_last_working_date) {
+			form.intended_last_working_date = d.default_last_working_date
 		}
-		recomputeLastWorkingDate()
 	},
 	{ immediate: true }
 )
 
-function recomputeLastWorkingDate() {
-	const days = parseInt(form.notice_offered_days, 10)
-	if (isNaN(days)) return
-	form.intended_last_working_date = dayjs()
-		.add(days, "day")
-		.format("YYYY-MM-DD")
-}
+const shortfallDays = computed(() => {
+	if (!form.intended_last_working_date) return 0
+	const served = dayjs(form.intended_last_working_date).diff(dayjs().startOf("day"), "day")
+	return Math.max((defaults.value.notice_required_days || 0) - served, 0)
+})
 
-const isValid = computed(() => !!form.reason_category)
+const isValid = computed(() => !!form.reason_category && !!form.intended_last_working_date)
 
 async function confirmSubmit() {
 	const alert = await alertController.create({
 		header: __("Submit Resignation"),
 		message: __(
-			"This will notify your manager and HR. Are you sure you want to submit?"
+			"Your manager will be asked to approve. Are you sure you want to submit?"
 		),
 		buttons: [
 			{ text: __("Cancel"), role: "cancel" },
@@ -181,15 +162,13 @@ function doSubmit() {
 		{
 			reason_category: form.reason_category,
 			reason_details: form.reason_details,
-			notice_offered_days: form.notice_offered_days,
-			notice_disposition: form.notice_disposition,
 			intended_last_working_date: form.intended_last_working_date,
 		},
 		{
 			onSuccess() {
 				toast({
 					title: __("Success"),
-					text: __("Resignation submitted — your manager and HR were notified"),
+					text: __("Resignation submitted for approval"),
 					icon: "check-circle",
 					position: "bottom-center",
 					iconClasses: "text-green-500",

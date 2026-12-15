@@ -1,0 +1,92 @@
+// Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
+// For license information, please see license.txt
+
+const EXIT_REQUEST = "indian_hrms_compliance.hr.doctype.exit_request.exit_request";
+const STEP_COLOURS = { done: "green", current: "blue", pending: "gray", blocked: "red" };
+
+frappe.ui.form.on("Exit Request", {
+	setup(frm) {
+		frm.set_query("employee", () => ({ filters: { status: ["!=", "Left"] } }));
+		frm.set_query("reassign_reportees_to", () => ({
+			filters: { status: "Active", company: frm.doc.company, name: ["!=", frm.doc.employee] },
+		}));
+	},
+
+	refresh(frm) {
+		if (frm.is_new()) return;
+		frm.trigger("render_progress");
+		frm.trigger("add_actions");
+	},
+
+	// The whole exit on one strip: approval, clearance, last day, settlement, letters.
+	render_progress(frm) {
+		frappe.call(`${EXIT_REQUEST}.get_exit_progress`, { name: frm.doc.name }).then((r) => {
+			const progress = r.message;
+			if (!progress || frm.doc.name !== progress.name) return;
+			const steps = progress.steps
+				.map(
+					(s) => `
+				<div class="exit-step" data-step="${s.key}" style="flex:1 1 0;min-width:110px;padding:10px 12px;
+					border:1px solid var(--border-color);border-radius:8px;cursor:pointer;">
+					<span class="indicator-pill ${STEP_COLOURS[s.state] || "gray"}">${frappe.utils.escape_html(s.label)}</span>
+					<div class="text-muted small" style="margin-top:6px;white-space:pre-line;">${frappe.utils.escape_html(
+						s.detail || ""
+					)}</div>
+				</div>`
+				)
+				.join("");
+			// A save refreshes twice in quick succession: keep one strip.
+			$(frm.wrapper).find(".exit-progress").closest(".form-dashboard-section").remove();
+			const section = frm.dashboard.add_section(
+				`<div class="exit-progress" style="display:flex;gap:8px;flex-wrap:wrap;">${steps}</div>`,
+				__("Exit Progress")
+			);
+			frm.dashboard.show();
+			section.on("click", ".exit-step", (e) => {
+				const key = $(e.currentTarget).data("step");
+				if (key === "clearance") frm.scroll_to_field("no_dues_items");
+				else if (key === "last_day") frappe.set_route("Form", "Employee", frm.doc.employee);
+				else if (key === "settlement" && progress.full_and_final)
+					frappe.set_route("Form", "Full and Final Statement", progress.full_and_final);
+				else if (key === "letters" && progress.full_and_final)
+					frappe.set_route("List", "Appointment Letter", {
+						full_and_final_statement: progress.full_and_final,
+					});
+			});
+		});
+	},
+
+	add_actions(frm) {
+		const is_hr = frappe.user.has_role(["HR Manager", "HR User", "System Manager"]);
+		const run = (method, args = {}) =>
+			frappe
+				.call({ method: `${EXIT_REQUEST}.${method}`, args: { name: frm.doc.name, ...args }, freeze: true })
+				.then(() => frm.reload_doc());
+		const with_comment = (title, method) =>
+			frappe.prompt(
+				{ fieldname: "comment", fieldtype: "Small Text", label: __("Comment"), reqd: 1 },
+				(values) => run(method, values),
+				title
+			);
+		const save_then = (action) => (frm.is_dirty() ? frm.save().then(action) : action());
+		const status = frm.doc.status;
+
+		if (status === "Draft" && is_hr) {
+			frm.page.set_primary_action(__("Confirm Exit"), () => save_then(() => run("approve")));
+		} else if (status === "Draft") {
+			frm.page.set_primary_action(__("Submit"), () => save_then(() => run("request_approval")));
+		} else if (status === "Pending Approval" && is_hr) {
+			frm.page.set_primary_action(__("Approve"), () => save_then(() => run("approve")));
+			frm.add_custom_button(__("Reject"), () => with_comment(__("Reject Exit Request"), "reject"));
+		}
+
+		if (["Draft", "Pending Approval"].includes(status)) {
+			frm.add_custom_button(__("Withdraw"), () => run("withdraw"));
+		} else if (status === "Approved" && is_hr) {
+			frm.add_custom_button(__("Call Off Exit"), () => with_comment(__("Call Off Exit"), "withdraw"));
+			if (frm.doc.intended_last_working_date < frappe.datetime.get_today()) {
+				frm.add_custom_button(__("Run Exit Steps"), () => run("settle"));
+			}
+		}
+	},
+});

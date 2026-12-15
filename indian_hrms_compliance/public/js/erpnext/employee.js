@@ -34,6 +34,27 @@ frappe.ui.form.on("Employee", {
 				__("Create")
 			);
 		}
+		// One place to start (or reopen) the exit: resignation, termination, retirement.
+		if (!frm.is_new() && frm.doc.status === "Active" && frappe.model.can_create("Exit Request")) {
+			frm.add_custom_button(
+				__("Exit Request"),
+				() =>
+					frappe.db
+						.get_value(
+							"Exit Request",
+							{ employee: frm.doc.name, status: ["in", ["Draft", "Pending Approval", "Approved"]] },
+							"name"
+						)
+						.then((r) => {
+							if (r.message && r.message.name) {
+								frappe.set_route("Form", "Exit Request", r.message.name);
+							} else {
+								frappe.new_doc("Exit Request", { employee: frm.doc.name });
+							}
+						}),
+				__("Create")
+			);
+		}
 		if (!frm.is_new()) frm.trigger("render_setup_status");
 		if (!frm.is_new()) frm.trigger("render_warnings");
 		frm.trigger("toggle_branch_reqd");
