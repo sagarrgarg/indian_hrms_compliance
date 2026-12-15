@@ -1,6 +1,8 @@
 # Copyright (c) 2018, Frappe Technologies Pvt. Ltd. and Contributors
 # See license.txt
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, get_year_ending, get_year_start, getdate
@@ -28,6 +30,21 @@ test_records = frappe.get_test_records("Leave Type")
 
 class TestLeaveEncashment(FrappeTestCase):
 	def setUp(self):
+		# The shared test structure pays more Basic than the assigned base; the
+		# wage-code validator is not what these tests cover, so switch it off.
+		from indian_hrms_compliance.overrides import salary_structure_validator
+
+		real_setting = salary_structure_validator._hr_setting
+		patcher = patch.object(
+			salary_structure_validator,
+			"_hr_setting",
+			side_effect=lambda field, default=None: (
+				"OFF" if field == "wage_code_enforcement" else real_setting(field, default)
+			),
+		)
+		patcher.start()
+		self.addCleanup(patcher.stop)
+
 		for dt in [
 			"Leave Period",
 			"Leave Policy Assignment",
@@ -55,7 +72,12 @@ class TestLeaveEncashment(FrappeTestCase):
 		leave_policy.submit()
 
 		# create employee, salary structure and assignment
-		self.employee = make_employee("test_employee_encashment@example.com", company="_Test Company")
+		# Active employees need a Branch (employee_master.validate_branch_required).
+		if not frappe.db.exists("Branch", "_Test Encashment Branch"):
+			frappe.get_doc({"doctype": "Branch", "branch": "_Test Encashment Branch"}).insert()
+		self.employee = make_employee(
+			"test_employee_encashment@example.com", company="_Test Company", branch="_Test Encashment Branch"
+		)
 
 		self.leave_period = create_leave_period(year_start, year_end)
 
@@ -71,6 +93,7 @@ class TestLeaveEncashment(FrappeTestCase):
 			"Salary Structure for Encashment",
 			"Monthly",
 			self.employee,
+			company="_Test Company",
 			other_details={"leave_encashment_amount_per_day": 50},
 		)
 
@@ -219,7 +242,9 @@ class TestLeaveEncashment(FrappeTestCase):
 
 	@set_holiday_list("_Test Leave Encashment", "_Test Company")
 	def test_unused_leaves_after_leave_encashment_for_carry_forwarding_leave_type(self):
-		employee = make_employee("test_employee2_encashment@example.com", company="_Test Company")
+		employee = make_employee(
+			"test_employee2_encashment@example.com", company="_Test Company", branch="_Test Encashment Branch"
+		)
 		# allocated 10 leaves, encashed 5
 		leave_encashment = self.get_encashment_created_after_leave_period(
 			employee, is_carry_forward=1, encashment_days=5
@@ -247,7 +272,9 @@ class TestLeaveEncashment(FrappeTestCase):
 
 	@set_holiday_list("_Test Leave Encashment", "_Test Company")
 	def test_leave_expiry_after_leave_encashment_for_non_carry_forwarding_leave_type(self):
-		employee = make_employee("test_employee3_encashment@example.com", company="_Test Company")
+		employee = make_employee(
+			"test_employee3_encashment@example.com", company="_Test Company", branch="_Test Encashment Branch"
+		)
 		# allocated 10 leaves, encashed 3
 
 		leave_encashment = self.get_encashment_created_after_leave_period(
@@ -304,6 +331,7 @@ class TestLeaveEncashment(FrappeTestCase):
 			"Salary Structure for Encashment",
 			"Monthly",
 			employee,
+			company="_Test Company",
 			from_date=start_date,
 			other_details={"leave_encashment_amount_per_day": 50},
 		)
@@ -325,6 +353,7 @@ class TestLeaveEncashment(FrappeTestCase):
 			"Salary Structure for Encashment",
 			"Monthly",
 			self.employee,
+			company="_Test Company",
 			other_details={"leave_encashment_amount_per_day": 50},
 		)
 
@@ -419,7 +448,9 @@ class TestLeaveEncashment(FrappeTestCase):
 		args.update(kwargs)
 		return create_leave_encashment(**args)
 
-	def test_leave_encashment_based_on_salary_structure_assignment(self):
+	def test_leave_encashment_rate_from_salary_when_structure_has_none(self):
+		"""With no fixed rate on the Salary Structure, the daily rate comes from
+		the employee's salary (same basis as notice-period recovery)."""
 		from indian_hrms_compliance.payroll.doctype.salary_structure.test_salary_structure import (
 			create_salary_structure_assignment,
 		)
@@ -428,18 +459,25 @@ class TestLeaveEncashment(FrappeTestCase):
 			"Salary Structure for Encashment Amount",
 			"Monthly",
 			self.employee,
+			company="_Test Company",
 		)
 
-		create_salary_structure_assignment(
+		ssa = create_salary_structure_assignment(
 			employee=self.employee,
 			salary_structure=salary_structure.name,
 			company="_Test Company",
 			currency="INR",
-			leave_encashment_amount_per_day=50,
 		)
+		# Later tests in this class expect the setUp structure (fixed rate 50).
+		self.addCleanup(frappe.db.delete, "Salary Structure Assignment", ssa.name)
 
-		leave_encashment = self.create_test_leave_encashment(encashment_date=getdate())
-		leave_encashment.submit()
+		with patch(
+			"indian_hrms_compliance.hr.doctype.leave_encashment.leave_encashment._per_day_rate",
+			return_value=50,
+		) as per_day_rate:
+			leave_encashment = self.create_test_leave_encashment(encashment_date=getdate())
+			leave_encashment.submit()
+		per_day_rate.assert_called_with(self.employee)
 
 		self.assertEqual(leave_encashment.leave_balance, 10)
 		self.assertTrue(leave_encashment.actual_encashable_days, 5)

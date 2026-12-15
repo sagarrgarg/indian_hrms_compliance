@@ -13,6 +13,7 @@ from erpnext.controllers.accounts_controller import AccountsController
 from indian_hrms_compliance.hr.doctype.leave_application.leave_application import get_leaves_for_period
 from indian_hrms_compliance.hr.doctype.leave_ledger_entry.leave_ledger_entry import create_leave_ledger_entry
 from indian_hrms_compliance.hr.utils import set_employee_name, validate_active_employee
+from indian_hrms_compliance.overrides.full_and_final_extension import _per_day_rate
 from indian_hrms_compliance.payroll.doctype.salary_structure_assignment.salary_structure_assignment import (
 	get_assigned_salary_structure,
 )
@@ -181,26 +182,12 @@ class LeaveEncashment(AccountsController):
 		if not hasattr(self, "_salary_structure"):
 			self.set_salary_structure()
 
-		per_day_encashment = frappe.get_value(
-			"Salary Structure Assignment",
-			filters={
-				"employee": self.employee,
-				"salary_structure": self._salary_structure,
-				"docstatus": 1,
-				"from_date": ["<=", self.encashment_date],
-			},
-			fieldname=["leave_encashment_amount_per_day"],
-			order_by="from_date desc",
-		)
-
-		if not per_day_encashment:
-			per_day_encashment = frappe.db.get_value(
-				"Salary Structure",
-				self._salary_structure,
-				"leave_encashment_amount_per_day",
-			)
-
-		per_day_encashment = per_day_encashment or 0
+		# A fixed rate on the Salary Structure wins. Otherwise use the daily
+		# rate from the employee's last submitted salary slip, on the same
+		# basis and divisor as notice-period recovery (HR Settings).
+		per_day_encashment = flt(
+			frappe.db.get_value("Salary Structure", self._salary_structure, "leave_encashment_amount_per_day")
+		) or flt(_per_day_rate(self.employee))
 
 		self.encashment_amount = self.encashment_days * per_day_encashment if per_day_encashment > 0 else 0
 

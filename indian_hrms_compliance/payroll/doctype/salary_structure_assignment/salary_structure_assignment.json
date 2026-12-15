@@ -28,7 +28,6 @@
   "ctc",
   "amended_from",
   "column_break_kjvm",
-  "leave_encashment_amount_per_day",
   "opening_balances_section",
   "taxable_earnings_till_date",
   "column_break_20",
@@ -108,7 +107,7 @@
   {
    "fieldname": "section_break_7",
    "fieldtype": "Section Break",
-   "label": "Base, Variable & Leave Encashment"
+   "label": "Base & Variable"
   },
   {
    "fetch_from": "grade.default_base_pay",
@@ -251,19 +250,11 @@
    "fieldtype": "Section Break",
    "hidden": 1,
    "label": "Opening Balances"
-  },
-  {
-   "fetch_from": "salary_structure.leave_encashment_amount_per_day",
-   "fetch_if_empty": 1,
-   "fieldname": "leave_encashment_amount_per_day",
-   "fieldtype": "Currency",
-   "label": "Leave Encashment Amount Per Day",
-   "options": "currency"
   }
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-16 12:00:00.000000",
+ "modified": "2026-12-16 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "Salary Structure Assignment",
