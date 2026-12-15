@@ -136,3 +136,4 @@ indian_hrms_compliance.patches.v15_0.route_draft_advances_for_approval #2026-12-
 indian_hrms_compliance.patches.v15_0.mark_arrear_payout_component #2026-12-14
 indian_hrms_compliance.patches.v15_0.fill_state_return_period_labels #2026-12-14
 indian_hrms_compliance.patches.v15_0.set_defaults_for_new_settings #2026-12-14
+indian_hrms_compliance.patches.v15_0.recompute_salary_structure_assignment_ctc

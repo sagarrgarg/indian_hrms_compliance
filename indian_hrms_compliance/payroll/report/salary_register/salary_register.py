@@ -30,10 +30,19 @@ def execute(filters=None):
 		return [], []
 
 	earning_types, ded_types = get_earning_and_deduction_types(salary_slips)
-	columns = get_columns(earning_types, ded_types)
+	groups = _group_earnings(earning_types)
+	columns = get_columns(groups["wages"], ded_types, groups)
 
 	ss_earning_map = get_salary_slip_details(salary_slips, currency, company_currency, "earnings")
 	ss_ded_map = get_salary_slip_details(salary_slips, currency, company_currency, "deductions")
+	# Employer PF admin, EDLI, Gratuity... kept on the slip's hidden provisions table.
+	ss_provision_map = get_salary_slip_details(
+		salary_slips, currency, company_currency, "employer_provisions"
+	)
+	ss_accrued_map = _accrued_benefits_map(salary_slips, currency, company_currency)
+	if any(ss_accrued_map.values()):
+		groups["accrued"] = True
+		columns = get_columns(groups["wages"], ded_types, groups)
 
 	doj_map = get_employee_doj_map()
 	lwp_types = _get_lwp_leave_types()
@@ -75,8 +84,11 @@ def execute(filters=None):
 
 		update_column_width(row, columns)
 
+		earned = ss_earning_map.get(ss.name, {})
+		provided = ss_provision_map.get(ss.name, {})
 		for e in earning_types:
-			row.update({frappe.scrub(e): ss_earning_map.get(ss.name, {}).get(e)})
+			amount = flt(earned.get(e)) + flt(provided.get(e))
+			row.update({frappe.scrub(e): amount or None})
 
 		for d in ded_types:
 			row.update({frappe.scrub(d): ss_ded_map.get(ss.name, {}).get(d)})
@@ -86,24 +98,30 @@ def execute(filters=None):
 		# column and in Net Pay). Fall back to gross_pay on pre-back-fill slips.
 		gw = flt(ss.gross_wages) if ss.get("gross_wages") is not None else flt(ss.gross_pay)
 
-		if currency == company_currency:
-			row.update(
-				{
-					"gross_pay": gw * flt(ss.exchange_rate),
-					"total_deduction": (flt(ss.total_deduction) + flt(ss.total_loan_repayment))
-					* flt(ss.exchange_rate),
-					"net_pay": flt(ss.net_pay) * flt(ss.exchange_rate),
-				}
-			)
-
-		else:
-			row.update(
-				{
-					"gross_pay": gw,
-					"total_deduction": flt(ss.total_deduction) + flt(ss.total_loan_repayment),
-					"net_pay": ss.net_pay,
-				}
-			)
+		rate = flt(ss.exchange_rate) if currency == company_currency else 1
+		row.update(
+			{
+				"gross_pay": gw * rate,
+				"gross_pay_total": flt(ss.gross_pay) * rate,
+				"total_deduction": (flt(ss.total_deduction) + flt(ss.total_loan_repayment)) * rate,
+				"net_pay": flt(ss.net_pay) * rate,
+			}
+		)
+		# Cost to company, same blocks as the Employee CTC Break-up report:
+		# Gross Pay + employer contributions + flexible benefits accrued = CTC;
+		# + provisions (Gratuity) = Total Cost. The slip's GL expenses all of it
+		# except accrued benefits, which are booked when they are paid out.
+		employer = sum(flt(row.get(frappe.scrub(e))) for e in groups["employer"])
+		provisions = sum(flt(row.get(frappe.scrub(e))) for e in groups["provisions"])
+		accrued = flt(ss_accrued_map.get(ss.name))
+		row.update(
+			{
+				"employer_contributions": employer,
+				"benefits_accrued": accrued or None,
+				"ctc": row["gross_pay_total"] + employer + accrued,
+				"total_cost": row["gross_pay_total"] + employer + accrued + provisions,
+			}
+		)
 
 		data.append(row)
 
@@ -143,6 +161,52 @@ def get_earning_and_deduction_types(salary_slips):
 	return sorted(salary_component_and_type[_("Earning")]), sorted(salary_component_and_type[_("Deduction")])
 
 
+def _accrued_benefits_map(salary_slips, currency, company_currency):
+	"""slip -> flexible benefits accrued this cycle (paid later on claim or at year
+	end): part of CTC, not of this slip's pay."""
+	rows = frappe.get_all(
+		"Employee Benefit Detail",
+		filters={
+			"parenttype": "Salary Slip",
+			"parentfield": "accrued_benefits",
+			"parent": ["in", [ss.name for ss in salary_slips]],
+		},
+		fields=["parent", "amount"],
+	)
+	rate = {}
+	if currency == company_currency:
+		rate = {ss.name: flt(ss.exchange_rate) or 1 for ss in salary_slips}
+	out = {}
+	for r in rows:
+		out[r.parent] = flt(out.get(r.parent)) + flt(r.amount) * rate.get(r.parent, 1)
+	return out
+
+
+def _group_earnings(earning_types):
+	"""Split earning components into the blocks the CTC report uses:
+	wages, bonus (Exclude from Gross Wages), employer contributions (statistical)
+	and provisions (statistical and Exclude from CTC, e.g. Gratuity)."""
+	meta = frappe.get_meta("Salary Component")
+	fields = ["name", "statistical_component"]
+	fields += [f for f in ("exclude_from_ctc", "exclude_from_gross_wages") if meta.has_field(f)]
+	flags = {
+		c.name: c
+		for c in frappe.get_all(
+			"Salary Component", filters={"name": ["in", earning_types or [""]]}, fields=fields
+		)
+	}
+	groups = {"wages": [], "bonus": [], "employer": [], "provisions": []}
+	for e in earning_types:
+		f = flags.get(e) or frappe._dict()
+		if f.statistical_component:
+			groups["provisions" if f.get("exclude_from_ctc") else "employer"].append(e)
+		elif f.get("exclude_from_gross_wages"):
+			groups["bonus"].append(e)
+		else:
+			groups["wages"].append(e)
+	return groups
+
+
 def update_column_width(row, columns):
 	# Widen a column once any row has a value for it. Looked up by fieldname,
 	# not position, so adding a column doesn't shift which one gets widened.
@@ -151,7 +215,20 @@ def update_column_width(row, columns):
 			col["width"] = 120
 
 
-def get_columns(earning_types, ded_types):
+def get_columns(earning_types, ded_types, groups=None):
+	"""earning_types are the wage earnings; groups (from _group_earnings) adds the
+	bonus, employer-contribution and provision blocks and the cost columns."""
+	groups = groups or {}
+
+	def money(label, fieldname, width=120):
+		return {
+			"label": label,
+			"fieldname": fieldname,
+			"fieldtype": "Currency",
+			"options": "currency",
+			"width": width,
+		}
+
 	columns = [
 		{
 			"label": _("Salary Slip ID"),
@@ -256,15 +333,10 @@ def get_columns(earning_types, ded_types):
 			}
 		)
 
-	columns.append(
-		{
-			"label": _("Gross Wages"),
-			"fieldname": "gross_pay",
-			"fieldtype": "Currency",
-			"options": "currency",
-			"width": 120,
-		}
-	)
+	columns.append(money(_("Gross Wages"), "gross_pay"))
+	for bonus in groups.get("bonus") or []:
+		columns.append(money(bonus, frappe.scrub(bonus)))
+	columns.append(money(_("Gross Pay"), "gross_pay_total"))
 
 	for deduction in ded_types:
 		columns.append(
@@ -304,6 +376,12 @@ def get_columns(earning_types, ded_types):
 				"options": "currency",
 				"width": 120,
 			},
+			*[money(e, frappe.scrub(e)) for e in groups.get("employer") or []],
+			money(_("Employer Contributions"), "employer_contributions", 140),
+			*([money(_("Benefits Accrued"), "benefits_accrued")] if groups.get("accrued") else []),
+			money(_("CTC"), "ctc"),
+			*[money(e, frappe.scrub(e)) for e in groups.get("provisions") or []],
+			money(_("Total Cost"), "total_cost"),
 			{
 				"label": _("Currency"),
 				"fieldtype": "Data",

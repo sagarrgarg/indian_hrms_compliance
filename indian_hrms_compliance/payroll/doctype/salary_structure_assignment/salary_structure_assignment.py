@@ -51,23 +51,19 @@ class SalaryStructureAssignment(Document):
 
 	def calculate_ctc_and_gross(self):
 		"""Annual gross = payable earnings for a full cycle x cycles per year. CTC adds
-		employer contributions (statistical earnings such as Employer PF / ESI /
-		Gratuity, unless marked Exclude from CTC) and the yearly flexible benefits."""
+		employer contributions (statistical earnings such as Employer PF / ESI, and the
+		employer LWF of the employee's state), unless marked Exclude from CTC, and the
+		yearly flexible benefits. Worked out by payroll.ctc, the same calculation the
+		Employee CTC Break-up report shows."""
+		from indian_hrms_compliance.payroll.ctc import get_ctc_breakup
+
 		if not (self.salary_structure and (flt(self.base) or flt(self.variable))):
 			self.annual_gross_earning = 0
 			self.ctc = 0
 			return
 
-		frequency = frappe.get_cached_value("Salary Structure", self.salary_structure, "payroll_frequency")
-		periods = PERIODS_PER_YEAR.get(frequency, 12)
 		try:
-			preview = preview_salary(
-				self.salary_structure,
-				base=self.base,
-				variable=self.variable,
-				employee=self.employee,
-				income_tax_slab=self.income_tax_slab,
-			)
+			breakup = get_ctc_breakup(self)
 		except Exception:
 			frappe.clear_last_message()
 			frappe.msgprint(
@@ -77,20 +73,8 @@ class SalaryStructureAssignment(Document):
 			)
 			return
 
-		excluded_from_ctc = set()
-		if frappe.get_meta("Salary Component").has_field("exclude_from_ctc"):
-			excluded_from_ctc = set(frappe.get_all("Salary Component", {"exclude_from_ctc": 1}, pluck="name"))
-
-		gross = flt(preview.get("gross")) + flt(preview.get("bonus_advance"))
-		employer = sum(
-			flt(e["amount"])
-			for e in preview.get("earnings") or []
-			if e.get("statistical") and e.get("component") not in excluded_from_ctc
-		)
-		benefits = sum(flt(d.amount) for d in self.employee_benefits or [])
-
-		self.annual_gross_earning = flt(gross * periods, self.precision("annual_gross_earning"))
-		self.ctc = flt((gross + employer) * periods + benefits, self.precision("ctc"))
+		self.annual_gross_earning = flt(breakup.gross_pay_annual, self.precision("annual_gross_earning"))
+		self.ctc = flt(breakup.ctc_annual, self.precision("ctc"))
 
 	def get_evaluated_components(self) -> frappe._dict:
 		"""Full-cycle rows by type, in the shape Frappe HR v16 consumers expect

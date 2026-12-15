@@ -106,6 +106,7 @@
             <div style="white-space: nowrap; margin-right: 4px;"> {{_("Salary Structure: ") + salary_structure}}</div>
             {% if income_tax_slab %}<div style="white-space: nowrap;">{{_("Income Tax Slab: ") + income_tax_slab}}</div>{% endif %}
             <div style="white-space: nowrap;">{{ _("Assignment Date: ") + assignment_date}} </div>
+            {% if stored_ctc %}<div class="text-warning" style="white-space: nowrap;">{{ _("The assignment's CTC field still shows {0}: save the assignment again to update it.").format(stored_ctc) }}</div>{% endif %}
             </div>
 		</div>
 	</div>
@@ -160,6 +161,12 @@
                     {{_(per_cycle + " Net Pay")}}
                 </div>
             </div>
+            {% if per_cycle_total_cost %}
+            <div class="summary-card d-flex flex-column align-items-start justify-content-center">
+                <div class="text-dark text-large no-wrap">{{ per_cycle_total_cost }}</div>
+                <div class="mt-1 text-small no-wrap">{{_(per_cycle + " Total Cost (with Gratuity)")}}</div>
+            </div>
+            {% endif %}
 
         </div>
 

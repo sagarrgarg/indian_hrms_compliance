@@ -138,7 +138,7 @@
   },
   {
    "allow_on_submit": 1,
-   "description": "Annual gross plus employer contributions (Employer PF, ESI, Gratuity and other statistical earnings).",
+   "description": "Annual Gross Pay plus employer contributions (Employer PF, ESI, EDLI, admin charges, employer LWF of the employee's state) and flexible benefits. Gratuity and other provisions are left out; the Employee CTC Break-up report shows them up to the total cost.",
    "fieldname": "ctc",
    "fieldtype": "Currency",
    "label": "Total Cost To Company (CTC)",
@@ -263,7 +263,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-14 12:00:00.000000",
+ "modified": "2026-12-16 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "Salary Structure Assignment",

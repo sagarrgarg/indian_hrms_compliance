@@ -7,49 +7,49 @@ from frappe.utils import flt, get_link_to_form, has_common
 from frappe.utils.formatters import fmt_money
 from frappe.utils.jinja import render_template
 
-from indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure import make_salary_slip
-from indian_hrms_compliance.payroll.doctype.salary_structure_assignment.salary_structure_assignment import (
-	PERIODS_PER_YEAR,
-)
-
 
 class SalaryBreakupReport:
+	"""CTC break-up of one Salary Structure Assignment, from payroll.ctc: the same
+	figures the assignment's CTC field holds, for a full pay cycle (this month's
+	attendance does not change them). Percentages are of CTC, so Gross Pay,
+	employer contributions and flexible benefits add up to 100%; Gratuity and other
+	provisions are shown after CTC, up to the Total cost to company the books
+	expense."""
+
 	def __init__(self, employee, salary_structure_assignment):
+		from indian_hrms_compliance.payroll.ctc import get_ctc_breakup
+
 		self.employee = employee
 		self.salary_structure_assignment = salary_structure_assignment
-
-		self.salary_structure, self.currency, self.assignment_date, self.income_tax_slab, self.ctc = (
-			frappe.get_value(
-				"Salary Structure Assignment",
-				{"name": salary_structure_assignment, "employee": employee},
-				["salary_structure", "currency", "from_date", "income_tax_slab", "ctc"],
+		assignment = frappe.get_doc("Salary Structure Assignment", salary_structure_assignment)
+		if assignment.employee != employee:
+			frappe.throw(
+				_("Salary Structure Assignment {0} is not for Employee {1}").format(
+					salary_structure_assignment, employee
+				)
 			)
-		)
+		self.salary_structure = assignment.salary_structure
+		self.currency = assignment.currency
+		self.assignment_date = assignment.from_date
+		self.income_tax_slab = assignment.income_tax_slab
+		self.stored_ctc = flt(assignment.ctc)
+		self.breakup = get_ctc_breakup(assignment)
+		self.payroll_frequency = self.breakup.frequency or "Monthly"
+		self.cycle_multiplier = self.breakup.periods
+		self.ctc = self.breakup.ctc_annual
 		self.validate_ctc()
-		self.salary_slip = make_salary_slip(
-			self.salary_structure,
-			employee=self.employee,
-			for_preview=1,
-			as_print=False,
-			posting_date=frappe.flags.posting_date if frappe.flags.in_test else None,
-			ignore_permissions=True,
-		)
-		self.net_pay = self.salary_slip.net_pay
-		self.gross_pay = self.salary_slip.gross_pay
-		self.payroll_frequency = self.salary_slip.payroll_frequency
-		self.cycle_multiplier = PERIODS_PER_YEAR.get(self.payroll_frequency, 12)
-		self.salary_components = []
-		self.earning_components = []
-		self.deduction_components = []
-		self.tax_components = []
-		self.employer_contribution_components = []
-		self.total_net_earnings = []
-		self.total_gross_earnings = []
+		self.gross_pay = self.breakup.gross_pay
+		self.net_pay = self.breakup.net_pay
+		self.structure_rows = {
+			d.salary_component: d
+			for d in frappe.get_cached_doc("Salary Structure", self.salary_structure).get("earnings")
+			+ frappe.get_cached_doc("Salary Structure", self.salary_structure).get("deductions")
+		}
 
 	def validate_ctc(self):
 		if not self.ctc:
 			frappe.throw(
-				_("Please set cost to company(CTC) for employee {0} in the {1}").format(
+				_("No CTC for employee {0}: set a Base on {1}").format(
 					frappe.bold(self.employee),
 					get_link_to_form(
 						"Salary Structure Assignment",
@@ -61,202 +61,76 @@ class SalaryBreakupReport:
 			)
 
 	def get_data(self):
-		self.set_salary_component_details()
-		self.set_employer_contribution_details()
-		self.calculate_yearly_amounts_and_percent_of_ctc()
-		self.indent_salary_components()
-		self.separate_salary_components_by_type()
-		self.set_abbr_type_and_formula()
-		self.set_totals_row_for_component_types()
-		self.set_net_and_gross_earning_rows()
+		b = self.breakup
+		data = []
+		data += self.section("wages")
+		data += self.section("bonus")
+		data.append(self.total_row(_("Gross Pay"), b.gross_pay, b.gross_pay_annual))
+		data += self.section("employer")
+		data += self.section("benefits")
+		data.append(self.total_row(_("Cost to Company (CTC)"), b.ctc, b.ctc_annual))
+		if b.provisions:
+			data += self.section("provisions")
+			data.append(self.total_row(_("Total Cost to Company"), b.total_cost, b.total_cost_annual))
+		data += self.section("deductions", always=True)
+		data += self.section("tax")
+		data.append(self.total_row(_("Net Take-Home"), b.net_pay, b.net_pay_annual))
+		return data
 
-		return (
-			self.earning_components
-			+ self.deduction_components
-			+ self.tax_components
-			+ self.employer_contribution_components
-			+ self.total_net_earnings
-			+ self.total_gross_earnings
-		)
-
-	def set_salary_component_details(self):
-		salary_component_details = frappe.db.get_all(
-			"Salary Detail",
-			filters={"parent": self.salary_structure},
-			fields=["salary_component", "amount_based_on_formula", "formula"],
-		)
-
-		self.salary_components = [
-			{
-				"salary_component": component.salary_component,
-				"per_cycle": component.amount,
-				"abbr": component.abbr,
-				"is_tax_component": component.variable_based_on_taxable_salary,
-				"component_type": component.parentfield,
-			}
-			for component in self.salary_slip.earnings + self.salary_slip.deductions
-			if not component.statistical_component
-		]
-
-		for component in self.salary_components:
-			component_details = next(
-				(
-					detail
-					for detail in salary_component_details
-					if component.get("salary_component") == detail.salary_component
-				),
-				{},
+	def section(self, block, always=False):
+		rows = self.breakup[block]
+		if not rows and not always:
+			return []
+		heading = {
+			"wages": _("Gross Wages"),
+			"bonus": _("Statutory Bonus (Advance)"),
+			"employer": _("Employer Contributions"),
+			"benefits": _("Flexible Benefits"),
+			"provisions": _("Provisions (outside CTC)"),
+			"deductions": _("Deductions"),
+			"tax": _("Tax Deductions"),
+		}[block]
+		out = [self.total_row(heading, sum(r.per_cycle for r in rows), sum(r.annual for r in rows))]
+		for r in rows:
+			structure_row = self.structure_rows.get(r.component) or frappe._dict()
+			is_formula = bool(structure_row.amount_based_on_formula and structure_row.formula)
+			if r.note:
+				# benefits: the assignment's yearly figure; PT / LWF: the state's rules
+				kind, formula = (_("Fixed") if block == "benefits" else _("Computed")), r.note
+			elif is_formula:
+				kind, formula = _("Formula"), structure_row.formula
+			else:
+				kind, formula = _("Fixed"), r.per_cycle or "-"
+			out.append(
+				{
+					"salary_component": f"{r.component} ({r.abbr})" if r.abbr else r.component,
+					"type": kind,
+					"formula": formula,
+					"per_cycle": r.per_cycle,
+					"annual": r.annual,
+					"percent_of_ctc": self.calculate_percent_of_ctc(r.annual),
+					"indent": 1,
+				}
 			)
-			component.update(component_details)
+		return out
 
-	def set_employer_contribution_details(self):
-		"""Employer contributions are statistical earnings: shown on the slip as
-		information rows (Employer PF / ESI) or kept as hidden provisions (Gratuity).
-		Flexible benefits are part of CTC at their yearly allocation."""
-		excluded = set()
-		if frappe.get_meta("Salary Component").has_field("exclude_from_ctc"):
-			excluded = set(frappe.get_all("Salary Component", {"exclude_from_ctc": 1}, pluck="name"))
-
-		structure_rows = {
-			d.salary_component: d
-			for d in frappe.get_cached_doc("Salary Structure", self.salary_structure).earnings
+	def total_row(self, label, per_cycle, annual):
+		return {
+			"salary_component": label,
+			"type": "",
+			"formula": "",
+			"per_cycle": flt(per_cycle, 2),
+			"annual": flt(annual, 2),
+			"percent_of_ctc": self.calculate_percent_of_ctc(annual),
+			"bold": True,
+			"indent": 0,
 		}
-		rows = [d for d in self.salary_slip.earnings if d.statistical_component]
-		rows += list(self.salary_slip.get("employer_provisions") or [])
-		seen = set()
-		for component in rows:
-			if component.salary_component in excluded or component.salary_component in seen:
-				continue
-			seen.add(component.salary_component)
-			structure_row = structure_rows.get(component.salary_component) or frappe._dict()
-			self.salary_components.append(
-				{
-					"salary_component": component.salary_component,
-					"per_cycle": flt(component.amount),
-					"abbr": component.abbr,
-					"amount_based_on_formula": structure_row.amount_based_on_formula,
-					"formula": structure_row.formula,
-					"component_type": "employer_contributions",
-				}
-			)
-
-		for benefit in frappe.get_all(
-			"Employee Benefit Detail",
-			filters={"parent": self.salary_structure_assignment, "parenttype": "Salary Structure Assignment"},
-			fields=["salary_component", "amount"],
-		):
-			self.salary_components.append(
-				{
-					"salary_component": benefit.salary_component,
-					"per_cycle": flt(benefit.amount) / self.cycle_multiplier,
-					"abbr": frappe.get_cached_value("Salary Component", benefit.salary_component, "salary_component_abbr"),
-					"amount_based_on_formula": 1,
-					"formula": _("Flexible benefit, {0} a year").format(self.format_currency(benefit.amount)),
-					"component_type": "employer_contributions",
-				}
-			)
-
-	def calculate_yearly_amounts_and_percent_of_ctc(self):
-		for component in self.salary_components:
-			annual_amount = component.get("per_cycle", 0) * self.cycle_multiplier
-			component.update(
-				{
-					"annual": flt(annual_amount, 2),
-					"percent_of_ctc": self.calculate_percent_of_ctc(annual_amount),
-				}
-			)
-
-	def separate_salary_components_by_type(self):
-		self.earning_components = [
-			component for component in self.salary_components if component.get("component_type") == "earnings"
-		]
-		self.deduction_components = [
-			component
-			for component in self.salary_components
-			if component.get("component_type") == "deductions" and not component.get("is_tax_component")
-		]
-		self.tax_components = [
-			component for component in self.salary_components if component.get("is_tax_component")
-		]
-		self.employer_contribution_components = [
-			component
-			for component in self.salary_components
-			if component.get("component_type") == "employer_contributions"
-		]
-
-	def set_abbr_type_and_formula(self):
-		for component in (
-			self.earning_components + self.deduction_components + self.employer_contribution_components
-		):
-			component["salary_component"] = "{} ({})".format(component.get("salary_component"), component.get("abbr"))
-			component["type"] = "Formula" if component.get("amount_based_on_formula") else "Fixed"
-			component["formula"] = (
-				component.get("formula") or "-"
-				if component.get("amount_based_on_formula")
-				else component.get("per_cycle") or "-"
-			)
-
-	def set_totals_row_for_component_types(self):
-		def calculate_total(period, components):
-			total = 0
-			for component in components:
-				total += component.get(period)
-			return total
-
-		def set_totals_row(component_type):
-			components = {
-				"Earnings": self.earning_components,
-				"Deductions": self.deduction_components,
-				"Tax Deductions": self.tax_components,
-				"Employer Contributions": self.employer_contribution_components,
-			}.get(component_type)
-			totals_row = {
-				"salary_component": component_type,
-				"type": "",
-				"formula": "",
-				"bold": True,
-				"per_cycle": calculate_total("per_cycle", components),
-				"annual": calculate_total("annual", components),
-				"percent_of_ctc": self.calculate_percent_of_ctc(calculate_total("annual", components)),
-			}
-			components.insert(0, totals_row)
-
-		for component_type in ("Earnings", "Deductions", "Tax Deductions", "Employer Contributions"):
-			set_totals_row(component_type)
-
-	def set_net_and_gross_earning_rows(self):
-		self.total_net_earnings = [
-			{
-				"salary_component": "Total Net Earnings",
-				"type": "",
-				"formula": "",
-				"per_cycle": self.net_pay,
-				"annual": self.net_pay * self.cycle_multiplier,
-				"percent_of_ctc": self.calculate_percent_of_ctc(self.net_pay * self.cycle_multiplier),
-				"bold": True,
-			}
-		]
-		self.total_gross_earnings = [
-			{
-				"salary_component": "Total Gross Earnings",
-				"type": "",
-				"formula": "",
-				"per_cycle": self.gross_pay,
-				"annual": self.gross_pay * self.cycle_multiplier,
-				"percent_of_ctc": self.calculate_percent_of_ctc(self.gross_pay * self.cycle_multiplier),
-				"bold": True,
-			}
-		]
 
 	def calculate_percent_of_ctc(self, amount):
-		return flt(amount * 100 / self.ctc, 2)
+		return flt(flt(amount) * 100 / self.ctc, 2) if self.ctc else 0
 
 	def get_per_cycle_ctc(self):
-		return flt(self.ctc / self.cycle_multiplier, 2)
-
-	def indent_salary_components(self):
-		for component in self.salary_components:
-			component["indent"] = 1
+		return flt(self.breakup.ctc, 2)
 
 	def format_currency(self, amount):
 		return fmt_money(amount, precision=2, currency=self.currency)
@@ -337,6 +211,12 @@ class SalaryBreakupReport:
 				"per_cycle_ctc": self.format_currency(self.get_per_cycle_ctc()),
 				"per_cycle_gross_pay": self.format_currency(self.gross_pay),
 				"per_cycle_net_pay": self.format_currency(self.net_pay),
+				"per_cycle_total_cost": self.format_currency(self.breakup.total_cost)
+				if self.breakup.provisions
+				else None,
+				"stored_ctc": self.format_currency(self.stored_ctc)
+				if abs(self.stored_ctc - flt(self.ctc)) > 1
+				else None,
 				"assignment_date": frappe.utils.global_date_format(self.assignment_date, "long"),
 				"income_tax_slab": self.income_tax_slab,
 			}

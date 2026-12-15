@@ -76,7 +76,8 @@ frappe.query_reports["Employee CTC Break-up"] = {
 		value = default_formatter(value, row, column, data);
 		if (data?.bold && value) value = `<strong>${value}</strong>`;
 		if (column.fieldname == "type" && value) {
-			let indicator_color = value === "Fixed" ? "blue" : "orange";
+			// Fixed amount, structure Formula, or Computed by the state's PT / LWF rules
+			let indicator_color = { Fixed: "blue", Formula: "orange" }[data.type] || "purple";
 			value = `<span class="indicator-pill no-indicator-dot ${indicator_color}">${value}</span>`;
 		}
 		return value;
