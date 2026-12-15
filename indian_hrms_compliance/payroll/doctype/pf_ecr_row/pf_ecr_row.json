@@ -69,13 +69,13 @@
    "fieldname": "eps_wages",
    "fieldtype": "Currency",
    "label": "EPS Wages",
-   "description": "min(EPF Wages, statutory ceiling 15,000)."
+   "description": "EPF Wages up to the statutory ceiling for the wage month."
   },
   {
    "fieldname": "edli_wages",
    "fieldtype": "Currency",
    "label": "EDLI Wages",
-   "description": "min(EPF Wages, statutory ceiling 15,000)."
+   "description": "EPF Wages up to the statutory ceiling for the wage month."
   },
   {
    "fieldname": "epf_contribution",

@@ -151,7 +151,6 @@
   "column_break_wc_1",
   "wage_code_basic_da_min_pct",
   "pf_section",
-  "pf_wage_ceiling",
   "pf_employee_rate_pct",
   "pf_employer_rate_pct",
   "pf_eps_rate_pct",
@@ -161,7 +160,6 @@
   "pf_admin_charges_min",
   "pf_ecr_filing_window_days",
   "pf_ecr_exclude_employees_with_no_uan",
-  "pf_edli_per_member_cap",
   "pf_minimum_headcount_for_applicability",
   "esi_section",
   "esi_wage_ceiling",
@@ -1037,14 +1035,8 @@
   {
    "fieldname": "pf_section",
    "fieldtype": "Section Break",
-   "label": "Provident Fund"
-  },
-  {
-   "default": "15000",
-   "fieldname": "pf_wage_ceiling",
-   "fieldtype": "Currency",
-   "label": "PF Wage Ceiling",
-   "description": "EPS / EDLI capped at this monthly wage (₹15,000 in 2026)."
+   "label": "Provident Fund",
+   "description": "The EPF wage ceiling is not a setting: the notified ceiling for each wage month is applied (₹25,000 from 17 Sep 2026, ₹15,000 before)."
   },
   {
    "default": "12.0",
@@ -1345,13 +1337,6 @@
    "description": "When ON, employees without a UAN are skipped (logged in Exceptions). When OFF, ECR generation throws — useful in strict environments where missing UAN must be fixed before filing."
   },
   {
-   "fieldname": "pf_edli_per_member_cap",
-   "label": "PF EDLI Per-Member Cap (₹)",
-   "fieldtype": "Int",
-   "default": "75",
-   "description": "Per-member EDLI contribution cap. Computed as EDLI wage cap × 0.50% (15,000 × 0.005 = 75). Set higher only if Notification 2024-XX raises it."
-  },
-  {
    "fieldname": "esi_filing_window_days",
    "label": "ESI Filing Window (Days)",
    "fieldtype": "Int",
@@ -1592,7 +1577,7 @@
  "idx": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-14 17:00:00.000000",
+ "modified": "2026-12-17 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HR Settings",

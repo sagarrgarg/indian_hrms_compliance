@@ -46,7 +46,6 @@ from indian_hrms_compliance.hr.doctype.salary_structure_validation_log.salary_st
 HR_SETTINGS_DEFAULTS = {
 	"wage_code_enforcement": "HARD",
 	"wage_code_basic_da_min_pct": 50.0,
-	"pf_wage_ceiling": 15000,
 	"pf_employee_rate_pct": 12.0,
 	"pf_employer_rate_pct": 12.0,
 	"pf_eps_rate_pct": 8.33,

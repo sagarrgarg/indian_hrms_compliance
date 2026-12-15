@@ -14,22 +14,27 @@ row per UAN, 11 columns:
   | EPF Contribution Remitted | EPS Contribution Remitted
   | EPF EPS Diff Remitted | NCP Days | Refund of Advances
 
-Computation rules (verified for 2026 wage period):
-  EPF Wages  = Basic + DA (uncapped at the employer-share level if the
-               establishment has opted-in to contribute on actual; we
-               cap at HR Settings.pf_wage_ceiling only for EPS/EDLI).
-  EPS Wages  = min(EPF Wages, 15000)
-  EDLI Wages = min(EPF Wages, 15000)
-  EPF Contribution Remitted = round(EPF Wages × 12%) — employee share
-  EPS Contribution Remitted = round(EPS Wages × 8.33%) — employer share to A/c 10
-  EPF EPS Diff Remitted = EPF Contribution − EPS Contribution
-                        = employer A/c 1 share (the "diff" is on the employer side)
+Computation rules (see ``split_pf``). The return follows the PF payroll
+actually deducted, so the challan always equals what was held back:
+  EPF Contribution = employee PF deducted on the month's slips
+  EPF Wages  = Basic + DA when the deduction is 12% of it (or more: the
+               excess is voluntary); otherwise the wages the deduction was
+               worked on (deduction / 12%), i.e. the ceiling a structure
+               restricts PF to
+  EPS Wages  = min(EPF Wages, ceiling); nil for a member outside EPS
+  EDLI Wages = min(EPF Wages, ceiling)
+  EPS Contribution = round(EPS Wages x 8.33%) — employer share to A/c 10
+  EPF EPS Diff     = employer share (the slip's own, else 12% of EPF Wages)
+                     minus the EPS contribution — employer share to A/c 1
   NCP Days = Salary Slip.leave_without_pay + Salary Slip.absent_days
 
-Establishment-level admin charges (A/c 2, A/c 21) are aggregated at the
-filing level (not per row in the ECR — they live on the challan side):
-  EDLI total = sum of EDLI Wages × 0.50%, min 75 per member if any
-  Admin total = max(sum of EPF Wages × 0.50%, 500)
+The ceiling is the statutory one in force for the wage month
+(``PF_WAGE_CEILINGS``): 15,000 until 16 Sep 2026 and 25,000 from 17 Sep 2026
+(S.O. 5109(E)); September 2026 is weighted 16/30 + 14/30 and filed as one ECR.
+
+Establishment-level charges are worked on the month's totals (``pf_challan_totals``):
+  EDLI (A/c 21)  = EDLI Wages x 0.50%
+  Admin (A/c 2)  = EPF Wages x 0.50%, minimum 500 (75 with no contributing member)
 
 The whitelisted entry point is ``generate_pf_ecr(pf_ecr_filing_name)``;
 it (1) clears existing rows, (2) loads eligible Salary Slips, (3)
@@ -74,17 +79,26 @@ from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_com
 # Pension (EPS) contributions stop once a member turns 58.
 EPS_AGE_LIMIT = 58
 
+# EPF wage ceiling by the date it took effect, newest first: 25,000 from
+# 17 Sep 2026 (S.O. 5109(E)), 15,000 from 1 Sep 2014, 6,500 before that.
+PF_WAGE_CEILINGS = (
+	(date(2026, 9, 17), 25000),
+	(date(2014, 9, 1), 15000),
+	(date(2001, 6, 1), 6500),
+)
+
+# Administrative charge for a month in which no member contributed.
+PF_ADMIN_MIN_NO_MEMBER = 75
+
 # Defaults mirror the verified 2026 PF rates (matches
 # overrides/salary_structure_validator.HR_SETTINGS_DEFAULTS).
 HR_SETTINGS_DEFAULTS = {
-	"pf_wage_ceiling": 15000,
 	"pf_employee_rate_pct": 12.0,
 	"pf_employer_rate_pct": 12.0,
 	"pf_eps_rate_pct": 8.33,
 	"pf_edli_rate_pct": 0.50,
 	"pf_admin_charges_pct": 0.50,
 	"pf_admin_charges_min": 500,
-	"pf_edli_per_member_cap": 0,  # 0 = derive: ceiling × EDLI rate
 	"pf_ecr_filing_window_days": 15,
 	"pf_ecr_exclude_employees_with_no_uan": 1,
 }
@@ -115,6 +129,34 @@ def _hr_setting(field, default=None):
 			return default
 		return HR_SETTINGS_DEFAULTS.get(field)
 	return val
+
+
+def pf_settings():
+	"""PF rates and filing switches from HR Settings, as one dict."""
+	return {k: _hr_setting(k) for k in HR_SETTINGS_DEFAULTS}
+
+
+# ---------------------------------------------------------------------------
+# Statutory wage ceiling
+# ---------------------------------------------------------------------------
+
+
+def pf_wage_ceiling_on(day):
+	"""EPF wage ceiling in force on ``day``."""
+	day = getdate(day)
+	for effective_from, ceiling in PF_WAGE_CEILINGS:
+		if day >= effective_from:
+			return ceiling
+	return PF_WAGE_CEILINGS[-1][1]
+
+
+def pf_wage_ceiling_for_month(wage_month):
+	"""Ceiling for a whole wage month. A month in which the ceiling changed is
+	weighted by days: September 2026 = 15,000 x 16/30 + 25,000 x 14/30 = 19,666.67
+	(EPFO FAQ on the ceiling revision, Q7 to Q9)."""
+	start = get_first_day(getdate(wage_month))
+	days = (get_last_day(start) - start).days + 1
+	return sum(pf_wage_ceiling_on(add_days(start, n)) for n in range(days)) / days
 
 
 # ---------------------------------------------------------------------------
@@ -198,10 +240,17 @@ def _slip_basic_plus_da(slip, mapping):
 
 
 def _slip_gross_wages(slip):
-	"""Gross wages = sum of all earnings rows on the slip. EPFO defines
-	'Gross Wages' broadly as total monthly wages (everything counted as
-	salary), independent of the EPF wage base."""
-	return sum(flt(r.amount) for r in (slip.earnings or []))
+	"""Gross wages = everything the slip pays as wages for the month, whatever
+	the EPF wage base: the slip's Gross Wages (gross pay less a bonus advance).
+	Statistical rows that only carry employer contributions are not wages."""
+	gross = flt(slip.get("gross_wages")) or flt(slip.get("gross_pay"))
+	if gross:
+		return gross
+	return sum(
+		flt(r.amount)
+		for r in (slip.earnings or [])
+		if not (r.get("statistical_component") or r.get("do_not_include_in_total"))
+	)
 
 
 def _slip_ncp_days(slip):
@@ -236,7 +285,12 @@ def _compute_pf_row(slip, mapping, settings):
 	if not pf_emp_amount and not pf_employee_comp:
 		for row in slip.deductions or []:
 			lower = (row.salary_component or "").lower()
-			if ("provident fund" in lower or lower == "pf" or "epf" in lower) and "loan" not in lower:
+			if (
+				("provident fund" in lower or lower == "pf" or "epf" in lower)
+				and "loan" not in lower
+				and "employer" not in lower
+				and "voluntary" not in lower
+			):
 				pf_emp_amount = flt(row.amount)
 				break
 
@@ -254,15 +308,8 @@ def _compute_pf_row(slip, mapping, settings):
 	if not (pf_emp_amount or pf_employer_amount):
 		return None
 
-	pf_ceiling = flt(settings["pf_wage_ceiling"])
-	epf_rate = flt(settings["pf_employee_rate_pct"]) / 100.0
-
 	wage_base = _slip_basic_plus_da(slip, mapping)
-	# If we couldn't compute Basic + DA from the slip but PF was clearly
-	# deducted, back-derive EPF wages from the deducted amount.
-	if not wage_base and pf_emp_amount and epf_rate:
-		wage_base = pf_emp_amount / epf_rate
-
+	ceiling = pf_wage_ceiling_for_month(slip.start_date)
 	row = {
 		"employee": slip.employee,
 		"employee_name": slip.employee_name,
@@ -270,15 +317,27 @@ def _compute_pf_row(slip, mapping, settings):
 		"salary_slip": slip.name,
 		"gross_wages": _slip_gross_wages(slip),
 		"wage_base": wage_base,
-		# A deduction above rate x ceiling means the member contributes on actual
-		# (higher) wages rather than the restricted ceiling.
-		"on_actual_wages": bool(pf_ceiling and epf_rate and pf_emp_amount > pf_ceiling * epf_rate + 1),
+		"pf_deducted": pf_emp_amount,
+		"employer_pf": pf_employer_amount,
+		"ceiling": ceiling,
+		# The least PF this slip owes: 12% of its Basic + DA, limited to the ceiling
+		# pro-rated to the days paid (the lowest restriction a structure may apply).
+		"pf_due_floor": min(wage_base, ceiling * _paid_fraction(slip))
+		* flt(settings["pf_employee_rate_pct"])
+		/ 100.0,
 		"eps_eligible": eps_eligible(slip.employee, slip.start_date),
 		"ncp_days": _slip_ncp_days(slip),
 		"refund_of_advances": 0,
 	}
 	_finalise_pf_row(row, settings)
 	return row
+
+
+def _paid_fraction(slip):
+	"""Share of the month the slip pays for (1 for a full month)."""
+	total = flt(slip.get("total_working_days"))
+	paid = flt(slip.get("payment_days"))
+	return min(paid / total, 1) if total and paid else 1
 
 
 def eps_eligible(employee, wage_month_start):
@@ -305,24 +364,88 @@ def round_rupee(amount):
 	return int(Decimal(f"{flt(amount):.6f}").quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 
+def split_pf(deducted, wage_base, ceiling, settings, eps_member=True, employer_pf=0):
+	"""EPF / EPS / EDLI wages and contributions of one member for one wage month.
+
+	Works from the employee PF actually ``deducted``, so the return can never differ
+	from payroll. ``wage_base`` is the Basic + DA paid (0 when not known),
+	``employer_pf`` the employer share when the slip carries one; without it the
+	employer is taken to match at the statutory rate.
+
+	EPS and EDLI wages stop at ``ceiling``. A member outside EPS has no pension
+	wages, so the whole employer share goes to EPF. EPFO rounds each figure to the
+	rupee."""
+	ee_rate = flt(settings["pf_employee_rate_pct"]) / 100.0
+	er_rate = flt(settings["pf_employer_rate_pct"]) / 100.0
+	eps_rate = flt(settings["pf_eps_rate_pct"]) / 100.0
+	deducted, wage_base, employer_pf = flt(deducted), flt(wage_base), flt(employer_pf)
+
+	if not deducted:
+		# employer-only row: work back from the employer's share
+		epf_wages = employer_pf / er_rate if er_rate else 0
+	elif wage_base and deducted >= round_rupee(wage_base * ee_rate) - 1:
+		# contributing on the wages paid; anything above 12% is voluntary
+		epf_wages = wage_base
+	else:
+		# restricted to a ceiling: the wages the deduction was worked on
+		epf_wages = deducted / ee_rate if ee_rate else 0
+
+	epf_wages = round_rupee(epf_wages)
+	capped = min(epf_wages, round_rupee(ceiling)) if ceiling else epf_wages
+	eps_wages = capped if eps_member else 0
+	eps = round_rupee(eps_wages * eps_rate)
+	employer_total = round_rupee(employer_pf) if employer_pf else round_rupee(epf_wages * er_rate)
+	return {
+		"epf_wages": epf_wages,
+		"eps_wages": eps_wages,
+		"edli_wages": capped,
+		"epf_contribution": round_rupee(deducted),
+		"eps_contribution": eps,
+		"epf_eps_diff": max(employer_total - eps, 0),
+	}
+
+
+def pf_challan_totals(rows, settings):
+	"""Challan heads for a set of ``split_pf`` rows: A/c 1 (employee and employer
+	EPF), A/c 10 (EPS), A/c 21 (EDLI) and A/c 2 (administrative charges)."""
+	epf_wages = sum(flt(r["epf_wages"]) for r in rows)
+	edli_wages = sum(flt(r["edli_wages"]) for r in rows)
+	admin_min = flt(settings["pf_admin_charges_min"]) if rows else PF_ADMIN_MIN_NO_MEMBER
+	totals = {
+		"members": len(rows),
+		"epf_wages": epf_wages,
+		"eps_wages": sum(flt(r["eps_wages"]) for r in rows),
+		"edli_wages": edli_wages,
+		"epf_contribution": sum(flt(r["epf_contribution"]) for r in rows),
+		"epf_eps_diff": sum(flt(r["epf_eps_diff"]) for r in rows),
+		"eps_contribution": sum(flt(r["eps_contribution"]) for r in rows),
+		"edli_contribution": round_rupee(edli_wages * flt(settings["pf_edli_rate_pct"]) / 100.0),
+		"admin_charges": max(
+			round_rupee(epf_wages * flt(settings["pf_admin_charges_pct"]) / 100.0), admin_min
+		),
+	}
+	totals["remittance"] = (
+		totals["epf_contribution"]
+		+ totals["epf_eps_diff"]
+		+ totals["eps_contribution"]
+		+ totals["edli_contribution"]
+		+ totals["admin_charges"]
+	)
+	return totals
+
+
 def _finalise_pf_row(row, settings):
-	"""Fill EPF / EPS / EDLI wages and contributions from row["wage_base"].
-
-	EPF wages are capped at the ceiling unless the member contributes on actual
-	wages; EPS and EDLI wages are always capped, and EPS is nil for a member who is
-	not EPS-eligible (their whole employer share goes to EPF). EPFO rounds each
-	contribution to the rupee."""
-	pf_ceiling = flt(settings["pf_wage_ceiling"])
-	epf_rate = flt(settings["pf_employee_rate_pct"]) / 100.0
-	wage_base = flt(row["wage_base"])
-	capped = min(wage_base, pf_ceiling) if pf_ceiling else wage_base
-
-	row["epf_wages"] = wage_base if row.get("on_actual_wages") else capped
-	row["eps_wages"] = capped if row.get("eps_eligible", True) else 0
-	row["edli_wages"] = capped
-	row["epf_contribution"] = round_rupee(row["epf_wages"] * epf_rate)
-	row["eps_contribution"] = round_rupee(row["eps_wages"] * flt(settings["pf_eps_rate_pct"]) / 100.0)
-	row["epf_eps_diff"] = row["epf_contribution"] - row["eps_contribution"]
+	"""Fill the EPF / EPS / EDLI figures of a row from what was deducted."""
+	row.update(
+		split_pf(
+			row.get("pf_deducted"),
+			row.get("wage_base"),
+			row.get("ceiling"),
+			settings,
+			eps_member=row.get("eps_eligible", True),
+			employer_pf=row.get("employer_pf"),
+		)
+	)
 
 
 def _employee_uan(employee):
@@ -413,7 +536,7 @@ def build_pf_ecr_rows(company, wage_month, settings=None, mapping=None):
 	if mapping is None:
 		mapping = get_mapping_for_company(company)
 	if settings is None:
-		settings = {k: _hr_setting(k) for k in HR_SETTINGS_DEFAULTS.keys()}
+		settings = pf_settings()
 
 	exclude_no_uan = cint(settings.get("pf_ecr_exclude_employees_with_no_uan", 1))
 
@@ -423,30 +546,28 @@ def build_pf_ecr_rows(company, wage_month, settings=None, mapping=None):
 	skipped_no_uan = 0
 
 	# EPFO requires ONE line per UAN per wage month. If an employee has more than
-	# one slip in the month (e.g. a supplementary/arrear run), aggregate the wage
-	# bases rather than silently dropping the extras. The EPS/EDLI ceiling applies
-	# to the monthly total, so we sum the wages and recompute contributions once.
+	# one slip in the month (e.g. a supplementary/arrear run), add them up and work
+	# the contributions once, so the ceiling applies to the month's total.
 	by_emp = {}
-	non_member = set()
+	no_pf = {}
 	for slip_meta in slips:
 		slip = _load_slip(slip_meta.name)
 		row = _compute_pf_row(slip, mapping, settings)
 		if not row:
-			non_member.add(slip_meta.employee)
+			no_pf.setdefault(slip_meta.employee, slip)
 			continue
+		row["monthly_pf_wage"] = flt(row["wage_base"]) / _paid_fraction(slip)
 		if slip_meta.employee in by_emp:
 			base = by_emp[slip_meta.employee]
-			base["gross_wages"] += row["gross_wages"]
-			base["wage_base"] += row["wage_base"]
-			base["on_actual_wages"] = base["on_actual_wages"] or row["on_actual_wages"]
-			base["ncp_days"] += row["ncp_days"]
+			for key in ("gross_wages", "wage_base", "pf_deducted", "employer_pf", "pf_due_floor", "ncp_days"):
+				base[key] += row[key]
+			base["monthly_pf_wage"] = max(base["monthly_pf_wage"], row["monthly_pf_wage"])
 		else:
 			by_emp[slip_meta.employee] = row
-	skipped_not_pf_member = len(non_member - set(by_emp))
+	no_pf = {emp: slip for emp, slip in no_pf.items() if emp not in by_emp}
 
 	for row in by_emp.values():
-		# Recompute capped EPF/EPS/EDLI + contributions from the (possibly
-		# aggregated) wage base — single-slip employees are unchanged.
+		# Work the EPF/EPS/EDLI figures on the month's (possibly added-up) amounts.
 		_finalise_pf_row(row, settings)
 
 		if not row["uan"]:
@@ -467,10 +588,79 @@ def build_pf_ecr_rows(company, wage_month, settings=None, mapping=None):
 
 		rows.append(row)
 
+	exceptions += _pf_compliance_exceptions(by_emp, no_pf, mapping, wage_month)
+
 	# Sort by UAN for stable output.
 	rows.sort(key=lambda r: r["uan"])
-	stats = {"skipped_not_pf_member": skipped_not_pf_member, "skipped_no_uan": skipped_no_uan}
+	stats = {"skipped_not_pf_member": len(no_pf), "skipped_no_uan": skipped_no_uan}
 	return rows, exceptions, stats
+
+
+def _pf_compliance_exceptions(by_emp, no_pf, mapping, wage_month):
+	"""Points HR should look at before filing: PF deducted below what the wages
+	call for, people left out of PF who look coverable, and new joiners above the
+	ceiling who are marked for pension."""
+	month_end = get_last_day(getdate(wage_month))
+	ceiling = pf_wage_ceiling_on(month_end)
+	out = []
+
+	short = [
+		f"{r['employee']} (deducted {round_rupee(r['pf_deducted'])}, due at least {round_rupee(r['pf_due_floor'])})"
+		for r in by_emp.values()
+		if flt(r["pf_deducted"]) < flt(r["pf_due_floor"]) - 1
+	]
+	if short:
+		out.append(
+			"- PF deducted is less than 12% of Basic + DA within the ceiling: " + _name_list(short)
+		)
+
+	has_uan, within_ceiling = [], []
+	for emp, slip in no_pf.items():
+		if _employee_uan(emp):
+			has_uan.append(emp)
+		else:
+			monthly = _slip_basic_plus_da(slip, mapping) / _paid_fraction(slip)
+			if monthly and monthly <= ceiling:
+				within_ceiling.append(emp)
+	if has_uan:
+		out.append(
+			"- No PF deducted although the employee has a UAN (an existing member must continue): "
+			+ _name_list(has_uan)
+		)
+	if within_ceiling:
+		out.append(
+			f"- No PF deducted although Basic + DA is within the {ceiling:,} ceiling "
+			"(check coverage): " + _name_list(within_ceiling)
+		)
+
+	joined = {
+		e.name: e.date_of_joining
+		for e in frappe.get_all(
+			"Employee",
+			filters={
+				"name": ("in", list(by_emp) or [""]),
+				"date_of_joining": ("between", [get_first_day(month_end), month_end]),
+			},
+			fields=["name", "date_of_joining"],
+		)
+	}
+	new_above_ceiling = [
+		emp
+		for emp, doj in joined.items()
+		if by_emp[emp]["eps_eligible"] and by_emp[emp]["monthly_pf_wage"] > pf_wage_ceiling_on(doj)
+	]
+	if new_above_ceiling:
+		out.append(
+			"- Joined this month with Basic + DA above the ceiling and marked as EPS Member. Pension "
+			"applies only to someone who was already an EPS member; otherwise untick EPS Member on "
+			"the Employee so the whole employer share goes to EPF: " + _name_list(new_above_ceiling)
+		)
+	return out
+
+
+def _name_list(names, limit=15):
+	more = len(names) - limit
+	return ", ".join(names[:limit]) + (f" and {more} more" if more > 0 else "") + "."
 
 
 @frappe.whitelist()
@@ -492,7 +682,7 @@ def generate_pf_ecr(pf_ecr_filing_name):
 		frappe.throw(_("PF ECR Filing {0} is Cancelled.").format(doc.name))
 
 	mapping = get_mapping_for_company(doc.company)
-	settings = {k: _hr_setting(k) for k in HR_SETTINGS_DEFAULTS.keys()}
+	settings = pf_settings()
 
 	# Clear existing rows for idempotency.
 	doc.set("rows", [])
@@ -506,39 +696,18 @@ def generate_pf_ecr(pf_ecr_filing_name):
 	for r in rows:
 		doc.append("rows", r)
 
-	# Compute totals.
-	doc.total_members = len(rows)
+	# Totals: A/c 1 carries the employee share AND the employer's EPF share (12%
+	# minus the EPS part); A/c 10 the pension; A/c 21 EDLI; A/c 2 the admin charge.
+	totals = pf_challan_totals(rows, settings)
+	doc.total_members = totals["members"]
 	doc.total_gross_wages = sum(flt(r["gross_wages"]) for r in rows)
-	doc.total_epf_wages = sum(flt(r["epf_wages"]) for r in rows)
-	doc.total_eps_wages = sum(flt(r["eps_wages"]) for r in rows)
-	doc.total_epf_contribution = sum(flt(r["epf_contribution"]) for r in rows)
-	doc.total_eps_contribution = sum(flt(r["eps_contribution"]) for r in rows)
-	# EDLI — per-member contribution = EDLI Wages × 0.50%, capped at ceiling ×
-	# rate per member (125 at the 25,000 ceiling). The cap is already implicit
-	# because edli_wages is capped at the ceiling.
-	edli_rate = flt(settings["pf_edli_rate_pct"]) / 100.0
-	edli_cap_per_member = flt(settings.get("pf_edli_per_member_cap")) or round_rupee(
-		flt(settings["pf_wage_ceiling"]) * edli_rate
-	)
-	doc.total_edli_contribution = sum(
-		min(round_rupee(flt(r["edli_wages"]) * edli_rate), edli_cap_per_member) for r in rows
-	)
-	# Admin charges — 0.50% of total EPF Wages, with a per-establishment
-	# floor of ₹500.
-	admin_rate = flt(settings["pf_admin_charges_pct"]) / 100.0
-	admin_min = flt(settings["pf_admin_charges_min"])
-	doc.total_admin_charges = (
-		max(round_rupee(flt(doc.total_epf_wages) * admin_rate), admin_min) if rows else 0
-	)
-	# A/c 1 carries the employee share AND the employer's EPF share (12% minus
-	# the EPS part), so both belong in the remittance alongside A/c 10 / 2 / 21.
-	doc.total_remittance = (
-		flt(doc.total_epf_contribution)
-		+ sum(flt(r["epf_eps_diff"]) for r in rows)
-		+ flt(doc.total_eps_contribution)
-		+ flt(doc.total_edli_contribution)
-		+ flt(doc.total_admin_charges)
-	)
+	doc.total_epf_wages = totals["epf_wages"]
+	doc.total_eps_wages = totals["eps_wages"]
+	doc.total_epf_contribution = totals["epf_contribution"]
+	doc.total_eps_contribution = totals["eps_contribution"]
+	doc.total_edli_contribution = totals["edli_contribution"]
+	doc.total_admin_charges = totals["admin_charges"]
+	doc.total_remittance = totals["remittance"]
 	doc.challan_amount = doc.total_remittance
 	doc.filing_status = "Generated"
 	doc.generated_on = now()
@@ -546,8 +715,9 @@ def generate_pf_ecr(pf_ecr_filing_name):
 	# Build exception list message.
 	if not rows:
 		exceptions.append(
-			"- No eligible Salary Slips found for this Company × Wage Month. "
-			"Ensure slips are submitted before regenerating."
+			"- No PF member in the submitted Salary Slips of this Company × Wage Month. If that is "
+			f"right, only the minimum administrative charge of {PF_ADMIN_MIN_NO_MEMBER} is payable; "
+			"otherwise submit the slips and regenerate."
 		)
 	if skipped_not_pf_member:
 		exceptions.append(

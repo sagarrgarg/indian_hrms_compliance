@@ -7,7 +7,7 @@ import os
 
 import frappe
 from frappe import _
-from frappe.utils import flt, formatdate, getdate
+from frappe.utils import flt, formatdate, get_first_day, getdate
 
 import erpnext
 
@@ -501,17 +501,19 @@ _EMPLOYER_ESI_HINTS = ("employer esi", "employer state insurance", "employer's e
 _EMPLOYER_LWF_HINTS = ("employer lwf", "employer labour welfare", "labour welfare fund - employer")
 
 def _eps_share(employer_pf, employee, wage_month_start):
-	"""Pension (EPS) part of the employer PF: 8.33/12 of it, capped at 8.33% of the
-	wage ceiling, and nil when the member is not EPS-eligible (excluded or 58+)."""
+	"""Pension (EPS) part of the employer PF, worked the way the PF ECR works it:
+	8.33% of the wages up to the ceiling in force that month, and nil when the
+	member is outside EPS (excluded or 58+)."""
 	from indian_hrms_compliance.overrides import pf_ecr_generator as pfg
 
-	if not pfg.eps_eligible(employee, wage_month_start):
-		return 0
-	eps_rate = flt(pfg._hr_setting("pf_eps_rate_pct")) / 100.0
-	er_rate = flt(pfg._hr_setting("pf_employer_rate_pct")) / 100.0 or 0.12
-	share = pfg.round_rupee(employer_pf * eps_rate / er_rate)
-	cap = pfg.round_rupee(flt(pfg._hr_setting("pf_wage_ceiling")) * eps_rate)
-	return min(share, cap) if cap else share
+	return pfg.split_pf(
+		0,
+		0,
+		pfg.pf_wage_ceiling_for_month(wage_month_start),
+		pfg.pf_settings(),
+		eps_member=pfg.eps_eligible(employee, wage_month_start),
+		employer_pf=employer_pf,
+	)["eps_contribution"]
 
 
 def _employer_kind(name):
@@ -902,7 +904,7 @@ def get_payroll_summary_html(filters=None):
 	detail boxes) and matches the money actually deducted/contributed. PF/ESI
 	statutory RATES (EPS, EDLI, admin, ESI %) are read from HR Settings via
 	the ECR/ESI generators; only the wage bases come from the slips (which
-	auto-respects a ₹15,000 PF cap when the structure caps it)."""
+	auto-respects the PF ceiling when the structure restricts PF to it)."""
 	context = _payroll_summary_context(filters)
 	template = _read_template("payroll_summary.html")
 	return frappe.render_template(template, context)
@@ -934,7 +936,7 @@ def _payroll_summary_context(filters):
 	earn_tot, ded_tot = {}, {}
 	gross = ded_total = net = bonus_tot = 0.0
 	lwf_employer_total = 0.0
-	per_pf = []  # (pf_employee, vpf, employer_pf) per PF member
+	per_pf = {}  # (employee, wage month) -> PF amounts, added up across that month's slips
 	per_esi = []  # (esi_employee, employer_esi) per ESI member
 
 	for d in slip_docs:
@@ -987,58 +989,61 @@ def _payroll_summary_context(filters):
 		net += flt(d.net_pay)
 		lwf_employer_total += slip_lwf_er
 		if slip_pf_emp or slip_er_pf:
-			per_pf.append((slip_pf_emp, slip_vpf, slip_er_pf, pfg.eps_eligible(d.employee, d.start_date)))
+			month = get_first_day(d.start_date)
+			member = per_pf.setdefault(
+				(d.employee, month),
+				{
+					"deducted": 0.0,
+					"vpf": 0.0,
+					"employer_pf": 0.0,
+					"wage_base": 0.0,
+					"ceiling": pfg.pf_wage_ceiling_for_month(month),
+					"eps_member": pfg.eps_eligible(d.employee, month),
+				},
+			)
+			member["deducted"] += slip_pf_emp
+			member["vpf"] += slip_vpf
+			member["employer_pf"] += slip_er_pf
+			member["wage_base"] += pfg._slip_basic_plus_da(d, mapping)
 		if slip_esi_emp or slip_er_esi:
 			per_esi.append((slip_esi_emp, slip_er_esi))
 
 	total_earning = sum(earn_tot.values())
 
-	# --- PF challan heads (actual amounts + HR-Settings statutory rates) ----
+	# --- PF challan heads: the same split and totals the PF ECR uses --------
 	pf = None
 	if per_pf:
-		emp_rate = flt(pfg._hr_setting("pf_employee_rate_pct")) / 100.0 or 0.12
-		er_rate = flt(pfg._hr_setting("pf_employer_rate_pct")) / 100.0 or 0.12
-		eps_rate = flt(pfg._hr_setting("pf_eps_rate_pct")) / 100.0
-		edli_rate = flt(pfg._hr_setting("pf_edli_rate_pct")) / 100.0
-		admin_rate = flt(pfg._hr_setting("pf_admin_charges_pct")) / 100.0
-		admin_min = flt(pfg._hr_setting("pf_admin_charges_min"))
-		ceiling = flt(pfg._hr_setting("pf_wage_ceiling"))
-		edli_cap = flt(pfg._hr_setting("pf_edli_per_member_cap")) or pfg.round_rupee(ceiling * edli_rate)
-		epf_ac01 = pension_ac10 = diff_ac01 = 0.0
-		wages_01 = wages_10 = wages_21 = edli_ac21 = 0.0
-		for pe, vp, erpf, eps_ok in per_pf:
-			# imply employer share = employee share (standard 12%) when the
-			# structure does not model an explicit employer-PF component.
-			employer_pf = erpf if erpf else pe
-			epf_wages = (employer_pf / er_rate) if (employer_pf and er_rate) else (
-				(pe / emp_rate) if emp_rate else 0.0
+		settings = pfg.pf_settings()
+		members = [
+			pfg.split_pf(
+				m["deducted"],
+				m["wage_base"],
+				m["ceiling"],
+				settings,
+				eps_member=m["eps_member"],
+				employer_pf=m["employer_pf"],
 			)
-			capped = min(epf_wages, ceiling) if ceiling else epf_wages
-			# No pension for a member excluded from EPS or aged 58+; EDLI and admin
-			# charges still run on their (capped) wages.
-			eps_wages = capped if eps_ok else 0
-			pension = pfg.round_rupee(eps_wages * eps_rate)
-			epf_ac01 += pe + vp
-			pension_ac10 += pension
-			diff_ac01 += employer_pf - pension
-			wages_01 += epf_wages
-			wages_10 += eps_wages
-			wages_21 += capped
-			edli_ac21 += min(pfg.round_rupee(capped * edli_rate), edli_cap)
-		admin_ac02 = max(pfg.round_rupee(wages_21 * admin_rate), admin_min)
-		edli_admin_ac22 = 0.0  # A/c-22 abolished (rate 0) — kept for form parity
+			for m in per_pf.values()
+		]
+		heads = pfg.pf_challan_totals(members, settings)
+		epf_ac01 = heads["epf_contribution"] + sum(m["vpf"] for m in per_pf.values())
 		pf = {
-			"count": len(per_pf),
-			"wages_01": wages_01,
-			"wages_10": wages_10,
-			"wages_21": wages_10,
+			"count": heads["members"],
+			"count_10": sum(1 for m in members if m["eps_wages"]),
+			"wages_01": heads["epf_wages"],
+			"wages_10": heads["eps_wages"],
+			"wages_21": heads["edli_wages"],
 			"epf_ac01": epf_ac01,
-			"pension_ac10": pension_ac10,
-			"diff_ac01": diff_ac01,
-			"admin_ac02": admin_ac02,
-			"edli_ac21": edli_ac21,
-			"edli_admin_ac22": edli_admin_ac22,
-			"total": epf_ac01 + pension_ac10 + diff_ac01 + admin_ac02 + edli_ac21 + edli_admin_ac22,
+			"pension_ac10": heads["eps_contribution"],
+			"diff_ac01": heads["epf_eps_diff"],
+			"admin_ac02": heads["admin_charges"],
+			"edli_ac21": heads["edli_contribution"],
+			"edli_admin_ac22": 0.0,  # A/c 22 abolished (rate 0) — kept for form parity
+			"total": epf_ac01
+			+ heads["eps_contribution"]
+			+ heads["epf_eps_diff"]
+			+ heads["admin_charges"]
+			+ heads["edli_contribution"],
 		}
 
 	# --- ESIC challan (actual amounts + HR-Settings rates) ------------------

@@ -14,7 +14,6 @@ import frappe
 DEFAULTS = {
 	"pf_ecr_filing_window_days": 15,
 	"pf_ecr_exclude_employees_with_no_uan": 1,
-	"pf_edli_per_member_cap": 75,
 	"esi_filing_window_days": 15,
 }
 
