@@ -467,7 +467,9 @@ def preview_salary(salary_structure, base=0, variable=0, leave_encashment=0, emp
 		earnings.append({"component": _("Leave Encashment"), "amount": le, "statistical": False})
 		gross += le
 
-	data["gross_pay"] = gross
+	# Deductions are worked out on wages: the bonus advance is paid in hand, so
+	# gross_pay as deduction formulas see it leaves the bonus out (as on the slip).
+	data.update({"gross_pay": gross - bonus_advance, "gross_wages": gross - bonus_advance, "bonus_advance": bonus_advance})
 	emp_uan = frappe.db.get_value("Employee", employee, "uan_number") if employee else None
 	tax_detail = None
 

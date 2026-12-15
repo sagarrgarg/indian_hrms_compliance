@@ -120,9 +120,9 @@ def _slip_gross_earnings(slip):
 	"""Gross wages LWF was worked out on. Summing every earning row counted the
 	employer LWF and other statistical rows (not paid to the employee) and the
 	Statutory Bonus (not wages)."""
-	from indian_hrms_compliance.overrides.state_statutory import lwf_wages
+	from indian_hrms_compliance.overrides.state_statutory import statutory_wages
 
-	return lwf_wages(slip)
+	return statutory_wages(slip)
 
 
 # ---------------------------------------------------------------------------

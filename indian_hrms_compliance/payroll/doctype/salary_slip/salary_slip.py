@@ -1736,6 +1736,25 @@ class SalarySlip(AccountsController):
 		self._excl_gross_cache = components
 		return components
 
+	def _bonus_advance_amount(self) -> float:
+		"""Paid earnings flagged 'Exclude from Gross Wages' (the Statutory Bonus advance)."""
+		excluded = self._get_gross_wages_excluded_components()
+		return sum(
+			flt(d.amount, d.precision("amount"))
+			for d in self.get("earnings")
+			if not d.do_not_include_in_total and d.salary_component in excluded
+		)
+
+	def _exclude_bonus_from_deduction_base(self):
+		"""The Statutory Bonus advance is paid in hand and is not wages, so no deduction
+		is worked out on it. Deduction formulas and conditions (ESI, PT, LWF...) read
+		gross_pay without the bonus; they can also read gross_wages and bonus_advance.
+		The slip's own gross_pay, net pay and taxable earnings keep the bonus."""
+		bonus = self._bonus_advance_amount()
+		wages = flt(self.gross_pay) - bonus
+		for data in (self.data, self.default_data):
+			data.update({"gross_pay": wages, "gross_wages": wages, "bonus_advance": bonus})
+
 	def _set_gross_wages_split(self):
 		"""Derive the compliant presentation split WITHOUT touching the tax engine:
 		- ``bonus_advance`` = paid earnings flagged out of gross wages (Statutory
@@ -2057,6 +2076,8 @@ class SalarySlip(AccountsController):
 
 	def add_structure_components(self, component_type):
 		self.data, self.default_data = self.get_data_for_eval()
+		if component_type == "deductions":
+			self._exclude_bonus_from_deduction_base()
 		if component_type == "earnings":
 			# Rebuilt on every earnings pass, like the rows it mirrors.
 			self.set("employer_provisions", [])

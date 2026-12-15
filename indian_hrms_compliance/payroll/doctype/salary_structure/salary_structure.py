@@ -320,6 +320,12 @@ class SalaryStructure(Document):
 					),
 				}
 			)
+		# Deductions are worked out on wages: the bonus advance is paid in hand, so
+		# gross_pay as deduction formulas see it leaves the bonus out (as on the slip).
+		paid = [r for r in earnings if not r["statistical"]]
+		bonus = sum(r["amount"] for r in paid if r["exclude_from_gross_wages"])
+		wages = sum(r["amount"] for r in paid) - bonus
+		data.update({"gross_pay": wages, "gross_wages": wages, "bonus_advance": bonus})
 		for row in self.deductions:
 			deductions.append(
 				{
