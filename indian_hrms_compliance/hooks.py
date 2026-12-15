@@ -436,6 +436,9 @@ doc_events = {
 	"TDS Return Form 24Q": {
 		"on_update": "indian_hrms_compliance.overrides.compliance_calendar.auto_link_filing_on_save",
 	},
+	"TDS Challan": {
+		"on_update": "indian_hrms_compliance.overrides.compliance_calendar.auto_link_filing_on_save",
+	},
 	"Professional Tax Return": {
 		"on_update": "indian_hrms_compliance.overrides.compliance_calendar.auto_link_filing_on_save",
 	},
@@ -476,16 +479,12 @@ scheduler_events = {
 		"indian_hrms_compliance.hr.doctype.org_integrity_finding.org_integrity_finding.run_org_integrity_check",
 		"indian_hrms_compliance.overrides.grievance_workflow.send_overdue_grievance_reminders",
 		"indian_hrms_compliance.hr.doctype.posh_complaint.posh_complaint.send_posh_overdue_reminders",
-		"indian_hrms_compliance.overrides.pf_ecr_generator.send_pf_ecr_due_reminders",
-		"indian_hrms_compliance.overrides.esi_generator.send_esi_due_reminders",
-		"indian_hrms_compliance.overrides.form_24q_generator.send_form_24q_due_reminders",
-		"indian_hrms_compliance.overrides.pt_return_generator.send_pt_return_due_reminders",
-		"indian_hrms_compliance.overrides.lwf_return_generator.send_lwf_return_due_reminders",
-		"indian_hrms_compliance.overrides.compliance_calendar.send_compliance_calendar_reminders",
 		"indian_hrms_compliance.hr.missing_attendance.send_missing_attendance_alerts",
 		"indian_hrms_compliance.hr.doctype.exit_request.exit_request.process_exits",
 	],
 	"daily_long": [
+		# Builds the statutory dues from payroll before reminding: too heavy for the short queue.
+		"indian_hrms_compliance.overrides.compliance_calendar.send_compliance_calendar_reminders",
 		"indian_hrms_compliance.hr.doctype.leave_ledger_entry.leave_ledger_entry.process_expired_allocation",
 		"indian_hrms_compliance.hr.utils.generate_leave_encashment",
 		"indian_hrms_compliance.hr.utils.allocate_earned_leaves",

@@ -26,27 +26,22 @@ Critical continuation rule (Reg 26):
   the same period for the employee.
 
 Whitelisted entry point: ``generate_esi_monthly(esi_monthly_name)``.
-Daily scheduler ``send_esi_due_reminders`` mirrors the PF reminder
-pattern.
+Due-date reminders come from the Compliance Calendar.
 """
 
 import csv
 import io
-from datetime import date, timedelta
+from datetime import date
 
 import frappe
 from frappe import _
 from frappe.utils import (
-	add_days,
-	add_months,
 	flt,
-	formatdate,
 	get_first_day,
 	get_last_day,
 	getdate,
 	now,
 	nowdate,
-	today,
 )
 
 from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
@@ -60,7 +55,6 @@ HR_SETTINGS_DEFAULTS = {
 	"esi_employee_rate_pct": 0.75,
 	"esi_employer_rate_pct": 3.25,
 	"esi_employee_daily_wage_waiver": 176,
-	"esi_filing_window_days": 15,
 }
 
 
@@ -473,132 +467,3 @@ def mark_esi_filed(esi_monthly_name, challan_number=None):
 		doc.challan_number = challan_number
 	doc.save(ignore_permissions=True)
 	return doc.name
-
-
-# ---------------------------------------------------------------------------
-# Daily scheduler — ESI due reminders
-# ---------------------------------------------------------------------------
-
-
-def send_esi_due_reminders():
-	"""Daily — alert HR Managers when prior month's ESI is unfiled."""
-	window_days = int(_hr_setting("esi_filing_window_days", 15) or 15)
-	td = getdate(today())
-
-	this_month_start = get_first_day(td)
-	prior_month_start = get_first_day(add_months(this_month_start, -1))
-	prior_month_end = get_last_day(prior_month_start)
-
-	if td < add_days(prior_month_end, 1) or td > add_days(prior_month_end, window_days):
-		return
-
-	companies = frappe.get_all("Company", fields=["name"])
-	for c in companies:
-		has_slips = frappe.db.exists(
-			"Salary Slip",
-			{
-				"company": c.name,
-				"docstatus": 1,
-				"start_date": ("between", [prior_month_start, prior_month_end]),
-			},
-		)
-		if not has_slips:
-			continue
-		existing = frappe.db.exists(
-			"ESI Monthly Contribution",
-			{
-				"company": c.name,
-				"wage_month": prior_month_start,
-				"filing_status": ("!=", "Cancelled"),
-			},
-		)
-		if existing:
-			status = frappe.db.get_value("ESI Monthly Contribution", existing, "filing_status")
-			if status in ("Generated", "Filed"):
-				continue
-		_notify_esi_due(c.name, prior_month_start, prior_month_end, existing)
-
-
-def _notify_esi_due(company, wage_month_start, wage_month_end, existing_filing):
-	hr_users = frappe.get_all(
-		"Has Role",
-		filters={"role": "HR Manager", "parenttype": "User"},
-		fields=["parent"],
-		distinct=True,
-	)
-	subject = _("ESI Contribution due for {0} — Wage Month {1}").format(
-		company, formatdate(wage_month_start, "MMMM yyyy")
-	)
-	description = _(
-		"The ESI Monthly Contribution for {0} (wage month {1} to {2}) is due. "
-		"{3} Generate and upload the CSV via the ESI Monthly Contribution doctype."
-	).format(
-		company,
-		formatdate(wage_month_start),
-		formatdate(wage_month_end),
-		(
-			_("Existing draft: {0}.").format(existing_filing)
-			if existing_filing
-			else _("No filing exists yet.")
-		),
-	)
-	ref_doctype = "ESI Monthly Contribution" if existing_filing else "Company"
-	ref_name = existing_filing or company
-
-	for u in hr_users:
-		user = u.parent
-		if user in ("Administrator", "Guest"):
-			continue
-		todo_exists = frappe.db.exists(
-			"ToDo",
-			{
-				"allocated_to": user,
-				"reference_type": ref_doctype,
-				"reference_name": ref_name,
-				"description": ("like", f"%ESI due for {company} - {formatdate(wage_month_start, 'MMMM yyyy')}%"),
-				"status": "Open",
-			},
-		)
-		if todo_exists:
-			continue
-		try:
-			frappe.get_doc(
-				{
-					"doctype": "ToDo",
-					"allocated_to": user,
-					"reference_type": ref_doctype,
-					"reference_name": ref_name,
-					"description": f"ESI due for {company} - {formatdate(wage_month_start, 'MMMM yyyy')}: {description}",
-					"priority": "High",
-				}
-			).insert(ignore_permissions=True)
-		except Exception:
-			frappe.log_error(
-				title=f"ESI ToDo creation failed for {user}",
-				message=frappe.get_traceback(),
-			)
-		_pwa_notify(user, subject, description, existing_filing, company)
-
-
-def _pwa_notify(user, subject, description, existing_filing, company):
-	if not frappe.db.exists("DocType", "PWA Notification"):
-		return
-	try:
-		ref_doctype = "ESI Monthly Contribution" if existing_filing else "Company"
-		ref_name = existing_filing or company
-		frappe.get_doc(
-			{
-				"doctype": "PWA Notification",
-				"to_user": user,
-				"from_user": "Administrator",
-				"message": f"{subject}: {description}",
-				"reference_document_type": ref_doctype,
-				"reference_document_name": ref_name,
-				"category": "Compliance",
-			}
-		).insert(ignore_permissions=True)
-	except Exception:
-		frappe.log_error(
-			title=f"PWA notification failed for {user}",
-			message=frappe.get_traceback(),
-		)

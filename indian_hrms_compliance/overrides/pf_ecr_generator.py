@@ -41,34 +41,25 @@ it (1) clears existing rows, (2) loads eligible Salary Slips, (3)
 computes each row, (4) sums totals, (5) writes the .txt file, (6)
 attaches it to the parent doc, (7) flips status to Generated.
 
-A daily scheduler ``send_pf_ecr_due_reminders`` runs from hooks.py;
-when the wage month closed N days ago (N = HR
-Settings.pf_ecr_filing_window_days, default 15) and no filing exists
-for that (Company × wage_month), it ToDo's HR Managers + sends a PWA
-notification.
+Due-date reminders come from the Compliance Calendar
+(overrides/compliance_calendar.py), which links each filing to its period.
 """
 
-import csv
-import io
-import json
-from datetime import date, timedelta
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
 import frappe
 from frappe import _
 from frappe.utils import (
 	add_days,
-	add_months,
 	add_years,
 	cint,
 	flt,
-	formatdate,
 	get_first_day,
 	get_last_day,
 	getdate,
 	now,
 	nowdate,
-	today,
 )
 
 from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
@@ -99,7 +90,6 @@ HR_SETTINGS_DEFAULTS = {
 	"pf_edli_rate_pct": 0.50,
 	"pf_admin_charges_pct": 0.50,
 	"pf_admin_charges_min": 500,
-	"pf_ecr_filing_window_days": 15,
 	"pf_ecr_exclude_employees_with_no_uan": 1,
 }
 
@@ -524,7 +514,7 @@ def _attach_ecr_file(doc, txt_content):
 # ---------------------------------------------------------------------------
 
 
-def build_pf_ecr_rows(company, wage_month, settings=None, mapping=None):
+def build_pf_ecr_rows(company, wage_month, settings=None, mapping=None, skip_no_uan=True):
 	"""Compute the final per-employee PF ECR rows for a (Company x wage month)
 	straight from *submitted* Salary Slips — the same logic the ECR file is built
 	from. Shared by ``generate_pf_ecr`` (writes them into the filing) and the PF
@@ -532,6 +522,9 @@ def build_pf_ecr_rows(company, wage_month, settings=None, mapping=None):
 
 	Returns ``(rows, exceptions, stats)`` where ``stats`` carries the skip counts
 	the filing surfaces in its notes. Pure read — never writes a doc.
+
+	``skip_no_uan=False`` keeps members without a UAN, for working out what the
+	month owes rather than what can be uploaded.
 	"""
 	if mapping is None:
 		mapping = get_mapping_for_company(company)
@@ -570,7 +563,7 @@ def build_pf_ecr_rows(company, wage_month, settings=None, mapping=None):
 		# Work the EPF/EPS/EDLI figures on the month's (possibly added-up) amounts.
 		_finalise_pf_row(row, settings)
 
-		if not row["uan"]:
+		if not row["uan"] and skip_no_uan:
 			if exclude_no_uan:
 				exceptions.append(
 					f"- {row['employee']} ({row['employee_name']}): no UAN on Employee master — skipped."
@@ -762,143 +755,3 @@ def mark_pf_ecr_filed(pf_ecr_filing_name, challan_number=None):
 		doc.challan_number = challan_number
 	doc.save(ignore_permissions=True)
 	return doc.name
-
-
-# ---------------------------------------------------------------------------
-# Daily scheduler — PF ECR due reminders
-# ---------------------------------------------------------------------------
-
-
-def send_pf_ecr_due_reminders():
-	"""Daily scheduler — alert HR Managers when the prior wage month's
-	ECR is due and no filing exists.
-
-	Window: today ∈ [wage_month_end + 1, wage_month_end + pf_ecr_filing_window_days].
-	"""
-	window_days = int(_hr_setting("pf_ecr_filing_window_days", 15) or 15)
-	td = getdate(today())
-
-	# Determine the "prior wage month" — generally the month before today.
-	# Example: today = 2026-06-05 → prior wage month start = 2026-05-01,
-	# end = 2026-05-31; window = 06-01 .. 06-15.
-	this_month_start = get_first_day(td)
-	prior_month_start = get_first_day(add_months(this_month_start, -1))
-	prior_month_end = get_last_day(prior_month_start)
-
-	if td < add_days(prior_month_end, 1) or td > add_days(prior_month_end, window_days):
-		return  # Not in the reminder window
-
-	companies = frappe.get_all("Company", fields=["name"])
-	for c in companies:
-		# Only remind if this company has any PF-applicable Salary Slip in
-		# the prior month (i.e., there's something to file).
-		has_slips = frappe.db.exists(
-			"Salary Slip",
-			{
-				"company": c.name,
-				"docstatus": 1,
-				"start_date": ("between", [prior_month_start, prior_month_end]),
-			},
-		)
-		if not has_slips:
-			continue
-		# Has a filing already been raised for this period?
-		existing = frappe.db.exists(
-			"PF ECR Filing",
-			{
-				"company": c.name,
-				"wage_month": prior_month_start,
-				"filing_status": ("!=", "Cancelled"),
-			},
-		)
-		if existing:
-			# Even if exists, remind if still Draft within the window.
-			status = frappe.db.get_value("PF ECR Filing", existing, "filing_status")
-			if status in ("Generated", "Filed"):
-				continue
-
-		_notify_pf_ecr_due(c.name, prior_month_start, prior_month_end, existing)
-
-
-def _notify_pf_ecr_due(company, wage_month_start, wage_month_end, existing_filing):
-	"""Create ToDos for HR Manager users + PWA notify."""
-	hr_users = frappe.get_all(
-		"Has Role",
-		filters={"role": "HR Manager", "parenttype": "User"},
-		fields=["parent"],
-		distinct=True,
-	)
-	subject = _("PF ECR due for {0} — Wage Month {1}").format(
-		company, formatdate(wage_month_start, "MMMM yyyy")
-	)
-	description = _(
-		"The Provident Fund ECR for {0} (wage month {1} to {2}) is due. "
-		"{3} Generate and file it via the PF ECR Filing doctype."
-	).format(
-		company,
-		formatdate(wage_month_start),
-		formatdate(wage_month_end),
-		(_("Existing draft: {0}.").format(existing_filing) if existing_filing else _("No filing exists yet.")),
-	)
-	for u in hr_users:
-		user = u.parent
-		if user in ("Administrator", "Guest"):
-			continue
-		# Idempotency: skip if a ToDo for this user / company / month
-		# already exists and is Open.
-		todo_exists = frappe.db.exists(
-			"ToDo",
-			{
-				"allocated_to": user,
-				"reference_type": "PF ECR Filing" if existing_filing else "Company",
-				"reference_name": existing_filing or company,
-				"description": ("like", f"%PF ECR due for {company} - {formatdate(wage_month_start, 'MMMM yyyy')}%"),
-				"status": "Open",
-			},
-		)
-		if todo_exists:
-			continue
-		try:
-			frappe.get_doc(
-				{
-					"doctype": "ToDo",
-					"allocated_to": user,
-					"reference_type": "PF ECR Filing" if existing_filing else "Company",
-					"reference_name": existing_filing or company,
-					"description": f"PF ECR due for {company} - {formatdate(wage_month_start, 'MMMM yyyy')}: {description}",
-					"priority": "High",
-				}
-			).insert(ignore_permissions=True)
-		except Exception:
-			frappe.log_error(
-				title=f"PF ECR ToDo creation failed for {user}",
-				message=frappe.get_traceback(),
-			)
-		_pwa_notify(user, subject, description, existing_filing, company)
-
-
-def _pwa_notify(user, subject, description, existing_filing, company):
-	"""Best-effort PWA Notification insert. PWA Notification doctype
-	exists in this app; silently no-op if its schema changes."""
-	if not frappe.db.exists("DocType", "PWA Notification"):
-		return
-	try:
-		ref_doctype = "PF ECR Filing" if existing_filing else "Company"
-		ref_name = existing_filing or company
-		frappe.get_doc(
-			{
-				"doctype": "PWA Notification",
-				"to_user": user,
-				"from_user": "Administrator",
-				"message": f"{subject}: {description}",
-				"reference_document_type": ref_doctype,
-				"reference_document_name": ref_name,
-				"category": "Compliance",
-			}
-		).insert(ignore_permissions=True)
-	except Exception:
-		# PWA Notification schema may differ across forks — log and move on.
-		frappe.log_error(
-			title=f"PWA notification failed for {user}",
-			message=frappe.get_traceback(),
-		)

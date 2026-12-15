@@ -21,16 +21,10 @@ import io
 import frappe
 from frappe import _
 from frappe.utils import (
-	add_days,
-	add_months,
 	flt,
-	formatdate,
-	get_first_day,
-	get_last_day,
 	getdate,
 	now,
 	nowdate,
-	today,
 )
 
 from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
@@ -40,7 +34,6 @@ from indian_hrms_compliance.overrides._state_resolver import resolve_employee_st
 
 
 HR_SETTINGS_DEFAULTS = {
-	"pt_filing_window_days": 10,
 }
 
 
@@ -347,169 +340,3 @@ def mark_pt_return_filed(pt_return_name, challan_number=None):
 		doc.challan_number = challan_number
 	doc.save(ignore_permissions=True)
 	return doc.name
-
-
-# ---------------------------------------------------------------------------
-# Daily scheduler
-# ---------------------------------------------------------------------------
-
-
-def send_pt_return_due_reminders():
-	"""Daily — alert HR Managers when a state's PT return for the most
-	recent period is unfiled and within the reminder window after period
-	close. Monthly states → reminder fires day-of-period-end+1 .. +N.
-	Half-yearly → same, computed against the period close."""
-	window_days = int(_hr_setting("pt_filing_window_days", 10) or 10)
-	td = getdate(today())
-
-	companies = frappe.get_all("Company", fields=["name"])
-	# All states with PT applicable.
-	states = frappe.get_all(
-		"Indian State", filters={"pt_applicable": 1}, fields=["name", "pt_filing_frequency"]
-	)
-
-	for c in companies:
-		for st in states:
-			period_start, period_end = _prior_pt_period(td, st.pt_filing_frequency)
-			if not period_end:
-				continue
-			# Reminder window: period_end+1 .. period_end+window_days.
-			if td < add_days(period_end, 1) or td > add_days(period_end, window_days):
-				continue
-			# Was there at least one slip for an employee in this state for
-			# this period? (Cheap heuristic — if no slips in period for this
-			# company at all, skip.)
-			has_slips = frappe.db.exists(
-				"Salary Slip",
-				{
-					"company": c.name,
-					"docstatus": 1,
-					"start_date": ("between", [period_start, period_end]),
-				},
-			)
-			if not has_slips:
-				continue
-			# Has a return been raised + Filed?
-			existing = frappe.db.exists(
-				"Professional Tax Return",
-				{
-					"company": c.name,
-					"state": st.name,
-					"period_start": period_start,
-					"period_end": period_end,
-					"filing_status": ("!=", "Cancelled"),
-				},
-			)
-			if existing and frappe.db.get_value("Professional Tax Return", existing, "filing_status") == "Filed":
-				continue
-			_notify_pt_due(c.name, st.name, period_start, period_end, existing)
-
-
-def _prior_pt_period(today_date, frequency):
-	"""Return (period_start, period_end) for the *prior* PT filing period
-	relative to today_date. Half-yearly buckets are Apr-Sep / Oct-Mar."""
-	if not frequency:
-		return None, None
-	if frequency == "Monthly":
-		this_start = get_first_day(today_date)
-		prior_start = get_first_day(add_months(this_start, -1))
-		prior_end = get_last_day(prior_start)
-		return prior_start, prior_end
-	if frequency == "Half-yearly":
-		# Determine which half-year today is in, return the prior one.
-		m = today_date.month
-		y = today_date.year
-		if m >= 4 and m <= 9:
-			# Current half = Apr-Sep; prior = Oct(prev)-Mar(curr)
-			return getdate(f"{y - 1}-10-01"), getdate(f"{y}-03-31")
-		# Current half = Oct-Mar (straddles); prior = Apr-Sep current OR previous year
-		if m >= 10:
-			return getdate(f"{y}-04-01"), getdate(f"{y}-09-30")
-		# Jan-Mar — current half is Oct(prev)-Mar(curr); prior = Apr-Sep(prev)
-		return getdate(f"{y - 1}-04-01"), getdate(f"{y - 1}-09-30")
-	# Annual not used for PT — fallthrough.
-	return None, None
-
-
-def _notify_pt_due(company, state, period_start, period_end, existing_filing):
-	hr_users = frappe.get_all(
-		"Has Role",
-		filters={"role": "HR Manager", "parenttype": "User"},
-		fields=["parent"],
-		distinct=True,
-	)
-	subject = _("PT Return due: {0} / {1} / {2}–{3}").format(
-		company, state, formatdate(period_start), formatdate(period_end)
-	)
-	description = _(
-		"The Professional Tax return for {0} ({1}, period {2}–{3}) is due. "
-		"{4} Generate via Professional Tax Return."
-	).format(
-		company,
-		state,
-		formatdate(period_start),
-		formatdate(period_end),
-		(
-			_("Existing draft: {0}.").format(existing_filing)
-			if existing_filing
-			else _("No return raised yet.")
-		),
-	)
-	ref_dt = "Professional Tax Return" if existing_filing else "Company"
-	ref_name = existing_filing or company
-
-	for u in hr_users:
-		user = u.parent
-		if user in ("Administrator", "Guest"):
-			continue
-		todo_exists = frappe.db.exists(
-			"ToDo",
-			{
-				"allocated_to": user,
-				"reference_type": ref_dt,
-				"reference_name": ref_name,
-				"description": ("like", f"%PT due for {company}/{state}/{formatdate(period_start)}%"),
-				"status": "Open",
-			},
-		)
-		if todo_exists:
-			continue
-		try:
-			frappe.get_doc(
-				{
-					"doctype": "ToDo",
-					"allocated_to": user,
-					"reference_type": ref_dt,
-					"reference_name": ref_name,
-					"description": f"PT due for {company}/{state}/{formatdate(period_start)}–{formatdate(period_end)}: {description}",
-					"priority": "High",
-				}
-			).insert(ignore_permissions=True)
-		except Exception:
-			frappe.log_error(
-				title=f"PT ToDo creation failed for {user}",
-				message=frappe.get_traceback(),
-			)
-		_pwa_notify(user, subject, description, ref_dt, ref_name)
-
-
-def _pwa_notify(user, subject, description, ref_dt, ref_name):
-	if not frappe.db.exists("DocType", "PWA Notification"):
-		return
-	try:
-		frappe.get_doc(
-			{
-				"doctype": "PWA Notification",
-				"to_user": user,
-				"from_user": "Administrator",
-				"message": f"{subject}: {description}",
-				"reference_document_type": ref_dt,
-				"reference_document_name": ref_name,
-				"category": "Compliance",
-			}
-		).insert(ignore_permissions=True)
-	except Exception:
-		frappe.log_error(
-			title=f"PWA notification failed for {user}",
-			message=frappe.get_traceback(),
-		)

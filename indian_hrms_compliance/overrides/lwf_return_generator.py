@@ -23,16 +23,9 @@ import io
 import frappe
 from frappe import _
 from frappe.utils import (
-	add_days,
-	add_months,
 	flt,
-	formatdate,
-	get_first_day,
-	get_last_day,
-	getdate,
 	now,
 	nowdate,
-	today,
 )
 
 from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
@@ -42,7 +35,6 @@ from indian_hrms_compliance.overrides._state_resolver import resolve_employee_st
 
 
 HR_SETTINGS_DEFAULTS = {
-	"lwf_filing_window_days": 15,
 }
 
 
@@ -320,158 +312,3 @@ def mark_lwf_return_filed(lwf_return_name):
 	doc.filed_on = nowdate()
 	doc.save(ignore_permissions=True)
 	return doc.name
-
-
-# ---------------------------------------------------------------------------
-# Daily scheduler
-# ---------------------------------------------------------------------------
-
-
-def send_lwf_return_due_reminders():
-	"""Daily — alert HR Managers when a state's LWF return for the most
-	recent period is unfiled and within the reminder window."""
-	window_days = int(_hr_setting("lwf_filing_window_days", 15) or 15)
-	td = getdate(today())
-
-	companies = frappe.get_all("Company", fields=["name"])
-	states = frappe.get_all(
-		"Indian State", filters={"lwf_applicable": 1}, fields=["name", "lwf_filing_frequency"]
-	)
-
-	for c in companies:
-		for st in states:
-			period_start, period_end = _prior_lwf_period(td, st.lwf_filing_frequency)
-			if not period_end:
-				continue
-			if td < add_days(period_end, 1) or td > add_days(period_end, window_days):
-				continue
-			has_slips = frappe.db.exists(
-				"Salary Slip",
-				{
-					"company": c.name,
-					"docstatus": 1,
-					"start_date": ("between", [period_start, period_end]),
-				},
-			)
-			if not has_slips:
-				continue
-			existing = frappe.db.exists(
-				"LWF Return",
-				{
-					"company": c.name,
-					"state": st.name,
-					"period_start": period_start,
-					"period_end": period_end,
-					"filing_status": ("!=", "Cancelled"),
-				},
-			)
-			if existing and frappe.db.get_value("LWF Return", existing, "filing_status") == "Filed":
-				continue
-			_notify_lwf_due(c.name, st.name, period_start, period_end, existing)
-
-
-def _prior_lwf_period(today_date, frequency):
-	"""Return (start, end) of the *prior* LWF filing period."""
-	if not frequency:
-		return None, None
-	if frequency == "Monthly":
-		this_start = get_first_day(today_date)
-		prior_start = get_first_day(add_months(this_start, -1))
-		return prior_start, get_last_day(prior_start)
-	if frequency == "Half-yearly":
-		m = today_date.month
-		y = today_date.year
-		if m >= 7 and m <= 12:
-			# Current = Jul-Dec; prior = Jan-Jun
-			return getdate(f"{y}-01-01"), getdate(f"{y}-06-30")
-		# Current = Jan-Jun; prior = Jul-Dec of prev year
-		return getdate(f"{y - 1}-07-01"), getdate(f"{y - 1}-12-31")
-	if frequency == "Annual":
-		# Prior calendar year (most LWF Acts are calendar year).
-		y = today_date.year - 1
-		return getdate(f"{y}-01-01"), getdate(f"{y}-12-31")
-	return None, None
-
-
-def _notify_lwf_due(company, state, period_start, period_end, existing_filing):
-	hr_users = frappe.get_all(
-		"Has Role",
-		filters={"role": "HR Manager", "parenttype": "User"},
-		fields=["parent"],
-		distinct=True,
-	)
-	subject = _("LWF Return due: {0} / {1} / {2}–{3}").format(
-		company, state, formatdate(period_start), formatdate(period_end)
-	)
-	description = _(
-		"The Labour Welfare Fund return for {0} ({1}, period {2}–{3}) is due. "
-		"{4} Generate via LWF Return."
-	).format(
-		company,
-		state,
-		formatdate(period_start),
-		formatdate(period_end),
-		(
-			_("Existing draft: {0}.").format(existing_filing)
-			if existing_filing
-			else _("No return raised yet.")
-		),
-	)
-	ref_dt = "LWF Return" if existing_filing else "Company"
-	ref_name = existing_filing or company
-
-	for u in hr_users:
-		user = u.parent
-		if user in ("Administrator", "Guest"):
-			continue
-		todo_exists = frappe.db.exists(
-			"ToDo",
-			{
-				"allocated_to": user,
-				"reference_type": ref_dt,
-				"reference_name": ref_name,
-				"description": ("like", f"%LWF due for {company}/{state}/{formatdate(period_start)}%"),
-				"status": "Open",
-			},
-		)
-		if todo_exists:
-			continue
-		try:
-			frappe.get_doc(
-				{
-					"doctype": "ToDo",
-					"allocated_to": user,
-					"reference_type": ref_dt,
-					"reference_name": ref_name,
-					"description": f"LWF due for {company}/{state}/{formatdate(period_start)}–{formatdate(period_end)}: {description}",
-					"priority": "High",
-				}
-			).insert(ignore_permissions=True)
-		except Exception:
-			frappe.log_error(
-				title=f"LWF ToDo creation failed for {user}",
-				message=frappe.get_traceback(),
-			)
-		_pwa_notify(user, subject, description, ref_dt, ref_name)
-
-
-def _pwa_notify(user, subject, description, ref_dt, ref_name):
-	if not frappe.db.exists("DocType", "PWA Notification"):
-		return
-	try:
-		frappe.get_doc(
-			{
-				"doctype": "PWA Notification",
-				"to_user": user,
-				"from_user": "Administrator",
-				"message": f"{subject}: {description}",
-				"reference_document_type": ref_dt,
-				"reference_document_name": ref_name,
-				"category": "Compliance",
-			}
-		).insert(ignore_permissions=True)
-	except Exception:
-		frappe.log_error(
-			title=f"PWA notification failed for {user}",
-			message=frappe.get_traceback(),
-		)

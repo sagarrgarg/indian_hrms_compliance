@@ -38,17 +38,15 @@ from frappe import _
 from frappe.utils import (
 	add_days,
 	add_months,
-	add_years,
 	flt,
+	fmt_money,
 	formatdate,
 	get_first_day,
 	get_last_day,
 	getdate,
 	now,
-	nowdate,
 	today,
 )
-
 
 HR_SETTINGS_DEFAULTS = {
 	"compliance_calendar_upcoming_days": 7,
@@ -74,6 +72,7 @@ RETURN_TYPE_TO_FILING_DOCTYPE = {
 	"ESI Monthly": ("ESI Monthly Contribution", "wage_month"),
 	"ESI Half-Yearly": ("ESI Half Yearly Return", "fiscal_year+halfyear"),
 	"TDS Form 24Q": ("TDS Return Form 24Q", "fiscal_year+quarter"),
+	"TDS Deposit": ("TDS Challan", "period_from"),
 	"Professional Tax": ("Professional Tax Return", "period_start"),
 	"LWF": ("LWF Return", "period_start"),
 	"Form 16": ("Form 16", "fiscal_year"),
@@ -82,6 +81,20 @@ RETURN_TYPE_TO_FILING_DOCTYPE = {
 
 # Reverse: filing doctype -> return_type. Used by the doc_event.
 FILING_DOCTYPE_TO_RETURN_TYPE = {v[0]: k for k, v in RETURN_TYPE_TO_FILING_DOCTYPE.items()}
+
+# Field on each filing doctype that holds the amount paid with it.
+FILING_AMOUNT_FIELD = {
+	"PF ECR Filing": "challan_amount",
+	"ESI Monthly Contribution": "total_contribution",
+	"TDS Challan": "tds_amount",
+	"TDS Return Form 24Q": "total_tax_deducted",
+	"Professional Tax Return": "total_pt_collected",
+	"LWF Return": "total_contribution",
+}
+
+# Once a company's calendar is running, the daily job still creates a filing it
+# missed (scheduler down, definition added late) if it fell due within these days.
+BACKFILL_DAYS = 30
 
 
 # ---------------------------------------------------------------------------
@@ -178,6 +191,23 @@ def _due_date(period_start, period_end, definition):
 	return add_days(base, int(definition.due_offset_days or 0))
 
 
+def _tds_deposit_due_date(period_end):
+	"""Tax deducted from salary: by the 7th of the next month, 30 April for March."""
+	pe = getdate(period_end)
+	if pe.month == 3:
+		return date_cls(pe.year, 4, 30)
+	nxt = add_months(get_first_day(pe), 1)
+	return date_cls(nxt.year, nxt.month, 7)
+
+
+def _tds_statement_due_date(period_end):
+	"""Quarterly TDS statement: 31 July, 31 October, 31 January and 31 May."""
+	pe = getdate(period_end)
+	if pe.month == 12:
+		return date_cls(pe.year + 1, 1, 31)
+	return {6: date_cls(pe.year, 7, 31), 9: date_cls(pe.year, 10, 31), 3: date_cls(pe.year, 5, 31)}.get(pe.month)
+
+
 def _half_year_due_date(period_end):
 	"""ESI Half-Yearly statutory dues: 11 Nov (Apr-Sep) / 11 May (Oct-Mar).
 	Overrides the generic offset for accuracy."""
@@ -212,8 +242,10 @@ def _spec_for_definition(definition, fy_start_date):
 
 		fy_suffix = _cadence.fy_label(fy_start_d.year)
 		for occ in _cadence.resolve_schedule(schedule, fy_start_d.year):
+			# Labour Welfare Fund runs on the calendar year, not the fiscal year.
+			suffix = occ["period_end"].year if definition.return_type == "LWF" else fy_suffix
 			yield (
-				f"{occ['label']} {fy_suffix}",
+				f"{occ['label']} {suffix}",
 				occ["period_start"],
 				occ["period_end"],
 				occ["due_date"],
@@ -225,11 +257,18 @@ def _spec_for_definition(definition, fy_start_date):
 	if frequency == "Monthly":
 		for (ms, me) in _months_between(fy_start_d, fy_end_d):
 			label = ms.strftime("%b %Y")
-			yield (label, ms, me, _due_date(ms, me, definition))
+			if definition.return_type == "TDS Deposit":
+				due = _tds_deposit_due_date(me)
+			else:
+				due = _due_date(ms, me, definition)
+			yield (label, ms, me, due)
 
 	elif frequency == "Quarterly":
 		for label, qs, qe in _quarters_for_fy(fy_start_d):
-			yield (label, qs, qe, _due_date(qs, qe, definition))
+			due = None
+			if definition.return_type in ("TDS Form 24Q", "TDS Form 138"):
+				due = _tds_statement_due_date(qe)
+			yield (label, qs, qe, due or _due_date(qs, qe, definition))
 
 	elif frequency == "Half-yearly":
 		for label, hs, he in _half_years_for_fy(fy_start_d):
@@ -333,6 +372,8 @@ def _detect_existing_filing_for(return_type, company, state, period_start, perio
 		# first-of-period). PF ECR uses wage_month which is the first day of
 		# the wage month -> matches period_start.
 		filters = {"company": company, period_field: period_start}
+		if dt == "TDS Challan":
+			filters[period_field] = ("between", [period_start, period_end])
 		if state and frappe.get_meta(dt).get_field("state"):
 			filters["state"] = state
 		hits = frappe.get_all(
@@ -358,6 +399,8 @@ def _filing_status_for_underlying(dt, name):
 			return "In Progress"
 		if val == "Cancelled":
 			return "Pending"
+	if dt == "TDS Challan":
+		return "Filed" if frappe.db.get_value(dt, name, "status") == "Deposited" else "In Progress"
 	# Form 16 uses docstatus.
 	if dt == "Form 16":
 		docstatus = frappe.db.get_value(dt, name, "docstatus")
@@ -379,16 +422,19 @@ def _filed_on_for_underlying(dt, name):
 	meta = frappe.get_meta(dt)
 	if meta.get_field("filed_on"):
 		return frappe.db.get_value(dt, name, "filed_on")
+	if dt == "TDS Challan":
+		return frappe.db.get_value(dt, name, "challan_date")
 	# Form 16 — use modified date.
 	return None
 
 
 @frappe.whitelist()
-def populate_compliance_filings_for_period(company, from_date, to_date):
+def populate_compliance_filings_for_period(company, from_date, to_date, due_on_or_after=None):
 	"""Generate Compliance Filing rows for every Compliance Return Definition
 	belonging to `company` that's active in [from_date, to_date].
 
-	Idempotent: skips periods that already have a row. Returns counts."""
+	Idempotent: skips periods that already have a row. Returns counts.
+	``due_on_or_after`` leaves out periods that fell due before that date."""
 	frappe.has_permission("Compliance Filing", "create", throw=True)
 	from_d = getdate(from_date)
 	to_d = getdate(to_date)
@@ -475,6 +521,11 @@ def populate_compliance_filings_for_period(company, from_date, to_date):
 					continue
 				if et and ps > et:
 					continue
+				if due_on_or_after and getdate(due) < getdate(due_on_or_after):
+					continue
+				if d.state:
+					# Two states can share a period; the label is part of the name.
+					label = f"{label} {d.state}"
 
 				existing_cf = _existing_compliance_filing_name(
 					d.company, d.return_type, d.state, ps, pe
@@ -601,6 +652,11 @@ def auto_link_filing_on_save(doc, method=None):
 			return
 		period_start = get_first_day(field)
 		period_end = get_last_day(period_start)
+	elif doc.doctype == "TDS Challan":
+		if not doc.get("period_from"):
+			return
+		period_start = get_first_day(doc.period_from)
+		period_end = get_last_day(period_start)
 	elif doc.doctype == "TDS Return Form 24Q":
 		# fiscal_year + quarter -> derive period_start / period_end.
 		fy = doc.get("fiscal_year")
@@ -689,15 +745,10 @@ def auto_link_filing_on_save(doc, method=None):
 		# Try a looser match — period contains period_start (helpful when the
 		# CF was generated with slightly different period_end like '30' vs
 		# '31' due to month length quirks).
-		looser = frappe.db.exists(
-			"Compliance Filing",
-			{
-				"company": doc.company,
-				"return_type": return_type,
-				"period_start": period_start,
-			},
-		)
-		cf_name = looser
+		looser = {"company": doc.company, "return_type": return_type, "period_start": period_start}
+		if state:
+			looser["state"] = state
+		cf_name = frappe.db.exists("Compliance Filing", looser)
 
 	if not cf_name:
 		return
@@ -713,11 +764,7 @@ def auto_link_filing_on_save(doc, method=None):
 		if filed_on:
 			cf.filed_on = filed_on
 		# Capture amount_filed FIRST so penalty calc has the correct base.
-		amt_field = (
-			"challan_amount"
-			if frappe.get_meta(doc.doctype).get_field("challan_amount")
-			else None
-		)
+		amt_field = FILING_AMOUNT_FIELD.get(doc.doctype)
 		if amt_field:
 			amt = doc.get(amt_field)
 			if amt:
@@ -752,70 +799,59 @@ def auto_link_filing_on_save(doc, method=None):
 # ---------------------------------------------------------------------------
 
 
-def _compute_penalty(compliance_filing, definition=None):
-	"""Returns (amount, basis_description). Reads the CRD if not supplied.
+def _compute_penalty(compliance_filing, definition=None, as_on=None):
+	"""Returns (amount, basis_description): what being late costs.
 
-	Defaults applied when the CRD is missing or unconfigured:
-	  PF ECR / ESI: 12% p.a. on amount_filed
-	  TDS 24Q: Rs 200/day capped at amount_filed
-	  PT / LWF: penalty_rate_pct from CRD (default 0)
+	PF, ESI and TDS follow the statute (``statutory_dues.late_cost``): interest,
+	damages and late fee on the amount, from the due date to the day it was paid,
+	or to ``as_on`` while it is still unpaid. Professional Tax and LWF vary by
+	state, so they use the yearly rate on the Compliance Return Definition.
 	"""
+	from indian_hrms_compliance.overrides import statutory_dues
+
 	cf = compliance_filing
-	days = int(cf.days_late or 0)
+	if not cf.due_date:
+		return (0, "")
+	paid_on = cf.filed_on or as_on or add_days(cf.due_date, int(cf.days_late or 0))
+	days = (getdate(paid_on) - getdate(cf.due_date)).days
 	if days <= 0:
 		return (0, "")
 
-	# Find CRD if not passed.
+	if cf.return_type in ("PF ECR", "ESI Monthly", "TDS Deposit", "TDS Form 24Q", "TDS Form 138"):
+		admin_charges = 0
+		if cf.return_type == "PF ECR":
+			# The late-return fee stops at the month's administrative charges.
+			if cf.linked_filing_doctype == "PF ECR Filing" and cf.linked_filing_name:
+				admin_charges = flt(
+					frappe.db.get_value("PF ECR Filing", cf.linked_filing_name, "total_admin_charges")
+				)
+			if not admin_charges:
+				totals = statutory_dues.pf_totals(cf.company, cf.period_start)
+				admin_charges = totals["admin_charges"] if totals else 0
+		cost = statutory_dues.late_cost(
+			cf.return_type, cf.amount_filed, cf.due_date, paid_on, cf.period_end, admin_charges
+		)
+		return (cost["total"], cost["basis"])
+
 	if not definition:
-		filters = {
-			"company": cf.company,
-			"return_type": cf.return_type,
-			"applicable": 1,
-		}
+		filters = {"company": cf.company, "return_type": cf.return_type, "applicable": 1}
 		if cf.state:
 			filters["state"] = cf.state
 		crd_name = frappe.db.exists("Compliance Return Definition", filters)
 		definition = frappe.get_doc("Compliance Return Definition", crd_name) if crd_name else None
-
 	rate_pa = flt(definition.penalty_rate_pct) if definition else 0
-	per_day = flt(definition.penalty_per_day) if definition else 0
 	basis_desc = (definition.penalty_basis_description if definition else "") or ""
 
-	amount = 0
-	basis = ""
-
-	if cf.return_type in ("PF ECR", "ESI Monthly", "ESI Half-Yearly"):
-		# Interest on amount_filed at penalty_rate_pct p.a. (default 12).
-		eff_rate = rate_pa or 12.0
+	if cf.return_type in ("Professional Tax", "LWF"):
 		base = flt(cf.amount_filed)
-		amount = round(base * (eff_rate / 100.0) * (days / 365.0), 2)
-		basis = f"{cf.return_type}: {eff_rate}% p.a. interest on Rs {int(base):,} for {days} day(s)."
-	elif cf.return_type == "TDS Form 24Q":
-		fee_per_day = per_day or 200
-		raw = flt(fee_per_day) * days
-		cap = flt(cf.amount_filed)
-		amount = min(raw, cap) if cap else raw
-		basis = f"S.234E: Rs {int(fee_per_day)}/day x {days} day(s) = Rs {int(raw):,} (capped at TDS amount Rs {int(cap):,})."
-	elif cf.return_type in ("Professional Tax", "LWF"):
-		eff_rate = rate_pa or 0
-		base = flt(cf.amount_filed)
-		amount = round(base * (eff_rate / 100.0) * (days / 365.0), 2) if eff_rate else 0
-		basis = (
-			f"{cf.return_type}: {eff_rate}% p.a. on Rs {int(base):,} for {days} day(s)."
-			if eff_rate
-			else "State-specific — configure penalty_rate_pct on the CRD."
-		)
-	elif cf.return_type == "POSH Annual Report":
-		# Sec 26 — up to Rs 50,000. Use flat default.
-		amount = 50000
-		basis = "POSH Sec 26: penalty up to Rs 50,000 for non-filing."
-	else:
-		if basis_desc:
-			basis = basis_desc
-		else:
-			basis = f"No automatic penalty rule for {cf.return_type}; configure CRD."
-
-	return (amount, basis)
+		if not rate_pa:
+			return (0, basis_desc or "Depends on the state: set the yearly rate on the Compliance Return Definition.")
+		amount = round(base * (rate_pa / 100.0) * (days / 365.0), 2)
+		return (amount, f"{cf.return_type}: {rate_pa:g}% a year on {int(base):,} for {days} day(s).")
+	if cf.return_type == "POSH Annual Report":
+		# A ceiling set by the Act, not an amount that builds up: say so, charge nothing.
+		return (0, "POSH Act s.26: a penalty of up to Rs 50,000 for not filing.")
+	return (0, basis_desc or f"No automatic penalty rule for {cf.return_type}; set one on the Compliance Return Definition.")
 
 
 # ---------------------------------------------------------------------------
@@ -834,7 +870,7 @@ SEED_DEFINITIONS = [
 		"due_offset_from": "Period End",
 		"linked_filing_doctype": "PF ECR Filing",
 		"penalty_rate_pct": 12,
-		"penalty_basis_description": "EPFO: 12% p.a. interest on outstanding + 5-25% damages based on delay.",
+		"penalty_basis_description": "Interest 12% a year plus damages of 0.25% to 1% of the arrears a month; late return 500 a day up to the month's administrative charges.",
 	},
 	{
 		"return_type": "ESI Monthly",
@@ -843,7 +879,7 @@ SEED_DEFINITIONS = [
 		"due_offset_from": "Period End",
 		"linked_filing_doctype": "ESI Monthly Contribution",
 		"penalty_rate_pct": 12,
-		"penalty_basis_description": "ESIC: 12% p.a. interest + damages similar to EPFO.",
+		"penalty_basis_description": "Interest 12% a year plus damages of 1% of the arrears a month, up to the contribution.",
 	},
 	{
 		"return_type": "ESI Half-Yearly",
@@ -852,6 +888,14 @@ SEED_DEFINITIONS = [
 		"due_offset_from": "Period End",
 		"linked_filing_doctype": "ESI Half Yearly Return",
 		"penalty_rate_pct": 12,
+	},
+	{
+		"return_type": "TDS Deposit",
+		"frequency": "Monthly",
+		"due_offset_days": 7,  # the 7th of the next month; 30 April for March (see _tds_deposit_due_date)
+		"due_offset_from": "Period End",
+		"linked_filing_doctype": "TDS Challan",
+		"penalty_basis_description": "Interest 1.5% for every month or part of a month from the month of deduction.",
 	},
 	{
 		"return_type": "TDS Form 24Q",
@@ -878,6 +922,28 @@ SEED_DEFINITIONS = [
 		"penalty_basis_description": "POSH Sec 26: up to Rs 50,000.",
 	},
 ]
+
+
+# Labour Welfare Fund payment dates by state (Indian State code). Listed only where
+# the state Act was read: Haryana pays the year's contributions before 31 December
+# (Punjab Labour Welfare Fund Act 1965, s.9A as amended for Haryana in 2021); Delhi
+# pays each half-year's before 15 July and 15 January (Bombay Labour Welfare Fund
+# Act 1953 as extended to Delhi, s.6BB).
+LWF_SCHEDULES = {
+	"HR": {
+		"frequency": "Annual",
+		"note": "The year's employee and employer contributions are payable before 31 December.",
+		"rows": [("Jan-Dec", "January", 0, "December", 0, "December", 30, 0)],
+	},
+	"DL": {
+		"frequency": "Half-yearly",
+		"note": "Each half-year's contributions are payable before 15 July and 15 January.",
+		"rows": [
+			("Jan-Jun", "January", 0, "June", 0, "July", 14, 0),
+			("Jul-Dec", "July", 0, "December", 0, "January", 14, 1),
+		],
+	},
+}
 
 
 def seed_compliance_return_definitions(doc=None, method=None, company_name=None):
@@ -924,47 +990,292 @@ def seed_compliance_return_definitions(doc=None, method=None, company_name=None)
 			)
 
 
+def ensure_compliance_calendar():
+	"""Daily, before the reminders: every company that runs payroll has its
+	definitions and the filings of the periods now open, with nothing to press.
+
+	The calendar starts from today: what fell due before a company's first filing
+	was handled outside it, and nobody recorded when. Once it is running, a period
+	the daily job missed is still picked up for BACKFILL_DAYS, but never one that
+	fell due before the earliest filing already on the calendar.
+	"""
+	td = getdate(today())
+	companies = frappe.get_all(
+		"Salary Slip",
+		filters={"docstatus": 1, "start_date": (">=", add_months(td, -12))},
+		pluck="company",
+		distinct=True,
+	)
+	for company in companies:
+		try:
+			first_due = frappe.db.get_value(
+				"Compliance Filing", {"company": company}, "due_date", order_by="due_date asc"
+			)
+			floor = max(add_days(td, -BACKFILL_DAYS), getdate(first_due)) if first_due else td
+			seed_compliance_return_definitions(company_name=company)
+			_seed_missing_definitions(company, td)
+			populate_compliance_filings_for_period(
+				company, _get_fy_start_for(add_months(td, -3)), td, due_on_or_after=floor
+			)
+		except Exception:
+			frappe.log_error(
+				title=f"Compliance calendar could not be prepared for {company}",
+				message=frappe.get_traceback(),
+			)
+
+
+def _seed_missing_definitions(company, td):
+	"""Definitions added after a company was first seeded: the monthly TDS deposit,
+	and Professional Tax / Labour Welfare Fund for each state the company pays
+	people in (the state must levy it, per the Indian State master)."""
+	from indian_hrms_compliance.overrides.statutory_dues import employees_by_state
+
+	fy_anchor = _get_fy_start_for(td)
+
+	def add(spec):
+		frappe.get_doc(
+			{
+				"doctype": "Compliance Return Definition",
+				"company": company,
+				"applicable": 1,
+				"effective_from": fy_anchor,
+				**spec,
+			}
+		).insert(ignore_permissions=True)
+
+	def missing(return_type, state=None):
+		filters = {"company": company, "return_type": return_type}
+		if state:
+			filters["state"] = state
+		return not frappe.db.exists("Compliance Return Definition", filters)
+
+	if missing("TDS Deposit"):
+		add(next(d for d in SEED_DEFINITIONS if d["return_type"] == "TDS Deposit"))
+
+	for state in employees_by_state(company, add_months(td, -3), td):
+		if not state or not frappe.db.exists("Indian State", state):
+			continue
+		levies = frappe.db.get_value(
+			"Indian State",
+			state,
+			["pt_applicable", "pt_filing_frequency", "lwf_applicable", "lwf_filing_frequency"],
+			as_dict=True,
+		)
+		if levies.pt_applicable and missing("Professional Tax", state):
+			add(
+				{
+					"return_type": "Professional Tax",
+					"state": state,
+					"frequency": levies.pt_filing_frequency or "Monthly",
+					"due_offset_days": 10,
+					"due_offset_from": "Period End",
+					"linked_filing_doctype": "Professional Tax Return",
+					"notes": "The due date is a default. Check the state's rule and correct it here.",
+				}
+			)
+		if levies.lwf_applicable and missing("LWF", state):
+			schedule = LWF_SCHEDULES.get(state)
+			spec = {
+				"return_type": "LWF",
+				"state": state,
+				"frequency": levies.lwf_filing_frequency or "Annual",
+				"due_offset_days": 15,
+				"due_offset_from": "Period End",
+				"linked_filing_doctype": "LWF Return",
+				"notes": "The due date is a default. Check the state's rule and correct it here.",
+			}
+			if schedule:
+				keys = (
+					"occurrence_label",
+					"period_start_month",
+					"period_start_year_index",
+					"period_end_month",
+					"period_end_year_index",
+					"due_month",
+					"due_day",
+					"due_year_index",
+				)
+				spec.update(
+					frequency=schedule["frequency"],
+					effective_from=date_cls(fy_anchor.year, 1, 1),
+					use_cadence_schedule=1,
+					notes=schedule["note"],
+					cadence_schedule=[dict(zip(keys, row, strict=True), active=1) for row in schedule["rows"]],
+				)
+			add(spec)
+
+
+def refresh_statutory_dues():
+	"""Daily, before the reminders: put the amount on every open filing whose period
+	has started, close the payments payroll shows nothing for, and work out what an
+	overdue one has cost so far."""
+	from indian_hrms_compliance.overrides import statutory_dues
+
+	td = getdate(today())
+	rows = frappe.get_all(
+		"Compliance Filing",
+		filters={"filing_status": ("in", ["Pending", "In Progress"]), "period_start": ("<=", td)},
+		fields=[
+			"name",
+			"company",
+			"return_type",
+			"state",
+			"period_start",
+			"period_end",
+			"due_date",
+			"amount_filed",
+			"days_late",
+			"penalty_amount",
+			"linked_filing_doctype",
+			"linked_filing_name",
+			"notes",
+		],
+	)
+	for row in rows:
+		try:
+			values = {}
+			amount = flt(row.amount_filed)
+			due, has_payroll = _amount_due(row)
+			if due is not None:
+				nothing_to_pay = (
+					row.return_type in statutory_dues.PAYMENT_RETURN_TYPES
+					and not row.linked_filing_name
+					and has_payroll
+					and not due
+					and getdate(row.period_end) < td
+				)
+				if nothing_to_pay:
+					values["filing_status"] = "Not Applicable"
+					if not row.notes:
+						values["notes"] = "Nothing deducted for this in the period's payroll."
+				elif has_payroll and flt(due) != amount:
+					# With no payroll for the period, an amount typed by hand stays.
+					values["amount_filed"] = amount = flt(due)
+			if "filing_status" not in values and getdate(row.due_date) < td:
+				row.amount_filed = amount
+				row.filed_on = None
+				penalty, basis = _compute_penalty(row, as_on=td)
+				days_late = (td - getdate(row.due_date)).days
+				if days_late != int(row.days_late or 0) or flt(penalty) != flt(row.penalty_amount):
+					values.update(
+						days_late=days_late,
+						penalty_amount=penalty,
+						penalty_basis=("So far. " + basis) if basis else "",
+					)
+			if values:
+				frappe.db.set_value("Compliance Filing", row.name, values, update_modified=False)
+				if values.get("filing_status"):
+					close_filing_todos(row.name)
+		except Exception:
+			frappe.log_error(
+				title=f"Statutory dues could not be worked out for {row.name}",
+				message=frappe.get_traceback(),
+			)
+
+
+def _amount_due(row):
+	"""``(amount, has_payroll)`` for an open filing: the linked filing's own figure
+	when it has one, otherwise what the period's payroll shows. ``amount`` is None
+	for a return that carries no amount."""
+	from indian_hrms_compliance.overrides import statutory_dues
+
+	field = FILING_AMOUNT_FIELD.get(row.linked_filing_doctype) if row.linked_filing_name else None
+	if field:
+		linked = flt(frappe.db.get_value(row.linked_filing_doctype, row.linked_filing_name, field))
+		if linked:
+			return linked, True
+	return statutory_dues.payroll_dues(
+		row.return_type, row.company, row.period_start, row.period_end, row.state
+	)
+
+
+def close_filing_todos(compliance_filing):
+	"""Nothing is left to do on a filing that is filed, waived or not applicable."""
+	for todo in frappe.get_all(
+		"ToDo",
+		filters={"reference_type": "Compliance Filing", "reference_name": compliance_filing, "status": "Open"},
+		pluck="name",
+	):
+		frappe.db.set_value("ToDo", todo, "status", "Closed")
+
+
+def _reminder_stage(days_to_due, upcoming_days=7):
+	"""A number that goes up each time a filing reaches a point worth a reminder:
+	entering the window, 3 days and 1 day before, the due day, then 1, 2, 3, 7, 14
+	and 21 days late and every 30 days after that. A filing is announced once per
+	stage, not every day."""
+	if days_to_due > upcoming_days:
+		return 0
+	if days_to_due > 3:
+		return 1
+	if days_to_due > 1:
+		return 2
+	if days_to_due == 1:
+		return 3
+	if days_to_due == 0:
+		return 4
+	late = -days_to_due
+	for stage, last_day in enumerate((1, 2, 6, 13, 20, 29), start=5):
+		if late <= last_day:
+			return stage
+	return 10 + late // 30
+
+
 # ---------------------------------------------------------------------------
 # Unified daily reminder scheduler
 # ---------------------------------------------------------------------------
 
 
 def send_compliance_calendar_reminders():
-	"""Daily scheduler. Walks every Pending / In Progress Compliance Filing:
+	"""Daily scheduler. Prepares the calendar, then for every Pending / In Progress
+	Compliance Filing due within the upcoming window (or already past due):
 
-	  - due in <= upcoming_days days -> Upcoming (PWA + ToDo to responsible)
-	  - due today -> Due Today (PWA + email)
-	  - past due -> Overdue (PWA + email; escalate to HR Manager if past
-	    due + escalation_days)
+	  - Upcoming: at 7, 3 and 1 day(s) before the due date
+	  - Due Today
+	  - Overdue: 1, 2, 3, 7, 14 and 21 days late, then every 30 days
 
-	Stamps last_reminder_sent_on (date-based, NULL-safe).
-	Logs each reminder to Compliance Filing Reminder Log.
-	HR digest summarises per Company.
+	One reminder per stage (see ``_reminder_stage``); a day the scheduler missed is
+	caught up on the next run. Each goes to the responsible person, or to the HR
+	role when nobody is named, and is logged in Compliance Filing Reminder Log. On a
+	day any reminder went out, HR also gets one digest of everything still open.
 	"""
+	ensure_compliance_calendar()
+	refresh_statutory_dues()
+
 	upcoming_days = int(_hr_setting("compliance_calendar_upcoming_days", 7) or 7)
 	escalation_days = int(_hr_setting("compliance_calendar_escalation_days_after_due", 3) or 3)
+	digest = int(_hr_setting("send_compliance_calendar_daily_digest", 1) or 0)
 
 	td = getdate(today())
-	cutoff = add_days(td, upcoming_days)
-
-	# Use raw SQL for NULL-safe filtering on last_reminder_sent_on.
-	rows = frappe.db.sql(
-		"""
-		SELECT name, company, return_type, period_label, due_date,
-		       filing_status, responsible_person, escalated, state,
-		       last_reminder_sent_on
-		  FROM `tabCompliance Filing`
-		 WHERE filing_status IN ('Pending', 'In Progress')
-		   AND due_date <= %s
-		   AND (last_reminder_sent_on IS NULL OR last_reminder_sent_on != %s)
-		""",
-		(cutoff, td),
-		as_dict=True,
+	rows = frappe.get_all(
+		"Compliance Filing",
+		filters={
+			"filing_status": ("in", ["Pending", "In Progress"]),
+			"due_date": ("<=", add_days(td, upcoming_days)),
+		},
+		fields=[
+			"name",
+			"company",
+			"return_type",
+			"period_label",
+			"period_start",
+			"period_end",
+			"due_date",
+			"filing_status",
+			"responsible_person",
+			"escalated",
+			"state",
+			"last_reminder_sent_on",
+			"amount_filed",
+			"days_late",
+			"penalty_amount",
+			"linked_filing_name",
+		],
+		order_by="due_date asc",
 	)
-	if not rows:
-		return
 
 	digest_per_company = defaultdict(list)
+	reminded = 0
 	for r in rows:
 		due = getdate(r.due_date)
 		if due < td:
@@ -973,9 +1284,16 @@ def send_compliance_calendar_reminders():
 			reminder_type = "Due Today"
 		else:
 			reminder_type = "Upcoming"
-
-		_notify_compliance_filing(r, reminder_type)
 		digest_per_company[r.company].append({**dict(r), "reminder_type": reminder_type})
+
+		stage = _reminder_stage((due - td).days, upcoming_days)
+		if r.last_reminder_sent_on:
+			last_stage = _reminder_stage((due - getdate(r.last_reminder_sent_on)).days, upcoming_days)
+			if last_stage >= stage:
+				continue
+
+		_notify_compliance_filing(r, reminder_type, email_unassigned=not digest)
+		reminded += 1
 
 		# Escalation: past due + escalation_days, not yet escalated.
 		if reminder_type == "Overdue" and (td - due).days >= escalation_days and not int(
@@ -983,7 +1301,6 @@ def send_compliance_calendar_reminders():
 		):
 			_escalate_compliance_filing(r)
 
-		# Stamp last_reminder_sent_on.
 		frappe.db.set_value(
 			"Compliance Filing",
 			r.name,
@@ -992,36 +1309,74 @@ def send_compliance_calendar_reminders():
 			update_modified=False,
 		)
 
-	# HR digest.
-	if int(_hr_setting("send_compliance_calendar_daily_digest", 1) or 0):
+	if reminded and digest:
 		_send_hr_compliance_digest(digest_per_company, td)
 
 
-def _notify_compliance_filing(row, reminder_type):
-	"""Per-Compliance-Filing notifications: PWA + ToDo or email per type."""
-	user = row.responsible_person
-	channels_attempted = []
-	if user and user not in ("Administrator", "Guest"):
-		# PWA notification.
-		ok = _safe_pwa_notification(
-			to_user=user,
-			message=f"[{reminder_type}] {row.return_type} ({row.period_label}) for {row.company} — due {formatdate(row.due_date)}.",
-			ref_type="Compliance Filing",
-			ref_name=row.name,
+def _hr_role_users():
+	role = _hr_setting("compliance_calendar_digest_recipients_role", "HR Manager") or "HR Manager"
+	users = frappe.get_all("Has Role", filters={"role": role, "parenttype": "User"}, pluck="parent", distinct=True)
+	enabled = set(frappe.get_all("User", filters={"enabled": 1, "name": ("in", users or [""])}, pluck="name"))
+	return [u for u in users if u in enabled and u not in ("Administrator", "Guest")]
+
+
+def _money(value):
+	return fmt_money(value, precision=0, currency="INR")
+
+
+def _reminder_text(row, reminder_type):
+	"""One line that says what is due, how much, when, and what being late has cost."""
+	from indian_hrms_compliance.overrides import statutory_dues
+
+	text = f"[{reminder_type}] {row.return_type} ({row.period_label}) for {row.company}"
+	if flt(row.get("amount_filed")):
+		text += f": {_money(row.amount_filed)}"
+		if row.get("period_end") and getdate(row.period_end) >= getdate(today()):
+			text += " in payroll so far"
+	text += f", due {formatdate(row.due_date)}."
+	if (
+		not flt(row.get("amount_filed"))
+		and not row.get("linked_filing_name")
+		and row.return_type in statutory_dues.PAYMENT_RETURN_TYPES
+		and not frappe.db.exists(
+			"Salary Slip",
+			{
+				"company": row.company,
+				"docstatus": 1,
+				"start_date": ("between", [row.period_start, row.period_end]),
+			},
 		)
+	):
+		text += " Payroll for the period is not submitted yet, so the amount is not known."
+	if reminder_type == "Overdue":
+		text += f" Late by {int(row.get('days_late') or 0)} day(s)."
+		if flt(row.get("penalty_amount")):
+			text += f" Interest, damages and fees so far: about {_money(row.penalty_amount)}."
+		text += " If it is already paid, mark it Filed with the payment date."
+	return text
+
+
+def _notify_compliance_filing(row, reminder_type, email_unassigned=False):
+	"""One reminder for one filing. A named responsible person gets a notification,
+	a ToDo while it is upcoming and an email when it is due or overdue. When nobody
+	is named, the HR role gets the notification; their email is the daily digest,
+	unless the digest is switched off (``email_unassigned``)."""
+	named = bool(row.responsible_person and row.responsible_person not in ("Administrator", "Guest"))
+	users = [row.responsible_person] if named else _hr_role_users()
+	text = _reminder_text(row, reminder_type)
+	channels_attempted = []
+	for user in users:
+		ok = _safe_pwa_notification(to_user=user, message=text, ref_type="Compliance Filing", ref_name=row.name)
 		channels_attempted.append(("PWA Notification", user, ok))
 
-		if reminder_type in ("Due Today", "Overdue"):
-			# Email
+		if reminder_type in ("Due Today", "Overdue") and (named or email_unassigned):
 			try:
 				frappe.sendmail(
 					recipients=[user],
 					subject=f"[Compliance] {reminder_type}: {row.return_type} for {row.company}",
 					message=(
-						f"<p>{row.return_type} filing for <b>{row.company}</b> "
-						f"({row.period_label}) is <b>{reminder_type}</b>.</p>"
-						f"<p>Due: {formatdate(row.due_date)}<br>"
-						f"<a href='/app/compliance-filing/{row.name}'>Open Compliance Filing</a></p>"
+						f"<p>{frappe.utils.escape_html(text)}</p>"
+						f"<p><a href='/app/compliance-filing/{row.name}'>Open Compliance Filing</a></p>"
 					),
 					now=False,
 				)
@@ -1033,24 +1388,15 @@ def _notify_compliance_filing(row, reminder_type):
 					message=frappe.get_traceback(),
 				)
 
-		if reminder_type == "Upcoming":
-			# ToDo (only Upcoming -> avoid duplicates; Due Today already in email).
+		if reminder_type == "Upcoming" and named:
 			_upsert_compliance_todo(row, user)
 			channels_attempted.append(("ToDo", user, True))
 
-	# Always log each attempt, even when there's no responsible person — so
-	# HR can see we tried.
 	if not channels_attempted:
-		_log_reminder(row.name, reminder_type, "PWA Notification", "(unassigned)", "No responsible_person set.")
+		_log_reminder(row.name, reminder_type, "PWA Notification", "(unassigned)", "Nobody to notify.")
 	else:
 		for ch, recipient, ok in channels_attempted:
-			_log_reminder(
-				row.name,
-				reminder_type,
-				ch,
-				recipient,
-				"OK" if ok else "FAILED",
-			)
+			_log_reminder(row.name, reminder_type, ch, recipient, "OK" if ok else "FAILED")
 
 
 def _upsert_compliance_todo(row, user):
@@ -1088,15 +1434,9 @@ def _upsert_compliance_todo(row, user):
 
 
 def _escalate_compliance_filing(row):
-	"""Escalation -> notify all HR Manager role holders + flag escalated=1."""
-	role = _hr_setting("compliance_calendar_digest_recipients_role", "HR Manager") or "HR Manager"
-	hr_users = frappe.get_all(
-		"Has Role",
-		filters={"role": role, "parenttype": "User"},
-		pluck="parent",
-		distinct=True,
-	)
-	hr_users = [u for u in hr_users if u and u not in ("Administrator", "Guest")]
+	"""Escalation -> notify the HR role + flag escalated=1. When nobody is named on
+	the filing the HR role already had every reminder, so only the flag is set."""
+	hr_users = _hr_role_users() if row.responsible_person else []
 	for u in hr_users:
 		_safe_pwa_notification(
 			to_user=u,
@@ -1112,14 +1452,7 @@ def _escalate_compliance_filing(row):
 
 
 def _send_hr_compliance_digest(per_company, today_d):
-	role = _hr_setting("compliance_calendar_digest_recipients_role", "HR Manager") or "HR Manager"
-	hr_users = frappe.get_all(
-		"Has Role",
-		filters={"role": role, "parenttype": "User"},
-		pluck="parent",
-		distinct=True,
-	)
-	hr_users = [u for u in hr_users if u and u not in ("Administrator", "Guest")]
+	hr_users = _hr_role_users()
 	if not hr_users:
 		return
 
@@ -1131,8 +1464,8 @@ def _send_hr_compliance_digest(per_company, today_d):
 		sections.append(
 			"<table border='1' cellpadding='6' cellspacing='0' "
 			"style='border-collapse:collapse;font-size:13px'>"
-			"<tr><th>Return</th><th>Period</th><th>Due</th><th>Status</th>"
-			"<th>Reminder</th></tr>"
+			"<tr><th>Return</th><th>Period</th><th>Amount</th><th>Due</th><th>Status</th>"
+			"<th>Reminder</th><th>Late cost so far</th></tr>"
 		)
 		for it in sorted(items, key=lambda a: a["due_date"]):
 			color = (
@@ -1144,9 +1477,11 @@ def _send_hr_compliance_digest(per_company, today_d):
 				"<tr>"
 				f"<td>{frappe.utils.escape_html(it['return_type'])}</td>"
 				f"<td>{frappe.utils.escape_html(it['period_label'] or '')}</td>"
+				f"<td style='text-align:right'>{_money(it['amount_filed']) if flt(it.get('amount_filed')) else ''}</td>"
 				f"<td>{formatdate(it['due_date'])}</td>"
 				f"<td>{frappe.utils.escape_html(it['filing_status'])}</td>"
 				f"<td style='color:{color}'><strong>{it['reminder_type']}</strong></td>"
+				f"<td style='text-align:right'>{_money(it['penalty_amount']) if flt(it.get('penalty_amount')) else ''}</td>"
 				"</tr>"
 			)
 		sections.append("</table>")

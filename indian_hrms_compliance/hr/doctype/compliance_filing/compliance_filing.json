@@ -55,7 +55,7 @@
    "fieldname": "return_type",
    "fieldtype": "Select",
    "label": "Return Type",
-   "options": "PF ECR\nESI Monthly\nESI Half-Yearly\nTDS Form 24Q\nTDS Form 138\nForm 16\nProfessional Tax\nLWF\nBonus Form D\nPOSH Annual Report\nS&E Annual Return\nOther",
+   "options": "PF ECR\nESI Monthly\nESI Half-Yearly\nTDS Deposit\nTDS Form 24Q\nTDS Form 138\nForm 16\nProfessional Tax\nLWF\nBonus Form D\nPOSH Annual Report\nS&E Annual Return\nOther",
    "reqd": 1,
    "in_list_view": 1,
    "in_standard_filter": 1
@@ -84,7 +84,7 @@
    "fieldtype": "Date",
    "label": "Period Start",
    "reqd": 1,
-   "in_list_view": 1
+   "in_list_view": 0
   },
   {
    "fieldname": "period_end",
@@ -127,7 +127,7 @@
    "fieldtype": "Dynamic Link",
    "options": "linked_filing_doctype",
    "label": "Linked Filing",
-   "in_list_view": 1
+   "in_list_view": 0
   },
   {
    "fieldname": "filed_on",
@@ -147,40 +147,44 @@
   {
    "fieldname": "amount_filed",
    "fieldtype": "Currency",
-   "label": "Amount Filed",
-   "description": "Challan or tax amount filed for this period."
+   "label": "Amount",
+   "description": "Amount payable for the period (from payroll or the linked filing), then the amount paid.",
+   "in_list_view": 1
   },
   {
    "fieldname": "penalty_section",
    "fieldtype": "Section Break",
-   "label": "Penalty",
-   "collapsible": 1
+   "label": "Cost of Delay",
+   "collapsible": 1,
+   "collapsible_depends_on": "days_late"
   },
   {
    "fieldname": "days_late",
    "fieldtype": "Int",
    "label": "Days Late",
    "read_only": 1,
-   "description": "Auto-computed when filing_status = Late Filed."
+   "description": "Days past the due date: to the payment date once filed, to today while still open."
   },
   {
    "fieldname": "penalty_amount",
    "fieldtype": "Currency",
-   "label": "Penalty Amount",
-   "read_only": 1
+   "label": "Late Cost (estimate)",
+   "read_only": 1,
+   "in_list_view": 1,
+   "description": "Interest, damages and late fee for the delay. An estimate: the authority's order is final."
   },
   {
    "fieldname": "penalty_basis",
    "fieldtype": "Small Text",
-   "label": "Penalty Basis",
+   "label": "How It Is Worked Out",
    "read_only": 1,
-   "description": "Free-text explanation, e.g. 'PF: 12% p.a. interest on Rs 50,000 for 5 days'."
+   "description": "The rates and periods behind the estimate."
   },
   {
    "default": "0",
    "fieldname": "penalty_paid",
    "fieldtype": "Check",
-   "label": "Penalty Paid"
+   "label": "Late Cost Paid"
   },
   {
    "fieldname": "assignment_section",
@@ -223,7 +227,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 0,
  "links": [],
- "modified": "2026-11-20 12:00:00.000000",
+ "modified": "2026-12-17 11:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Compliance Filing",

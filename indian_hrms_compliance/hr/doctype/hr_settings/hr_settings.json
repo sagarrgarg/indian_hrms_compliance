@@ -158,7 +158,6 @@
   "pf_edli_rate_pct",
   "pf_admin_charges_pct",
   "pf_admin_charges_min",
-  "pf_ecr_filing_window_days",
   "pf_ecr_exclude_employees_with_no_uan",
   "pf_minimum_headcount_for_applicability",
   "esi_section",
@@ -168,10 +167,6 @@
   "esi_employee_rate_pct",
   "esi_employer_rate_pct",
   "esi_employee_daily_wage_waiver",
-  "esi_filing_window_days",
-  "form_24q_filing_window_days",
-  "pt_filing_window_days",
-  "lwf_filing_window_days",
   "responsible_person_default_designation",
   "compliance_calendar_section_break",
   "compliance_calendar_upcoming_days",
@@ -1323,46 +1318,11 @@
    "description": "Hard lock on the Employee Onboarding Application: candidates with a DOB implying age below this number are blocked. Default 14 (Child Labour (Prohibition and Regulation) Act, 1986). Set to 18 to enforce 'adults only' onboarding."
   },
   {
-   "fieldname": "pf_ecr_filing_window_days",
-   "label": "PF ECR Filing Window (Days)",
-   "fieldtype": "Int",
-   "default": "15",
-   "description": "Number of days after wage month end by which PF ECR must be filed. Daily reminders fire from wage_month_end + 1 to wage_month_end + window."
-  },
-  {
    "fieldname": "pf_ecr_exclude_employees_with_no_uan",
    "label": "PF ECR: Skip Employees Missing UAN",
    "fieldtype": "Check",
    "default": "1",
    "description": "When ON, employees without a UAN are skipped (logged in Exceptions). When OFF, ECR generation throws — useful in strict environments where missing UAN must be fixed before filing."
-  },
-  {
-   "fieldname": "esi_filing_window_days",
-   "label": "ESI Filing Window (Days)",
-   "fieldtype": "Int",
-   "default": "15",
-   "description": "Number of days after wage month end by which ESI contribution must be filed."
-  },
-  {
-   "fieldname": "form_24q_filing_window_days",
-   "label": "Form 24Q Filing Window (Days)",
-   "fieldtype": "Int",
-   "default": "30",
-   "description": "Days BEFORE the statutory Form 24Q due date by which to start nagging HR Managers. Reminders continue for this many days AFTER the due date too. Q1 due 31 Jul, Q2 due 31 Oct, Q3 due 31 Jan, Q4 due 31 May."
-  },
-  {
-   "fieldname": "pt_filing_window_days",
-   "label": "PT Filing Window (Days)",
-   "fieldtype": "Int",
-   "default": "10",
-   "description": "Days after the PT filing period closes (monthly / half-yearly per state) within which to nag for an unfiled PT Return."
-  },
-  {
-   "fieldname": "lwf_filing_window_days",
-   "label": "LWF Filing Window (Days)",
-   "fieldtype": "Int",
-   "default": "15",
-   "description": "Days after the LWF filing period closes within which to nag for an unfiled LWF Return."
   },
   {
    "fieldname": "responsible_person_default_designation",
@@ -1577,7 +1537,7 @@
  "idx": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-17 10:00:00.000000",
+ "modified": "2026-12-17 11:30:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HR Settings",

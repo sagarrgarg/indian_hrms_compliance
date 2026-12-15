@@ -13,9 +13,6 @@ import frappe
 
 
 DEFAULTS = {
-	"form_24q_filing_window_days": 30,
-	"pt_filing_window_days": 10,
-	"lwf_filing_window_days": 15,
 }
 
 

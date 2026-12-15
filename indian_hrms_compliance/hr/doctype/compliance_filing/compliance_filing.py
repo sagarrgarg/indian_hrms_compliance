@@ -37,6 +37,12 @@ class ComplianceFiling(Document):
 		self._enforce_unique_per_period()
 		self._validate_dates()
 
+	def on_update(self):
+		if self.filing_status not in ("Pending", "In Progress"):
+			from indian_hrms_compliance.overrides.compliance_calendar import close_filing_todos
+
+			close_filing_todos(self.name)
+
 	def _enforce_unique_per_period(self):
 		"""One Compliance Filing per (company, return_type, period_start,
 		period_end, state)."""

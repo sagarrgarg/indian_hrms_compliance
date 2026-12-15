@@ -51,7 +51,7 @@
    "fieldname": "return_type",
    "fieldtype": "Select",
    "label": "Return Type",
-   "options": "PF ECR\nESI Monthly\nESI Half-Yearly\nTDS Form 24Q\nTDS Form 138\nForm 16\nProfessional Tax\nLWF\nBonus Form D\nPOSH Annual Report\nS&E Annual Return\nOther",
+   "options": "PF ECR\nESI Monthly\nESI Half-Yearly\nTDS Deposit\nTDS Form 24Q\nTDS Form 138\nForm 16\nProfessional Tax\nLWF\nBonus Form D\nPOSH Annual Report\nS&E Annual Return\nOther",
    "reqd": 1,
    "in_list_view": 1,
    "in_standard_filter": 1
@@ -190,7 +190,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 0,
  "links": [],
- "modified": "2026-11-20 12:00:00.000000",
+ "modified": "2026-12-17 11:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Compliance Return Definition",

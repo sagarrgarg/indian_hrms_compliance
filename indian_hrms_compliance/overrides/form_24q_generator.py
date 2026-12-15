@@ -38,21 +38,13 @@ Tax computation for Annexure II:
   Q4 generation works even without that report enabled.
 """
 
-from datetime import date
 
 import frappe
 from frappe import _
 from frappe.utils import (
-	add_days,
-	add_months,
 	flt,
-	formatdate,
-	get_first_day,
-	get_last_day,
-	getdate,
 	now,
 	nowdate,
-	today,
 )
 
 from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
@@ -69,9 +61,6 @@ LINE_SEP = "\n"
 
 # Filing window default (days after quarter end) — used by the scheduler.
 HR_SETTINGS_DEFAULTS = {
-	"form_24q_filing_window_days": 30,
-	"pt_filing_window_days": 10,
-	"lwf_filing_window_days": 15,
 }
 
 
@@ -624,163 +613,3 @@ def mark_form_24q_filed(form_24q_name, ack_number):
 	doc.ack_number = ack_number
 	doc.save(ignore_permissions=True)
 	return doc.name
-
-
-# ---------------------------------------------------------------------------
-# Daily scheduler — Form 24Q due reminders
-# ---------------------------------------------------------------------------
-
-
-# Statutory Form 24Q due dates: Q1 → 31 Jul; Q2 → 31 Oct; Q3 → 31 Jan;
-# Q4 → 31 May. The "reminder window" opens N days BEFORE the due date.
-QUARTER_DUE_DATE_OFFSETS = {
-	"Q1": ("07-31", 0),  # Apr-Jun quarter; due July 31
-	"Q2": ("10-31", 0),  # Jul-Sep quarter; due October 31
-	"Q3": ("01-31", 1),  # Oct-Dec quarter; due January 31 of *next* year
-	"Q4": ("05-31", 1),  # Jan-Mar quarter; due May 31 of *next* year
-}
-
-
-def _quarter_due_date(fiscal_year, quarter):
-	"""Resolve the statutory due date for a (FY, Quarter)."""
-	if quarter not in QUARTER_DUE_DATE_OFFSETS:
-		return None
-	month_day, year_offset = QUARTER_DUE_DATE_OFFSETS[quarter]
-	fy_start = frappe.db.get_value("Fiscal Year", fiscal_year, "year_start_date")
-	if not fy_start:
-		return None
-	fy_start = getdate(fy_start)
-	due_year = fy_start.year + year_offset
-	return getdate(f"{due_year}-{month_day}")
-
-
-def send_form_24q_due_reminders():
-	"""Daily — alert HR Managers when a quarter's TDS return is due in
-	`form_24q_filing_window_days` days OR overdue and no return exists."""
-	window_days = int(_hr_setting("form_24q_filing_window_days", 30) or 30)
-	td = getdate(today())
-
-	companies = frappe.get_all("Company", fields=["name"])
-	# Iterate current + previous FY to catch Q4 (which closes well after the
-	# FY end).
-	fiscal_years = frappe.get_all(
-		"Fiscal Year",
-		fields=["name"],
-		filters={
-			"year_start_date": ("<=", td),
-			"year_end_date": (">=", add_days(td, -365)),
-		},
-	)
-
-	for c in companies:
-		for fy in fiscal_years:
-			for q in ("Q1", "Q2", "Q3", "Q4"):
-				due = _quarter_due_date(fy.name, q)
-				if not due:
-					continue
-				# Reminder window: due - window_days .. due + window_days.
-				if td < add_days(due, -window_days) or td > add_days(due, window_days):
-					continue
-				# Did the quarter end yet? If not, skip.
-				q_start, q_end = get_quarter_dates(fy.name, q)
-				if td <= q_end:
-					continue
-				# Is there a Filed return already?
-				existing = frappe.db.exists(
-					"TDS Return Form 24Q",
-					{
-						"company": c.name,
-						"fiscal_year": fy.name,
-						"quarter": q,
-						"filing_status": ("!=", "Cancelled"),
-					},
-				)
-				if existing:
-					status = frappe.db.get_value("TDS Return Form 24Q", existing, "filing_status")
-					if status == "Filed":
-						continue
-				_notify_24q_due(c.name, fy.name, q, due, existing)
-
-
-def _notify_24q_due(company, fiscal_year, quarter, due_date, existing_filing):
-	hr_users = frappe.get_all(
-		"Has Role",
-		filters={"role": "HR Manager", "parenttype": "User"},
-		fields=["parent"],
-		distinct=True,
-	)
-	subject = _("Form 24Q due: {0} / {1} / {2} — by {3}").format(
-		company, fiscal_year, quarter, formatdate(due_date)
-	)
-	description = _(
-		"The quarterly TDS-on-salary return for {0} ({1} {2}) is due by {3}. "
-		"{4} Generate and file via TDS Return Form 24Q."
-	).format(
-		company,
-		fiscal_year,
-		quarter,
-		formatdate(due_date),
-		(
-			_("Existing draft: {0}.").format(existing_filing)
-			if existing_filing
-			else _("No return raised yet.")
-		),
-	)
-	ref_dt = "TDS Return Form 24Q" if existing_filing else "Company"
-	ref_name = existing_filing or company
-
-	for u in hr_users:
-		user = u.parent
-		if user in ("Administrator", "Guest"):
-			continue
-		todo_exists = frappe.db.exists(
-			"ToDo",
-			{
-				"allocated_to": user,
-				"reference_type": ref_dt,
-				"reference_name": ref_name,
-				"description": ("like", f"%Form 24Q due for {company}/{fiscal_year}/{quarter}%"),
-				"status": "Open",
-			},
-		)
-		if todo_exists:
-			continue
-		try:
-			frappe.get_doc(
-				{
-					"doctype": "ToDo",
-					"allocated_to": user,
-					"reference_type": ref_dt,
-					"reference_name": ref_name,
-					"description": f"Form 24Q due for {company}/{fiscal_year}/{quarter} by {formatdate(due_date)}: {description}",
-					"priority": "High",
-				}
-			).insert(ignore_permissions=True)
-		except Exception:
-			frappe.log_error(
-				title=f"24Q ToDo creation failed for {user}",
-				message=frappe.get_traceback(),
-			)
-		_pwa_notify(user, subject, description, ref_dt, ref_name)
-
-
-def _pwa_notify(user, subject, description, ref_dt, ref_name):
-	if not frappe.db.exists("DocType", "PWA Notification"):
-		return
-	try:
-		frappe.get_doc(
-			{
-				"doctype": "PWA Notification",
-				"to_user": user,
-				"from_user": "Administrator",
-				"message": f"{subject}: {description}",
-				"reference_document_type": ref_dt,
-				"reference_document_name": ref_name,
-				"category": "Compliance",
-			}
-		).insert(ignore_permissions=True)
-	except Exception:
-		frappe.log_error(
-			title=f"PWA notification failed for {user}",
-			message=frappe.get_traceback(),
-		)

@@ -12,9 +12,7 @@ import frappe
 
 
 DEFAULTS = {
-	"pf_ecr_filing_window_days": 15,
 	"pf_ecr_exclude_employees_with_no_uan": 1,
-	"esi_filing_window_days": 15,
 }
 
 

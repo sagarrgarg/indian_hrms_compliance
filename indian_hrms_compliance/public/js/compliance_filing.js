@@ -20,11 +20,19 @@ frappe.ui.form.on("Compliance Filing", {
 			!["Filed", "Late Filed", "Waived", "Not Applicable"].includes(frm.doc.filing_status);
 
 		if (is_overdue) {
-			frm.dashboard.set_headline(
-				`<span style="color:#c0392b"><strong>OVERDUE</strong> — was due ${frappe.datetime.str_to_user(
-					frm.doc.due_date
-				)}. Late filing may attract penalty.</span>`
-			);
+			let text = __("Overdue: was due {0}, {1} day(s) ago.", [
+				frappe.datetime.str_to_user(frm.doc.due_date),
+				frappe.datetime.get_diff(today, frm.doc.due_date),
+			]);
+			if (frm.doc.penalty_amount) {
+				text +=
+					" " +
+					__("Interest, damages and fees so far: about {0}.", [
+						format_currency(frm.doc.penalty_amount, "INR", 0),
+					]);
+			}
+			text += " " + __("If it is already paid, use Actions > Mark as Filed with the payment date.");
+			frm.dashboard.set_headline(`<span style="color:#c0392b"><strong>${text}</strong></span>`);
 		}
 
 		// Open Linked Filing.
@@ -60,14 +68,14 @@ frappe.ui.form.on("Compliance Filing", {
 								reqd: 0,
 							},
 							{
-								label: __("Filed On"),
+								label: __("Paid / Filed On"),
 								fieldname: "filed_on",
 								fieldtype: "Date",
 								default: frappe.datetime.get_today(),
 								reqd: 1,
 							},
 							{
-								label: __("Amount Filed"),
+								label: __("Amount Paid"),
 								fieldname: "amount_filed",
 								fieldtype: "Currency",
 								default: frm.doc.amount_filed || 0,
