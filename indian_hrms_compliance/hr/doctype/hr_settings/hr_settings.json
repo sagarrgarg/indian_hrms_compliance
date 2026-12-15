@@ -166,7 +166,6 @@
   "column_break_esi_1",
   "esi_employee_rate_pct",
   "esi_employer_rate_pct",
-  "esi_employee_daily_wage_waiver",
   "responsible_person_default_designation",
   "compliance_calendar_section_break",
   "compliance_calendar_upcoming_days",
@@ -1116,13 +1115,6 @@
    "label": "ESI Employer Rate %"
   },
   {
-   "default": "176",
-   "fieldname": "esi_employee_daily_wage_waiver",
-   "fieldtype": "Currency",
-   "label": "ESI Employee Daily Wage Waiver",
-   "description": "Employee ESI share is waived when daily wage is at or below this amount."
-  },
-  {
    "fieldname": "tds_section",
    "fieldtype": "Section Break",
    "label": "Tax Deducted at Source (TDS)"
@@ -1537,7 +1529,7 @@
  "idx": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-17 11:30:00.000000",
+ "modified": "2026-12-17 14:30:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HR Settings",

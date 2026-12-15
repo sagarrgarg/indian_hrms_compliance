@@ -20,6 +20,7 @@
   "section_break_zegb",
   "earning_arrears",
   "deduction_arrears",
+  "employer_arrears",
   "accrual_arrears",
   "section_break_ubws",
   "amended_from"
@@ -128,6 +129,15 @@
    "options": "Payroll Correction Child"
   },
   {
+   "depends_on": "employer_arrears",
+   "description": "PF, ESI and similar contributions the employer owes on these arrears. Booked with the payout; never paid to the employee.",
+   "fieldname": "employer_arrears",
+   "fieldtype": "Table",
+   "label": "Employer Contributions",
+   "options": "Payroll Correction Child",
+   "read_only": 1
+  },
+  {
    "depends_on": "accrual_arrears",
    "fieldname": "accrual_arrears",
    "fieldtype": "Table",
@@ -150,7 +160,7 @@
    "link_fieldname": "ref_docname"
   }
  ],
- "modified": "2026-12-14 12:00:00.000000",
+ "modified": "2026-12-17 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "Arrear",

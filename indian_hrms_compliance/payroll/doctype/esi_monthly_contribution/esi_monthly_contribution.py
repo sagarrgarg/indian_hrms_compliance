@@ -22,6 +22,12 @@ from frappe.utils import flt, formatdate, getdate
 class ESIMonthlyContribution(Document):
 	def autoname(self):
 		self._compute_wage_month_label()
+		earlier = frappe.db.count(
+			"ESI Monthly Contribution", {"company": self.company, "wage_month": self.wage_month}
+		)
+		if earlier:
+			# a supplementary (or re-made) return keeps the month in its name
+			self.name = f"ESI-{self.company}-{self.wage_month_label}-{earlier + 1}"
 
 	def validate(self):
 		self._compute_wage_month_label()
@@ -50,22 +56,33 @@ class ESIMonthlyContribution(Document):
 					return
 
 	def _enforce_unique_filing(self):
+		"""One open ESI Monthly Contribution per (company, wage_month). Once the month's return is
+		filed, a further one is supplementary: it carries only what the filed one did
+		not (a late joiner's slip, a slip amended upwards). Cancelled docs don't count."""
 		if not (self.company and self.wage_month):
 			return
-		existing = frappe.db.exists(
+		others = frappe.get_all(
 			"ESI Monthly Contribution",
-			{
+			filters={
 				"company": self.company,
 				"wage_month": self.wage_month,
 				"name": ("!=", self.name or ""),
 				"filing_status": ("!=", "Cancelled"),
 			},
+			fields=["name", "filing_status", "supplementary"],
 		)
-		if existing:
+		if self.is_new():
+			clash = next((o.name for o in others if o.filing_status != "Filed"), None)
+			self.supplementary = 1 if others and not clash else 0
+		else:
+			clash = (
+				None if self.supplementary else next((o.name for o in others if not o.supplementary), None)
+			)
+		if clash:
 			frappe.throw(
 				_(
 					"An ESI Monthly Contribution already exists for {0} / {1}: {2}. Cancel it first or edit the existing one."
-				).format(self.company, formatdate(self.wage_month), existing)
+				).format(self.company, formatdate(self.wage_month), clash)
 			)
 
 

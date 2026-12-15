@@ -11,7 +11,12 @@ from frappe.utils import flt
 from indian_hrms_compliance.payroll.doctype.employee_benefit_ledger.employee_benefit_ledger import (
 	delete_employee_benefit_ledger_entry,
 )
-from indian_hrms_compliance.payroll.utils import cancel_linked_additional_salaries
+from indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure import make_salary_slip
+from indian_hrms_compliance.payroll.utils import (
+	cancel_linked_additional_salaries,
+	statutory_amounts,
+	statutory_arrear_components,
+)
 
 
 class PayrollCorrection(Document):
@@ -157,6 +162,8 @@ class PayrollCorrection(Document):
 		self.set("earning_arrears", [])
 		self.set("deduction_arrears", [])
 		self.set("accrual_arrears", [])
+		self.set("employer_arrears", [])
+		statutory = statutory_arrear_components(self.company)
 
 		salary_slip_components = {}
 		arrear_components = []
@@ -198,7 +205,11 @@ class PayrollCorrection(Document):
 			)
 			return
 
+		self.add_statutory_arrears(salary_slip, statutory, precision)
+
 		for component in arrear_components:
+			if component in statutory[0] or component in statutory[1]:
+				continue  # PF / ESI come from the re-priced month, not from a per-day share
 			component_data = salary_slip_components[component]
 
 			if component_data.get("accrual_component"):
@@ -227,13 +238,77 @@ class PayrollCorrection(Document):
 				{"salary_component": component, "amount": flt(arrear_amount, precision)},
 			)
 
+	def add_statutory_arrears(self, salary_slip, statutory, precision):
+		"""PF and ESI on the days paid back, both shares: the month priced again with
+		those days, less what the slip and earlier corrections of it already carry.
+		Following the structure's own formulas keeps the ceiling right, which a
+		per-day share of the month's deduction does not."""
+		if not (statutory[0] or statutory[1]):
+			return
+		earlier = frappe.get_all(
+			"Payroll Correction",
+			filters={
+				"docstatus": 1,
+				"salary_slip_reference": salary_slip.name,
+				"name": ("!=", self.name or ""),
+			},
+			fields=["name", "days_to_reverse"],
+		)
+		earlier_days = sum(flt(d.days_to_reverse) for d in earlier)
+		preview = make_salary_slip(
+			salary_slip.salary_structure,
+			frappe.get_doc(
+				{
+					"doctype": "Salary Slip",
+					"employee": self.employee,
+					"salary_structure": salary_slip.salary_structure,
+					"posting_date": salary_slip.posting_date,
+					"start_date": salary_slip.start_date,
+					"end_date": salary_slip.end_date,
+				}
+			),
+			self.employee,
+			lwp_days_corrected=earlier_days,
+		)
+		if flt(preview.total_working_days) != flt(salary_slip.total_working_days):
+			return  # the month can no longer be priced like for like
+		preview.payment_days = min(
+			flt(salary_slip.payment_days) + earlier_days + flt(self.days_to_reverse),
+			flt(preview.total_working_days),
+		)
+		preview.calculate_net_pay()
+
+		repriced = statutory_amounts(preview, statutory)
+		on_slip = statutory_amounts(salary_slip, statutory)
+		raised = {}
+		if earlier:
+			for row in frappe.get_all(
+				"Payroll Correction Child",
+				filters={
+					"parenttype": "Payroll Correction",
+					"parent": ("in", [d.name for d in earlier]),
+					"parentfield": ("in", ["deduction_arrears", "employer_arrears"]),
+				},
+				fields=["salary_component", "amount"],
+			):
+				raised[row.salary_component] = raised.get(row.salary_component, 0) + flt(row.amount)
+
+		for bucket, table in (("deductions", "deduction_arrears"), ("employer", "employer_arrears")):
+			for component, amount in repriced[bucket].items():
+				due = flt(amount - on_slip[bucket].get(component, 0) - raised.get(component, 0), precision)
+				if due > 0:
+					self.append(table, {"salary_component": component, "amount": due})
+
 	def validate_arrear_details(self):
 		# Ensure that there are arrear details to process
 		if not (self.earning_arrears or self.deduction_arrears or self.accrual_arrears):
 			frappe.throw(_("No arrear details found"))
 
 	def create_additional_salary(self):
-		for component in (self.earning_arrears or []) + (self.deduction_arrears or []):
+		# employer contributions go the same way: the slip books them, never pays them
+		for component in (
+			(self.earning_arrears or []) + (self.deduction_arrears or []) + (self.get("employer_arrears") or [])
+		):
 			additional_salary = frappe.get_doc(
 				{
 					"doctype": "Additional Salary",

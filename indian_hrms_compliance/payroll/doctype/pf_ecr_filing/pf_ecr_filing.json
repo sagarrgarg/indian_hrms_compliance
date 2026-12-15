@@ -11,6 +11,7 @@
   "company",
   "wage_month",
   "wage_month_label",
+  "supplementary",
   "column_break_id",
   "establishment_code",
   "filing_status",
@@ -70,6 +71,15 @@
    "read_only": 1,
    "in_list_view": 1,
    "description": "Auto-computed MMM-YYYY (e.g., May-2026)."
+  },
+  {
+   "default": "0",
+   "depends_on": "supplementary",
+   "description": "A further return for a month already filed: it carries only what the filed one did not.",
+   "fieldname": "supplementary",
+   "fieldtype": "Check",
+   "label": "Supplementary",
+   "read_only": 1
   },
   {
    "fieldname": "column_break_id",
@@ -244,7 +254,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-20 12:00:00.000000",
+ "modified": "2026-12-17 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "PF ECR Filing",

@@ -16,6 +16,7 @@
   "period_start",
   "period_end",
   "due_date",
+  "supplementary",
   "filing_status",
   "filing_section",
   "linked_filing_doctype",
@@ -99,6 +100,15 @@
    "reqd": 1,
    "in_list_view": 1,
    "in_standard_filter": 1
+  },
+  {
+   "default": "0",
+   "depends_on": "supplementary",
+   "description": "Raised because payroll for the period changed after it was filed. The amount is the difference still to be paid.",
+   "fieldname": "supplementary",
+   "fieldtype": "Check",
+   "label": "Supplementary",
+   "read_only": 1
   },
   {
    "default": "Pending",
@@ -227,7 +237,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 0,
  "links": [],
- "modified": "2026-12-17 11:00:00.000000",
+ "modified": "2026-12-17 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Compliance Filing",

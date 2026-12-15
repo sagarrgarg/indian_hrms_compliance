@@ -11,7 +11,23 @@ from indian_hrms_compliance.payroll.doctype.employee_benefit_ledger.employee_ben
 	delete_employee_benefit_ledger_entry,
 )
 from indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure import make_salary_slip
-from indian_hrms_compliance.payroll.utils import cancel_linked_additional_salaries
+from indian_hrms_compliance.payroll.utils import (
+	cancel_linked_additional_salaries,
+	statutory_amounts,
+	statutory_arrear_components,
+)
+
+# Arrear child table -> the bucket its rows are worked in
+ARREAR_TABLES = {
+	"earning_arrears": "earnings",
+	"deduction_arrears": "deductions",
+	"employer_arrears": "employer",
+	"accrual_arrears": "accruals",
+}
+
+
+def add_to(totals: dict, component: str, amount) -> None:
+	totals[component] = totals.get(component, 0.0) + flt(amount)
 
 
 class Arrear(Document):
@@ -110,11 +126,11 @@ class Arrear(Document):
 
 	def get_previous_arrear_totals(self):
 		"""What earlier arrears over these months paid, by component and table"""
-		totals = {"earnings": {}, "deductions": {}, "accruals": {}}
+		totals = {bucket: {} for bucket in ARREAR_TABLES.values()}
 		previous = [d.name for d in self.get_previous_arrears()]
 		if not previous:
 			return totals
-		table_map = {"earning_arrears": "earnings", "deduction_arrears": "deductions", "accrual_arrears": "accruals"}
+		table_map = ARREAR_TABLES
 		for row in frappe.get_all(
 			"Payroll Correction Child",
 			filters={"parenttype": "Arrear", "parent": ["in", previous], "parentfield": ["in", list(table_map)]},
@@ -189,18 +205,32 @@ class Arrear(Document):
 			)
 		).run(as_dict=True)
 
+		statutory_deductions, employer_components = statutory_arrear_components(self.company)
 		earnings_totals = {}
 		deductions_totals = {}
+		employer_totals = {}
 
 		# Sum amounts per component grouped by parentfield
 		for detail in slip_details:
 			comp = detail.salary_component
 			amt = detail.amount
 			parentfield = detail.parentfield
+
+			if comp in statutory_deductions or comp in employer_components:
+				continue  # taken from the slips below, flag or no flag
 			if parentfield == "earnings":
 				earnings_totals[comp] = earnings_totals.get(comp, 0.0) + amt
 			elif parentfield == "deductions":
 				deductions_totals[comp] = deductions_totals.get(comp, 0.0) + amt
+
+		for slip_name in salary_slips:
+			on_slip = statutory_amounts(
+				frappe.get_doc("Salary Slip", slip_name), (statutory_deductions, employer_components)
+			)
+			for comp, amt in on_slip["deductions"].items():
+				add_to(deductions_totals, comp, amt)
+			for comp, amt in on_slip["employer"].items():
+				add_to(employer_totals, comp, amt)
 
 		accrual_totals = self.fetch_existing_accrual_components(salary_slips)
 
@@ -216,17 +246,29 @@ class Arrear(Document):
 
 		for component, amount in payroll_correction_totals.get("accruals", {}).items():
 			accrual_totals[component] = accrual_totals.get(component, 0.0) + amount
+		for component, amount in payroll_correction_totals.get("employer", {}).items():
+			add_to(employer_totals, component, amount)
 
 		# a revision of months an earlier arrear already re-priced: that arrear is paid
 		previous_arrears = self.get_previous_arrear_totals()
-		for totals, key in ((earnings_totals, "earnings"), (deductions_totals, "deductions"), (accrual_totals, "accruals")):
+		for totals, key in (
+			(earnings_totals, "earnings"),
+			(deductions_totals, "deductions"),
+			(employer_totals, "employer"),
+			(accrual_totals, "accruals"),
+		):
 			for component, amount in previous_arrears[key].items():
 				totals[component] = totals.get(component, 0.0) + amount
 
 		if not (earnings_totals or deductions_totals or accrual_totals):
 			frappe.throw(_("No arrear components found in the existing salary slips."))
 
-		return {"earnings": earnings_totals, "deductions": deductions_totals, "accruals": accrual_totals}
+		return {
+			"earnings": earnings_totals,
+			"deductions": deductions_totals,
+			"employer": employer_totals,
+			"accruals": accrual_totals,
+		}
 
 	def fetch_existing_accrual_components(self, salary_slips: list):
 		"""Fetch accrual components from existing salary slips with arrear_component enabled."""
@@ -258,7 +300,7 @@ class Arrear(Document):
 	def fetch_existing_payroll_corrections(self, salary_slips: list):
 		# fetch payroll correction amounts for existing salary slips with arrear_component enabled.
 		if not salary_slips:
-			return {"earnings": {}, "deductions": {}, "accruals": {}}
+			return {"earnings": {}, "deductions": {}, "employer": {}, "accruals": {}}
 
 		PayrollCorrection = frappe.qb.DocType("Payroll Correction")
 		PCChild = frappe.qb.DocType("Payroll Correction Child")
@@ -278,13 +320,17 @@ class Arrear(Document):
 			.where(
 				(PayrollCorrection.salary_slip_reference.isin(salary_slips))
 				& (PayrollCorrection.docstatus == 1)
-				& (SalaryComponent.arrear_component == 1)
+				& (
+					(SalaryComponent.arrear_component == 1)
+					| PCChild.parentfield.isin(["deduction_arrears", "employer_arrears"])
+				)
 			)
 		).run(as_dict=True)
 
 		earnings_totals = {}
 		deductions_totals = {}
 		accrual_totals = {}
+		employer_totals = {}
 
 		# Sum corrections per component grouped by parentfield
 		for detail in corrections:
@@ -298,8 +344,15 @@ class Arrear(Document):
 				deductions_totals[comp] = deductions_totals.get(comp, 0.0) + amt
 			elif parentfield == "accrual_arrears":
 				accrual_totals[comp] = accrual_totals.get(comp, 0.0) + amt
+			elif parentfield == "employer_arrears":
+				employer_totals[comp] = employer_totals.get(comp, 0.0) + amt
 
-		return {"earnings": earnings_totals, "deductions": deductions_totals, "accruals": accrual_totals}
+		return {
+			"earnings": earnings_totals,
+			"deductions": deductions_totals,
+			"employer": employer_totals,
+			"accruals": accrual_totals,
+		}
 
 	def generate_preview_components(self, salary_slips: list):
 		# Generate preview salary slip with new salary structure and return component and amounts.
@@ -309,9 +362,16 @@ class Arrear(Document):
 		preview_earnings = {}
 		preview_deductions = {}
 		preview_accruals = {}
+		preview_employer = {}
+		statutory = statutory_arrear_components(self.company)
+		statutory_names = statutory[0] | statutory[1]
 
 		def is_arrear_component(component):
-			return frappe.get_cached_value("Salary Component", component, "arrear_component")
+			# PF / ESI and the employer contributions are taken from the whole
+			# re-priced slip below, ticked or not
+			return component not in statutory_names and frappe.get_cached_value(
+				"Salary Component", component, "arrear_component"
+			)
 
 		for slip in salary_slips:
 			# Build a preview salary slip doc
@@ -385,7 +445,19 @@ class Arrear(Document):
 						row.salary_component, 0.0
 					) + getattr(row, "amount", 0.0)
 
-		return {"earnings": preview_earnings, "deductions": preview_deductions, "accruals": preview_accruals}
+			# PF / ESI of the re-priced month, both shares
+			repriced = statutory_amounts(preview_slip, statutory)
+			for comp, amt in repriced["deductions"].items():
+				add_to(preview_deductions, comp, amt)
+			for comp, amt in repriced["employer"].items():
+				add_to(preview_employer, comp, amt)
+
+		return {
+			"earnings": preview_earnings,
+			"deductions": preview_deductions,
+			"employer": preview_employer,
+			"accruals": preview_accruals,
+		}
 
 	def compute_component_differences(self, existing_components: dict, new_components: dict):
 		"""Calculate component differences between existing and preview salary slips.
@@ -399,6 +471,13 @@ class Arrear(Document):
 		earnings_diff = {}
 		deductions_diff = {}
 		accruals_diff = {}
+		employer_diff = {}
+
+		# employer contributions on the same wages (never paid out, only booked)
+		for comp, amount in new_components.get("employer", {}).items():
+			diff = flt(amount - existing_components.get("employer", {}).get(comp, 0.0), 2)
+			if diff > 0:
+				employer_diff[comp] = diff
 
 		# earnings
 		for comp, amount in new_components.get("earnings", {}).items():
@@ -423,7 +502,12 @@ class Arrear(Document):
 
 		result = {}
 		if earnings_diff or deductions_diff or accruals_diff:
-			result = {"earnings": earnings_diff, "deductions": deductions_diff, "accruals": accruals_diff}
+			result = {
+				"earnings": earnings_diff,
+				"deductions": deductions_diff,
+				"employer": employer_diff,
+				"accruals": accruals_diff,
+			}
 
 		if not result:
 			frappe.throw(
@@ -437,6 +521,10 @@ class Arrear(Document):
 		self.set("earning_arrears", [])
 		self.set("deduction_arrears", [])
 		self.set("accrual_arrears", [])
+		self.set("employer_arrears", [])
+
+		for comp, total_amount in component_differences.get("employer", {}).items():
+			self.append("employer_arrears", {"salary_component": comp, "amount": total_amount})
 
 		for comp, total_amount in component_differences.get("earnings", {}).items():
 			self.append("earning_arrears", {"salary_component": comp, "amount": total_amount})
@@ -453,7 +541,10 @@ class Arrear(Document):
 			frappe.throw(_("No arrear details found"))
 
 	def create_additional_salary(self):
-		for component in (self.earning_arrears or []) + (self.deduction_arrears or []):
+		# employer contributions go the same way: the slip books them, never pays them
+		for component in (
+			(self.earning_arrears or []) + (self.deduction_arrears or []) + (self.get("employer_arrears") or [])
+		):
 			if not component.salary_component or not component.amount:
 				continue
 

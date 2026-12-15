@@ -57,7 +57,6 @@ HR_SETTINGS_DEFAULTS = {
 	"esi_wage_ceiling_disabled": 25000,
 	"esi_employee_rate_pct": 0.75,
 	"esi_employer_rate_pct": 3.25,
-	"esi_employee_daily_wage_waiver": 176,
 	"pan_mandatory_annual_income": 700000,
 	"enforce_minimum_wage_validation": 1,
 	"dpdp_aadhaar_consent_required": 1,

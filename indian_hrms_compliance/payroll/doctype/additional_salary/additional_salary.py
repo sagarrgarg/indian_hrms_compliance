@@ -153,6 +153,15 @@ class AdditionalSalary(Document):
 				title=_("Arrears"),
 			)
 
+		if self.is_new():
+			frappe.msgprint(
+				_(
+					"No PF or ESI is worked out on an arrear entered by hand. For unpaid days paid back use Payroll Correction, and for a revised salary use Arrear: both carry the PF and ESI due on the amount."
+				),
+				title=_("Arrears"),
+				indicator="orange",
+			)
+
 		validity = frappe.db.get_single_value("Payroll Settings", "arrear_payout_validity") or "Next Month Only"
 		if validity != "Next Month Only":
 			return

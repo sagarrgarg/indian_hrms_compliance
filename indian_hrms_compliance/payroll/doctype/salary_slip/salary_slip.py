@@ -2232,10 +2232,15 @@ class SalarySlip(AccountsController):
 		# shallow copy of data to store default amounts (without payment days) for tax calculation
 		default_data = data.copy()
 
-		for key in ("earnings", "deductions"):
-			for d in self.get(key):
-				default_data[d.abbr] = d.default_amount or 0
-				data[d.abbr] = d.amount or 0
+		rows = [d for key in ("earnings", "deductions") for d in self.get(key)]
+		own = {d.abbr for d in rows if not d.additional_salary}
+		for d in rows:
+			if d.additional_salary and d.abbr in own:
+				# An Additional Salary beside the structure's own row (an arrear of Basic,
+				# say) must not replace it: formulas work on this month's own amount.
+				continue
+			default_data[d.abbr] = d.default_amount or 0
+			data[d.abbr] = d.amount or 0
 
 		return data, default_data
 
@@ -2248,6 +2253,14 @@ class SalarySlip(AccountsController):
 
 		return frappe.cache().get_value(SALARY_COMPONENT_VALUES, generator=_fetch_component_values)
 
+	def esi_stays_covered(self, struct_row) -> bool:
+		"""ESI was deducted earlier in this contribution period (April-September or
+		October-March), so the employee stays covered until it ends even though the
+		wages now fail the structure's condition (S.O. 2351(E) of 8 May 2026)."""
+		from indian_hrms_compliance.overrides.esi_generator import stays_covered
+
+		return stays_covered(self, struct_row.salary_component)
+
 	def eval_condition_and_formula(self, struct_row, data, condition_data=None):
 		# Eligibility CONDITIONS are judged against the monthly (unprorated)
 		# component values (`condition_data`), so a threshold like PF's "monthly
@@ -2259,7 +2272,11 @@ class SalarySlip(AccountsController):
 		condition_data = condition_data if condition_data is not None else data
 		try:
 			condition, formula, amount = struct_row.condition, struct_row.formula, struct_row.amount
-			if condition and not _safe_eval(condition, self.whitelisted_globals, condition_data):
+			if (
+				condition
+				and not _safe_eval(condition, self.whitelisted_globals, condition_data)
+				and not self.esi_stays_covered(struct_row)
+			):
 				return None
 			if struct_row.amount_based_on_formula and formula:
 				amount = flt(
@@ -2507,6 +2524,26 @@ class SalarySlip(AccountsController):
 				"Salary Component", additional_salary.component, "remove_if_zero_valued"
 			)
 			if flt(additional_salary.amount) == 0 and remove_if_zero_valued:
+				continue
+			if component_type == "earnings" and frappe.get_cached_value(
+				"Salary Component", additional_salary.component, "statistical_component"
+			):
+				# An employer contribution (say employer PF on an arrear): booked as a
+				# provision like the structure's own, never paid to the employee.
+				self.append(
+					"employer_provisions",
+					{
+						"salary_component": component_data.salary_component,
+						"abbr": component_data.abbr,
+						"amount": flt(additional_salary.amount),
+						"additional_amount": flt(additional_salary.amount),
+						"additional_salary": additional_salary.name,
+						"statistical_component": 1,
+						"do_not_include_in_total": 1,
+						"do_not_include_in_accounts": 1,
+						"is_tax_applicable": 0,
+					},
+				)
 				continue
 			self.update_component_row(
 				component_data,

@@ -111,6 +111,28 @@ def _money(value):
 	return fmt_money(value, precision=0, currency="INR")
 
 
+def less_filed(rows, filed_rows, amount_fields, key="employee"):
+	"""What is still to be filed for a month whose return is already filed:
+	``rows`` (the month as payroll shows it now) less what the filed returns
+	carried, member by member. A member whose figures did not grow drops out; one
+	who was not in them comes whole. Returns ``(rows, members already filed)``."""
+	filed = {}
+	for r in filed_rows:
+		bucket = filed.setdefault(r[key], dict.fromkeys(amount_fields, 0))
+		for f in amount_fields:
+			bucket[f] += flt(r.get(f))
+	out = []
+	for row in rows:
+		before = filed.get(row[key])
+		if not before:
+			out.append(row)
+			continue
+		rest = {f: flt(row.get(f)) - before[f] for f in amount_fields}
+		if any(v >= 1 for v in rest.values()):
+			out.append({**row, **{f: max(v, 0) for f, v in rest.items()}})
+	return out, set(filed)
+
+
 def payroll_dues(return_type, company, period_start, period_end, state=None):
 	"""``(amount, has_payroll)``: what the submitted Salary Slips of the period say
 	is payable for ``return_type``, and whether the period has any slip at all.

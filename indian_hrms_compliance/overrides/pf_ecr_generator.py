@@ -182,14 +182,13 @@ def _load_slip(slip_name):
 
 
 def _component_amount(slip, component_name, parentfield):
-	"""Return the amount of a given Salary Component on a slip's
-	earnings/deductions table. Returns 0 if not present."""
+	"""Total of a Salary Component on one of a slip's tables. A slip can carry it
+	twice: the structure's row, and an arrear paid through Additional Salary."""
 	if not component_name:
 		return 0
-	for row in slip.get(parentfield) or []:
-		if row.salary_component == component_name:
-			return flt(row.amount)
-	return 0
+	return sum(
+		flt(row.amount) for row in slip.get(parentfield) or [] if row.salary_component == component_name
+	)
 
 
 def _earnings_amount(slip, component_name):
@@ -263,10 +262,12 @@ def _compute_pf_row(slip, mapping, settings):
 	pf_employer_comp = mapping.pf_employer_component if mapping else None
 
 	pf_emp_amount = _deduction_amount(slip, pf_employee_comp) if pf_employee_comp else 0
+	# The employer's share is a deduction, a statistical row shown on the slip, or a
+	# hidden provision row, depending on how the component is set up.
 	pf_employer_amount = (
-		_deduction_amount(slip, pf_employer_comp) if pf_employer_comp else 0
-	) or (
-		_earnings_amount(slip, pf_employer_comp) if pf_employer_comp else 0
+		_deduction_amount(slip, pf_employer_comp)
+		+ _earnings_amount(slip, pf_employer_comp)
+		+ _component_amount(slip, pf_employer_comp, "employer_provisions")
 	)
 
 	# Substring fallback whenever no PF employee component was configured (mapping
@@ -318,6 +319,14 @@ def _compute_pf_row(slip, mapping, settings):
 		"eps_eligible": eps_eligible(slip.employee, slip.start_date),
 		"ncp_days": _slip_ncp_days(slip),
 		"refund_of_advances": 0,
+		# PF deducted on arrears of earlier months, paid with this slip
+		"pf_on_arrears": sum(
+			flt(r.amount)
+			for r in slip.deductions or []
+			if r.salary_component == pf_employee_comp and r.get("additional_salary")
+		)
+		if pf_employee_comp
+		else 0,
 	}
 	_finalise_pf_row(row, settings)
 	return row
@@ -552,7 +561,15 @@ def build_pf_ecr_rows(company, wage_month, settings=None, mapping=None, skip_no_
 		row["monthly_pf_wage"] = flt(row["wage_base"]) / _paid_fraction(slip)
 		if slip_meta.employee in by_emp:
 			base = by_emp[slip_meta.employee]
-			for key in ("gross_wages", "wage_base", "pf_deducted", "employer_pf", "pf_due_floor", "ncp_days"):
+			for key in (
+				"gross_wages",
+				"wage_base",
+				"pf_deducted",
+				"employer_pf",
+				"pf_due_floor",
+				"ncp_days",
+				"pf_on_arrears",
+			):
 				base[key] += row[key]
 			base["monthly_pf_wage"] = max(base["monthly_pf_wage"], row["monthly_pf_wage"])
 		else:
@@ -607,6 +624,17 @@ def _pf_compliance_exceptions(by_emp, no_pf, mapping, wage_month):
 			"- PF deducted is less than 12% of Basic + DA within the ceiling: " + _name_list(short)
 		)
 
+	over_ceiling_with_arrears = [
+		r["employee"]
+		for r in by_emp.values()
+		if flt(r.get("pf_on_arrears")) and flt(r.get("epf_wages")) > flt(r.get("ceiling"))
+	]
+	if over_ceiling_with_arrears:
+		out.append(
+			"- Arrears of earlier months took the PF wages over this month's ceiling, where pension and "
+			"EDLI wages stop. To credit pension on the arrears as well, report them through the "
+			"portal's Arrear ECR: " + _name_list(over_ceiling_with_arrears)
+		)
 	has_uan, within_ceiling = [], []
 	for emp, slip in no_pf.items():
 		if _employee_uan(emp):
@@ -656,6 +684,63 @@ def _name_list(names, limit=15):
 	return ", ".join(names[:limit]) + (f" and {more} more" if more > 0 else "") + "."
 
 
+PF_ROW_AMOUNTS = (
+	"gross_wages",
+	"epf_wages",
+	"eps_wages",
+	"edli_wages",
+	"epf_contribution",
+	"eps_contribution",
+	"epf_eps_diff",
+)
+
+
+def _supplementary(doc, rows, totals, exceptions):
+	"""Rows and challan heads of a supplementary return: the month as payroll shows
+	it now, less what the filed returns of the month carried. EDLI and the
+	administrative charge are worked on the whole month, so their minimum is not
+	charged twice."""
+	from indian_hrms_compliance.overrides.statutory_dues import less_filed
+
+	filed = frappe.get_all(
+		"PF ECR Filing",
+		filters={
+			"company": doc.company,
+			"wage_month": doc.wage_month,
+			"filing_status": "Filed",
+			"name": ("!=", doc.name),
+		},
+		fields=["name", "total_edli_contribution", "total_admin_charges"],
+	)
+	filed_rows = frappe.get_all(
+		"PF ECR Row",
+		filters={"parenttype": "PF ECR Filing", "parent": ("in", [f.name for f in filed] or [""])},
+		fields=["employee", *PF_ROW_AMOUNTS],
+	)
+	rest, already = less_filed(rows, filed_rows, PF_ROW_AMOUNTS)
+	for r in rest:
+		if r["employee"] in already:
+			r["ncp_days"] = 0  # reported with the first return
+	out = {"members": len(rest)}
+	for head in ("epf_wages", "eps_wages", "edli_wages", "epf_contribution", "epf_eps_diff", "eps_contribution"):
+		out[head] = sum(flt(r[head]) for r in rest)
+	out["edli_contribution"] = max(
+		totals["edli_contribution"] - sum(flt(f.total_edli_contribution) for f in filed), 0
+	)
+	out["admin_charges"] = max(totals["admin_charges"] - sum(flt(f.total_admin_charges) for f in filed), 0)
+	out["remittance"] = (
+		out["epf_contribution"]
+		+ out["epf_eps_diff"]
+		+ out["eps_contribution"]
+		+ out["edli_contribution"]
+		+ out["admin_charges"]
+	)
+	exceptions.insert(
+		0, f"- Supplementary return: it carries only what {', '.join(f.name for f in filed)} did not."
+	)
+	return rest, out
+
+
 @frappe.whitelist()
 def generate_pf_ecr(pf_ecr_filing_name):
 	"""Generate the ECR for a PF ECR Filing draft.
@@ -685,13 +770,16 @@ def generate_pf_ecr(pf_ecr_filing_name):
 	skipped_not_pf_member = stats["skipped_not_pf_member"]
 	skipped_no_uan = stats["skipped_no_uan"]
 
+	# Totals: A/c 1 carries the employee share AND the employer's EPF share (12%
+	# minus the EPS part); A/c 10 the pension; A/c 21 EDLI; A/c 2 the admin charge.
+	totals = pf_challan_totals(rows, settings)
+	if cint(doc.get("supplementary")):
+		rows, totals = _supplementary(doc, rows, totals, exceptions)
+
 	# Append rows to the doc.
 	for r in rows:
 		doc.append("rows", r)
 
-	# Totals: A/c 1 carries the employee share AND the employer's EPF share (12%
-	# minus the EPS part); A/c 10 the pension; A/c 21 EDLI; A/c 2 the admin charge.
-	totals = pf_challan_totals(rows, settings)
 	doc.total_members = totals["members"]
 	doc.total_gross_wages = sum(flt(r["gross_wages"]) for r in rows)
 	doc.total_epf_wages = totals["epf_wages"]
@@ -706,7 +794,9 @@ def generate_pf_ecr(pf_ecr_filing_name):
 	doc.generated_on = now()
 
 	# Build exception list message.
-	if not rows:
+	if not rows and cint(doc.get("supplementary")):
+		exceptions.append("- Nothing more to file: payroll shows no more than the filed return carried.")
+	elif not rows:
 		exceptions.append(
 			"- No PF member in the submitted Salary Slips of this Company × Wage Month. If that is "
 			f"right, only the minimum administrative charge of {PF_ADMIN_MIN_NO_MEMBER} is payable; "

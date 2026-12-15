@@ -45,8 +45,11 @@ class ComplianceFiling(Document):
 
 	def _enforce_unique_per_period(self):
 		"""One Compliance Filing per (company, return_type, period_start,
-		period_end, state)."""
+		period_end, state). A supplementary row (the difference after payroll
+		changed) sits beside it."""
 		if not (self.company and self.return_type and self.period_start and self.period_end):
+			return
+		if self.get("supplementary"):
 			return
 		filters = {
 			"company": self.company,
@@ -54,6 +57,7 @@ class ComplianceFiling(Document):
 			"period_start": self.period_start,
 			"period_end": self.period_end,
 			"name": ("!=", self.name or ""),
+			"supplementary": 0,
 		}
 		if self.state:
 			filters["state"] = self.state

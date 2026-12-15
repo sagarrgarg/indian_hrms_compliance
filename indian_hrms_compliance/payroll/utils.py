@@ -1,7 +1,60 @@
 import frappe
+from frappe.utils import flt
 
 # Salary Component.type -> the structure / slip table holding its rows.
 COMPONENT_TYPE_TO_PARENTFIELD = {"Earning": "earnings", "Deduction": "deductions"}
+
+# Statutory Component Mapping fields: what an arrear carries besides the components
+# ticked as Arrear Component.
+STATUTORY_DEDUCTION_FIELDS = ("pf_employee_component", "esi_employee_component")
+STATUTORY_EMPLOYER_FIELDS = (
+	"pf_employer_component",
+	"eps_component",
+	"edli_component",
+	"pf_admin_charges_component",
+	"esi_employer_component",
+	"gratuity_component",
+)
+
+
+def statutory_arrear_components(company) -> tuple[set, set]:
+	"""PF and ESI follow the wages they are worked on, so an arrear of wages carries
+	them whether or not the components are ticked as Arrear Component. Returns the
+	company's ``(deductions, employer contributions)`` as sets of component names."""
+	from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
+		get_mapping_for_company,
+	)
+
+	mapping = get_mapping_for_company(company)
+	if not mapping:
+		return set(), set()
+	return (
+		{mapping.get(f) for f in STATUTORY_DEDUCTION_FIELDS if mapping.get(f)},
+		{mapping.get(f) for f in STATUTORY_EMPLOYER_FIELDS if mapping.get(f)},
+	)
+
+
+def statutory_amounts(slip, components=None) -> dict:
+	"""PF / ESI on a slip's own rows, as ``{"deductions": {component: amount},
+	"employer": {component: amount}}``. Rows an Additional Salary added are left
+	out: they are another month's arrear, not this month's contribution."""
+	deductions, employer = components or statutory_arrear_components(slip.company)
+	out = {"deductions": {}, "employer": {}}
+	for row in slip.get("deductions") or []:
+		if row.salary_component in deductions and not row.get("additional_salary"):
+			out["deductions"][row.salary_component] = out["deductions"].get(row.salary_component, 0) + flt(
+				row.amount
+			)
+	for row in list(slip.get("earnings") or []) + list(slip.get("employer_provisions") or []):
+		if (
+			row.salary_component in employer
+			and row.get("statistical_component")
+			and not row.get("additional_salary")
+		):
+			out["employer"][row.salary_component] = out["employer"].get(row.salary_component, 0) + flt(
+				row.amount
+			)
+	return out
 
 
 def sanitize_expression(string: str | None = None) -> str | None:

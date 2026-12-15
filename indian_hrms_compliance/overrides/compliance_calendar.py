@@ -95,6 +95,10 @@ FILING_AMOUNT_FIELD = {
 # Once a company's calendar is running, the daily job still creates a filing it
 # missed (scheduler down, definition added late) if it fell due within these days.
 BACKFILL_DAYS = 30
+# How far back a filed payment is checked against payroll for a difference.
+SUPPLEMENTARY_LOOKBACK_MONTHS = 12
+OPEN_STATUSES = ("Pending", "In Progress")
+FILED_STATUSES = ("Filed", "Late Filed")
 
 
 # ---------------------------------------------------------------------------
@@ -302,6 +306,7 @@ def _existing_compliance_filing_name(company, return_type, state, period_start, 
 		"return_type": return_type,
 		"period_start": period_start,
 		"period_end": period_end,
+		"supplementary": 0,
 	}
 	if state:
 		filters["state"] = state
@@ -376,8 +381,10 @@ def _detect_existing_filing_for(return_type, company, state, period_start, perio
 			filters[period_field] = ("between", [period_start, period_end])
 		if state and frappe.get_meta(dt).get_field("state"):
 			filters["state"] = state
+		if frappe.get_meta(dt).get_field("supplementary"):
+			filters["supplementary"] = 0
 		hits = frappe.get_all(
-			dt, filters=filters, fields=["name", "docstatus"], limit=1
+			dt, filters=filters, fields=["name", "docstatus"], order_by="creation asc", limit=1
 		)
 	if hits:
 		return (dt, hits[0].name)
@@ -740,7 +747,7 @@ def auto_link_filing_on_save(doc, method=None):
 	if state:
 		filters["state"] = state
 
-	cf_name = frappe.db.exists("Compliance Filing", filters)
+	cf_name = _calendar_row_for(doc, filters)
 	if not cf_name:
 		# Try a looser match — period contains period_start (helpful when the
 		# CF was generated with slightly different period_end like '30' vs
@@ -748,7 +755,7 @@ def auto_link_filing_on_save(doc, method=None):
 		looser = {"company": doc.company, "return_type": return_type, "period_start": period_start}
 		if state:
 			looser["state"] = state
-		cf_name = frappe.db.exists("Compliance Filing", looser)
+		cf_name = _calendar_row_for(doc, looser)
 
 	if not cf_name:
 		return
@@ -758,15 +765,24 @@ def auto_link_filing_on_save(doc, method=None):
 	cf.linked_filing_name = doc.name
 
 	new_status = _filing_status_for_underlying(doc.doctype, doc.name)
+	if doc.doctype == "TDS Challan" and cf.filing_status in FILED_STATUSES and new_status != "Filed":
+		# a further challan being prepared does not reopen a month already deposited
+		new_status = "Filed"
+	amt_field = FILING_AMOUNT_FIELD.get(doc.doctype)
+	if cf.filing_status == "Not Applicable" and amt_field and flt(doc.get(amt_field)):
+		# closed because payroll showed nothing to pay, yet here is a payment for it
+		cf.filing_status = "Pending"
 	# Don't clobber Waived / Not Applicable.
 	if cf.filing_status not in ("Waived", "Not Applicable"):
 		filed_on = _filed_on_for_underlying(doc.doctype, doc.name)
 		if filed_on:
 			cf.filed_on = filed_on
 		# Capture amount_filed FIRST so penalty calc has the correct base.
-		amt_field = FILING_AMOUNT_FIELD.get(doc.doctype)
 		if amt_field:
 			amt = doc.get(amt_field)
+			if doc.doctype == "TDS Challan" and not cf.get("supplementary"):
+				# a month can be deposited in more than one challan
+				amt = _tds_deposited(cf)
 			if amt:
 				cf.amount_filed = amt
 		if new_status == "Filed":
@@ -792,6 +808,206 @@ def auto_link_filing_on_save(doc, method=None):
 			title=f"auto_link_filing_on_save failed for {doc.doctype}/{doc.name}",
 			message=frappe.get_traceback(),
 		)
+
+
+def _calendar_row_for(doc, filters):
+	"""The calendar row a filing document belongs to. One already linked keeps its
+	row. A supplementary return, or a further challan once the period's own row is
+	filed, goes to the open supplementary row; anything else to the period's row."""
+	rows = frappe.get_all(
+		"Compliance Filing",
+		filters=filters,
+		fields=["name", "supplementary", "filing_status", "linked_filing_name"],
+		order_by="supplementary asc, creation asc",
+	)
+	for row in rows:
+		if row.linked_filing_name == doc.name:
+			return row.name
+	main = next((r for r in rows if not r.supplementary), None)
+	open_supplementary = next(
+		(
+			r
+			for r in rows
+			if r.supplementary and r.filing_status in OPEN_STATUSES and not r.linked_filing_name
+		),
+		None,
+	)
+	if doc.get("supplementary"):
+		return open_supplementary.name if open_supplementary else None
+	if (
+		open_supplementary
+		and main
+		and main.filing_status in FILED_STATUSES
+		and main.linked_filing_name
+		and main.linked_filing_name != doc.name
+	):
+		return open_supplementary.name
+	return main.name if main else None
+
+
+def _tds_deposited(cf):
+	"""Tax deposited for a calendar row's month, over all its challans (those a
+	supplementary row carries are left to that row)."""
+	elsewhere = frappe.get_all(
+		"Compliance Filing",
+		filters={
+			"company": cf.company,
+			"return_type": cf.return_type,
+			"period_start": cf.period_start,
+			"linked_filing_doctype": "TDS Challan",
+			"name": ("!=", cf.name),
+		},
+		pluck="linked_filing_name",
+	)
+	challans = frappe.get_all(
+		"TDS Challan",
+		filters={
+			"company": cf.company,
+			"period_from": ("between", [cf.period_start, cf.period_end]),
+			"status": "Deposited",
+			"name": ("not in", elsewhere or [""]),
+		},
+		pluck="tds_amount",
+	)
+	return sum(flt(a) for a in challans)
+
+
+def _period_filters(row, **extra):
+	filters = {
+		"company": row.company,
+		"return_type": row.return_type,
+		"period_start": row.period_start,
+		"period_end": row.period_end,
+		**extra,
+	}
+	if row.get("state"):
+		filters["state"] = row.state
+	return filters
+
+
+def raise_supplementary_dues(td=None):
+	"""Payroll that changes after a payment was filed leaves the period short: a
+	late joiner's slip, a slip amended upwards. The difference goes on the calendar
+	as a row of its own, due on the original date, so it gets paid and the interest
+	and damages it is running up show."""
+	from indian_hrms_compliance.overrides import statutory_dues
+
+	td = getdate(td or today())
+	rows = frappe.get_all(
+		"Compliance Filing",
+		filters={
+			"filing_status": ("in", FILED_STATUSES),
+			"return_type": ("in", statutory_dues.PAYMENT_RETURN_TYPES),
+			"supplementary": 0,
+			"amount_filed": (">", 0),
+			"filed_on": ("is", "set"),
+			"period_end": (">=", add_months(td, -SUPPLEMENTARY_LOOKBACK_MONTHS)),
+		},
+		fields=[
+			"name",
+			"company",
+			"return_type",
+			"state",
+			"period_label",
+			"period_start",
+			"period_end",
+			"due_date",
+			"filed_on",
+			"amount_filed",
+			"responsible_person",
+		],
+	)
+	for row in rows:
+		try:
+			# cheap test first: a slip of the period touched after the filing
+			late_slips = frappe.db.count(
+				"Salary Slip",
+				{
+					"company": row.company,
+					"docstatus": 1,
+					"start_date": ("between", [row.period_start, row.period_end]),
+					"modified": (">", f"{row.filed_on} 23:59:59"),
+				},
+			)
+			if not late_slips:
+				continue
+			siblings = frappe.get_all(
+				"Compliance Filing",
+				filters=_period_filters(row, supplementary=1),
+				fields=["name", "filing_status", "amount_filed"],
+			)
+			if any(s.filing_status in OPEN_STATUSES for s in siblings):
+				continue  # the open one is kept current by refresh_statutory_dues
+			due, has_payroll = statutory_dues.payroll_dues(
+				row.return_type, row.company, row.period_start, row.period_end, row.state
+			)
+			if due is None or not has_payroll:
+				continue
+			paid = flt(row.amount_filed) + sum(
+				flt(s.amount_filed) for s in siblings if s.filing_status in FILED_STATUSES
+			)
+			shortfall = flt(flt(due) - paid, 2)
+			if shortfall >= 1:
+				_raise_supplementary(row, shortfall, len(siblings))
+		except Exception:
+			frappe.log_error(
+				title=f"Supplementary dues could not be checked for {row.name}",
+				message=frappe.get_traceback(),
+			)
+
+
+def _raise_supplementary(row, shortfall, earlier):
+	label = f"{row.period_label} (supplementary{f' {earlier + 1}' if earlier else ''})"
+	frappe.get_doc(
+		{
+			"doctype": "Compliance Filing",
+			"company": row.company,
+			"return_type": row.return_type,
+			"state": row.state,
+			"period_label": label,
+			"period_start": row.period_start,
+			"period_end": row.period_end,
+			"due_date": row.due_date,
+			"filing_status": "Pending",
+			"supplementary": 1,
+			"amount_filed": shortfall,
+			"responsible_person": row.responsible_person,
+			"notes": (
+				f"Payroll for this period now shows more than was filed in {row.name} on "
+				f"{formatdate(row.filed_on)}: salary slips were submitted or changed after that. "
+				"This row is the difference still to be paid, with a supplementary return."
+			),
+		}
+	).insert(ignore_permissions=True)
+	# a supplementary return made before this row existed
+	doctype = (RETURN_TYPE_TO_FILING_DOCTYPE.get(row.return_type) or (None,))[0]
+	if doctype and frappe.get_meta(doctype).get_field("supplementary"):
+		for name in frappe.get_all(
+			doctype,
+			filters={
+				"company": row.company,
+				"wage_month": row.period_start,
+				"supplementary": 1,
+				"filing_status": ("!=", "Cancelled"),
+			},
+			pluck="name",
+		):
+			if not frappe.db.exists(
+				"Compliance Filing", {"linked_filing_doctype": doctype, "linked_filing_name": name}
+			):
+				auto_link_filing_on_save(frappe.get_doc(doctype, name))
+
+
+def _filed_for_period(row):
+	"""What the other rows of the same period have already paid."""
+	return sum(
+		flt(a)
+		for a in frappe.get_all(
+			"Compliance Filing",
+			filters=_period_filters(row, filing_status=("in", FILED_STATUSES), name=("!=", row.name)),
+			pluck="amount_filed",
+		)
+	)
 
 
 # ---------------------------------------------------------------------------
@@ -1112,11 +1328,13 @@ def refresh_statutory_dues():
 	from indian_hrms_compliance.overrides import statutory_dues
 
 	td = getdate(today())
+	raise_supplementary_dues(td)
 	rows = frappe.get_all(
 		"Compliance Filing",
 		filters={"filing_status": ("in", ["Pending", "In Progress"]), "period_start": ("<=", td)},
 		fields=[
 			"name",
+			"supplementary",
 			"company",
 			"return_type",
 			"state",
@@ -1146,7 +1364,9 @@ def refresh_statutory_dues():
 				)
 				if nothing_to_pay:
 					values["filing_status"] = "Not Applicable"
-					if not row.notes:
+					if row.supplementary:
+						values["notes"] = "Payroll no longer shows a difference for this period."
+					elif not row.notes:
 						values["notes"] = "Nothing deducted for this in the period's payroll."
 				elif has_payroll and flt(due) != amount:
 					# With no payroll for the period, an amount typed by hand stays.
@@ -1184,9 +1404,13 @@ def _amount_due(row):
 		linked = flt(frappe.db.get_value(row.linked_filing_doctype, row.linked_filing_name, field))
 		if linked:
 			return linked, True
-	return statutory_dues.payroll_dues(
+	due, has_payroll = statutory_dues.payroll_dues(
 		row.return_type, row.company, row.period_start, row.period_end, row.state
 	)
+	if row.get("supplementary") and due is not None:
+		# only what the period's filed rows have not paid
+		due = max(flt(flt(due) - _filed_for_period(row), 2), 0)
+	return due, has_payroll
 
 
 def close_filing_todos(compliance_filing):

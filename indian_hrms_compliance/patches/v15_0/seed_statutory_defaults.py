@@ -28,7 +28,6 @@ STATUTORY_DEFAULTS = {
 	"esi_wage_ceiling_disabled": 25000,
 	"esi_employee_rate_pct": 0.75,
 	"esi_employer_rate_pct": 3.25,
-	"esi_employee_daily_wage_waiver": 176,
 	# Minimum Wage
 	"enforce_minimum_wage_validation": 1,
 	# DPDP
