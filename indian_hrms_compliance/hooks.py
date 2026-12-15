@@ -223,6 +223,12 @@ override_doctype_class = {
 	"Project": "indian_hrms_compliance.overrides.employee_project.EmployeeProject",
 }
 
+# Request Events
+# --------------
+# A list filter on an unknown dotted field crashed Frappe's list API with
+# AttributeError (500); the guard turns it into a clean 417 naming the filter.
+before_request = ["indian_hrms_compliance.overrides.reportview_guard.install"]
+
 # Document Events
 # ---------------
 # Hook on document methods and events
