@@ -2056,7 +2056,17 @@ class SalarySlip(AccountsController):
 				row.condition = sanitize_expression(row.condition)
 				row.formula = sanitize_expression(row.formula)
 
-	def add_structure_components(self, component_type, again=True):
+	def add_structure_components(self, component_type):
+		# A row that goes may have been counted by a formula further down the table,
+		# and that one by the next: the pass is repeated until nothing more goes.
+		# A chain is never longer than the table.
+		for _pass in range(len(self._salary_structure_doc.get(component_type)) + 1):
+			if not self.structure_pass(component_type):
+				break
+
+	def structure_pass(self, component_type):
+		"""Once over the structure's rows of one table. Returns True when a row the
+		structure no longer gives was taken off the slip."""
 		self.data, self.default_data = self.get_data_for_eval()
 		if component_type == "earnings":
 			# Rebuilt on every earnings pass, like the rows they mirror.
@@ -2078,9 +2088,7 @@ class SalarySlip(AccountsController):
 
 		# A component may have two rows whose conditions exclude each other: it is
 		# withheld only when no row of it gave anything.
-		if self.drop_rows_no_longer_given(component_type, withheld - given) and again:
-			# A formula may have counted a row that has now gone: once more, without it.
-			self.add_structure_components(component_type, again=False)
+		return self.drop_rows_no_longer_given(component_type, withheld - given)
 
 	def add_structure_component(self, struct_row, component_type):
 		"""Put one row of the Salary Structure on the slip. Returns True when it wrote

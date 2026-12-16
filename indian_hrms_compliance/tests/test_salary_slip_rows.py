@@ -106,13 +106,19 @@ class TestTheStructurePass(unittest.TestCase):
 		drop, _ = self.run_pass([("PF", False), ("ESI", False), ("Basic", True), ("PT", None)])
 		self.assertEqual(drop.call_args[0], ("earnings", {"PF", "ESI"}))
 
-	def test_rows_dropped_the_pass_runs_once_more_and_no_further(self):
-		# a formula may have counted a row that has now gone; even if the second pass
-		# drops again, there is no third
-		drop, row = self.run_pass([("Night", False), ("Shift", True)], dropped=(True, True))
-		self.assertEqual((drop.call_count, row.call_count), (2, 4))
+	def test_rows_dropped_the_pass_runs_again_until_nothing_more_goes(self):
+		# a formula may have counted a row that has now gone, and the next one that
+		drop, row = self.run_pass(
+			[("Canteen", False), ("Card", True), ("Fee", True)], dropped=(True, True, False)
+		)
+		self.assertEqual((drop.call_count, row.call_count), (3, 9))
 		drop, row = self.run_pass([("Night", False), ("Shift", True)])
 		self.assertEqual((drop.call_count, row.call_count), (1, 2))
+
+	def test_no_more_passes_than_a_chain_can_be_long(self):
+		# two rows that keep taking each other off: a chain is never longer than the table
+		drop, row = self.run_pass([("Night", False), ("Shift", True)], dropped=(True,) * 9)
+		self.assertEqual((drop.call_count, row.call_count), (3, 6))
 
 	def test_what_the_pass_rebuilds_starts_empty_each_time(self):
 		# or a second pass would count an accrual twice
