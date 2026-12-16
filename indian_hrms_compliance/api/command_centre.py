@@ -22,14 +22,17 @@ from frappe.utils import (
 	cint,
 	date_diff,
 	flt,
+	format_datetime,
 	get_datetime,
 	get_first_day,
+	get_fullname,
 	get_last_day,
 	getdate,
 	now_datetime,
 )
 
 from indian_hrms_compliance.compat import agg
+from indian_hrms_compliance.overrides.salary_structure_validator import enforcement_level
 
 ROLES = ("HR Manager", "HR User", "System Manager")
 # Totals of pay are for those who run payroll, not for every HR user.
@@ -539,7 +542,55 @@ def _actions(scope):
 		money="amount_filed",
 	)
 
+	_checks_not_enforced(actions)
+
 	return sorted(actions, key=lambda row: TONE_ORDER.get(row["tone"], 3))
+
+
+def _checks_not_enforced(actions):
+	"""A row for as long as the statutory checks on pay do not refuse a save: a level
+	lowered to get one case through is otherwise forgotten. The figure is what the
+	checks let through since. It is a setting of the whole site, so the company and
+	branch in view do not narrow it."""
+	level = enforcement_level()
+	if level == "HARD":
+		return
+	lowered = frappe.get_all(
+		"Version",
+		filters={
+			"ref_doctype": "HR Settings",
+			"docname": "HR Settings",
+			"data": ("like", '%"wage_code_enforcement"%'),
+		},
+		fields=["creation", "owner"],
+		order_by="creation desc",
+		limit=1,
+	)
+	let_through = {"severity": "HARD"}
+	hint = [
+		_("Nothing refuses a salary structure, assignment or slip that breaks a rule.")
+		if level == "OFF"
+		else _("A salary structure, assignment or slip that breaks a rule is saved with a warning.")
+	]
+	if lowered:
+		let_through["creation"] = (">=", lowered[0].creation)
+		hint.append(
+			_("Since {0}, by {1}.").format(
+				format_datetime(lowered[0].creation), get_fullname(lowered[0].owner)
+			)
+		)
+	hint.append(_("The figure is what went through. Set Wage Code Enforcement back to HARD in HR Settings."))
+	actions.append(
+		{
+			"label": _("Statutory checks on pay are switched off")
+			if level == "OFF"
+			else _("Statutory checks on pay only warn"),
+			"count": _count("Salary Structure Validation Log", let_through),
+			"tone": "red" if level == "OFF" else "amber",
+			"hint": " ".join(hint),
+			"route": list_route("Salary Structure Validation Log", let_through),
+		}
+	)
 
 
 def _without_salary_structure(scope):

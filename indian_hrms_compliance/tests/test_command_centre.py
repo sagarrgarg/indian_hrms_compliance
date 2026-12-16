@@ -7,10 +7,12 @@ A figure and the list it opens share one set of filters, so these rules decide b
 """
 
 import unittest
-from datetime import date
+from datetime import date, datetime
+from unittest.mock import patch
 
 import frappe
 
+from indian_hrms_compliance.api import command_centre
 from indian_hrms_compliance.api.command_centre import (
 	NOBODY,
 	TONE_ORDER,
@@ -150,3 +152,97 @@ class TestUnusedFeatures(unittest.TestCase):
 		out = _without_unused(section, {})
 		self.assertEqual(len(out["tiles"]), 1)
 		self.assertEqual(out["unused"], [])
+
+
+class TestChecksNotEnforced(unittest.TestCase):
+	"""While the statutory checks on pay do not refuse a save, the waiting list says so:
+	a level lowered to get one case through is otherwise forgotten."""
+
+	LOWERED = datetime(2026, 12, 16, 13, 42, 5)
+
+	def row(self, level, versions=None, let_through=22):
+		actions, asked = [], {}
+		read = frappe.get_all
+
+		def get_all(doctype, *args, **how):
+			if doctype != "Version":
+				# what formatting a date reads on a cold cache
+				return read(doctype, *args, **how)
+			asked["versions"] = (doctype, how)
+			return (
+				[frappe._dict(creation=self.LOWERED, owner="hr@example.com")]
+				if versions is None
+				else versions
+			)
+
+		def count(doctype, filters):
+			asked["count"] = (doctype, filters)
+			return let_through
+
+		with (
+			patch.object(command_centre, "enforcement_level", lambda: level),
+			patch.object(command_centre, "_count", count),
+			patch.object(command_centre, "get_fullname", lambda user: "Asha Rao"),
+			patch.object(frappe, "get_all", get_all),
+		):
+			command_centre._checks_not_enforced(actions)
+		return actions, asked
+
+	def test_hard_adds_nothing_and_reads_nothing(self):
+		self.assertEqual(self.row("HARD"), ([], {}))
+
+	def test_switched_off_is_urgent_and_counts_what_went_through(self):
+		actions, asked = self.row("OFF")
+		self.assertEqual(len(actions), 1)
+		row = actions[0]
+		self.assertEqual(row["label"], "Statutory checks on pay are switched off")
+		self.assertEqual((row["tone"], row["count"]), ("red", 22))
+		since = {"severity": "HARD", "creation": (">=", self.LOWERED)}
+		self.assertEqual(asked["count"], ("Salary Structure Validation Log", since))
+		self.assertEqual(row["route"], list_route("Salary Structure Validation Log", since))
+		self.assertIn("Asha Rao", row["hint"])
+		self.assertIn("HR Settings", row["hint"])
+
+	def test_the_figure_opens_the_rows_it_counted(self):
+		actions, _asked = self.row("OFF")
+		self.assertEqual(
+			actions[0]["route"]["filters"],
+			{"severity": "HARD", "creation": [">=", "2026-12-16 13:42:05"]},
+		)
+
+	def test_only_warning_is_less_urgent(self):
+		actions, _asked = self.row("WARN")
+		self.assertEqual(actions[0]["label"], "Statutory checks on pay only warn")
+		self.assertEqual(actions[0]["tone"], "amber")
+
+	def test_the_row_stays_when_nothing_went_through_yet(self):
+		actions, _asked = self.row("OFF", let_through=0)
+		self.assertEqual([row["count"] for row in actions], [0])
+
+	def test_who_lowered_it_is_the_last_recorded_change_of_the_setting(self):
+		_actions, asked = self.row("OFF")
+		doctype, how = asked["versions"]
+		self.assertEqual(doctype, "Version")
+		self.assertEqual(
+			how["filters"],
+			{
+				"ref_doctype": "HR Settings",
+				"docname": "HR Settings",
+				"data": ("like", '%"wage_code_enforcement"%'),
+			},
+		)
+		self.assertEqual((how["order_by"], how["limit"]), ("creation desc", 1))
+
+	def test_the_row_is_on_the_waiting_list_of_the_page(self):
+		with patch.object(command_centre, "enforcement_level", lambda: "OFF"):
+			waiting = command_centre._actions(command_centre.get_scope())
+		rows = [row for row in waiting if row["label"] == "Statutory checks on pay are switched off"]
+		self.assertEqual(len(rows), 1)
+		# urgent rows lead the list
+		self.assertEqual(waiting[0]["tone"], "red")
+
+	def test_a_change_nobody_recorded_counts_every_row(self):
+		actions, asked = self.row("OFF", versions=[])
+		self.assertEqual(asked["count"], ("Salary Structure Validation Log", {"severity": "HARD"}))
+		self.assertNotIn("Asha Rao", actions[0]["hint"])
+		self.assertIn("HR Settings", actions[0]["hint"])

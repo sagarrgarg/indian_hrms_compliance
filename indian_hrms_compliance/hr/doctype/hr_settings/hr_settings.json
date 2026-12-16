@@ -1012,7 +1012,7 @@
    "fieldtype": "Select",
    "label": "Wage Code Enforcement",
    "options": "HARD\nWARN\nOFF",
-   "description": "HARD blocks save; WARN only msgprints; OFF skips the check."
+   "description": "HARD refuses the save, WARN shows the issue and saves, OFF lets it through unsaid. It governs every hard statutory check on salary structures, assignments and salary slips, not only the 50% rule. The HR Command Centre says so for as long as it is not HARD."
   },
   {
    "fieldname": "column_break_wc_1",
@@ -1390,7 +1390,7 @@
  "idx": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-17 16:30:00.000000",
+ "modified": "2026-12-17 17:30:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HR Settings",

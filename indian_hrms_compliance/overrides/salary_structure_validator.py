@@ -8,8 +8,9 @@ on save. Each check returns either None (clean) or a tuple
 ``(severity, code, message)``.
 
 Severities:
-  * HARD — throws unless HR Settings.wage_code_enforcement == "OFF".
-    Blocks save.
+  * HARD — what HR Settings.wage_code_enforcement decides: at HARD it throws
+    and blocks the save, at WARN it is shown and the save goes through, at
+    OFF it goes through unsaid.
   * WARN — msgprint, doesn't block.
   * INFO — quiet msgprint (alert style).
 
@@ -106,6 +107,17 @@ def validate_salary_structure_assignment(doc, method=None):
 	_dispatch_issues_with_target(target, issues)
 
 
+ENFORCEMENT_LEVELS = ("HARD", "WARN", "INFO", "OFF")
+
+
+def enforcement_level():
+	"""How hard every statutory check here is enforced (HR Settings): HARD refuses the
+	save, WARN shows the issue and saves, OFF lets it through unsaid. A value nobody
+	defined is read as HARD."""
+	level = str(_hr_setting("wage_code_enforcement", "HARD") or "HARD").upper()
+	return level if level in ENFORCEMENT_LEVELS else "HARD"
+
+
 def _dispatch_issues(doc, issues):
 	target = doc.name or doc.salary_structure_name
 	_dispatch_issues_with_target(target, issues)
@@ -124,15 +136,24 @@ def _dispatch_issues_with_target(target, issues):
 		for sev, code, msg in issues:
 			record_issue(target, sev, code, msg)
 
-	enforcement = (_hr_setting("wage_code_enforcement", "HARD") or "HARD").upper()
+	enforcement = enforcement_level()
 
 	if hards and enforcement != "OFF":
 		formatted = "\n".join(f"  [{code}] {msg}" for _, code, msg in hards)
-		frappe.throw(
-			_("Salary Structure validation failed with {0} HARD issue(s):\n{1}").format(
-				len(hards), formatted
-			),
+		if enforcement == "HARD":
+			frappe.throw(
+				_("Salary Structure validation failed with {0} HARD issue(s):\n{1}").format(
+					len(hards), formatted
+				),
+				title=_("Statutory Compliance"),
+			)
+		frappe.msgprint(
+			_(
+				"Saved with {0} issue(s) that would have refused it, because the statutory checks "
+				"are set to warn in HR Settings:\n{1}"
+			).format(len(hards), formatted),
 			title=_("Statutory Compliance"),
+			indicator="orange",
 		)
 
 	for sev, code, msg in warns:
@@ -362,9 +383,7 @@ def check_wage_code_50_rule(doc):
 	actual_pct = (basic_da / total) * 100 if total else 0
 	if actual_pct + 0.001 >= pct_floor:
 		return None
-	severity = (_hr_setting("wage_code_enforcement", "HARD") or "HARD").upper()
-	if severity not in ("HARD", "WARN", "INFO", "OFF"):
-		severity = "HARD"
+	severity = enforcement_level()
 	if severity == "OFF":
 		return None
 	return (
@@ -1012,18 +1031,77 @@ def check_basic_within_base(doc):
 def validate_salary_slip_basic_floor(doc, method=None):
 	"""doc_event on Salary Slip.validate — backstop for the same rule when the
 	drop comes from anywhere other than a new assignment (an amended formula,
-	a UAN change that flips the Basic branch, a re-based structure)."""
+	a UAN change that flips the Basic branch, a re-based structure).
+
+	A drop a new assignment brought is not judged here a second time: the
+	assignment was judged when it was saved, at the level in force that day,
+	and a payroll run that follows it must not be refused for it."""
 	if doc.docstatus == 2 or not (doc.employee and doc.company and doc.start_date):
 		return
 	previous_wage, previous_slip = _last_pf_wage(doc.employee, doc.company, doc.start_date, doc.name)
 	if not previous_wage:
 		return
 	current_wage = _slip_pf_wage(doc, get_mapping_for_company(doc.company))
-	if current_wage is not None and current_wage + 0.5 < previous_wage:
-		_dispatch_issues_with_target(
-			doc.salary_structure or doc.name,
-			[_basic_reduced_issue(doc.employee, current_wage, previous_wage, previous_slip)],
-		)
+	if current_wage is None or current_wage + 0.5 >= previous_wage:
+		return
+	if _assigned_after(doc, previous_slip, current_wage):
+		return
+	_dispatch_issues_with_target(
+		doc.salary_structure or doc.name,
+		[_basic_reduced_issue(doc.employee, current_wage, previous_wage, previous_slip)],
+	)
+
+
+def _assigned_after(slip, earlier_slip, wage):
+	"""Whether the fall to `wage` on `slip` is the doing of an assignment that
+	began after `earlier_slip` did: that slip is then the one the assignment's
+	own check looks at, so the fall from it has been judged. An assignment dated
+	back to that slip's start or before it claims the months already paid on the
+	higher wage, and is not.
+
+	The assignment answers for the fall only down to the Basic + DA it gives
+	itself: a slip that pays less than that fell for another reason (a UAN
+	taken off since), which is what the slip is here to catch. A rupee is
+	allowed for rounding.
+
+	The assignment is found as the slip finds it: the latest one in force by the
+	end of its period."""
+	assignment = frappe.get_all(
+		"Salary Structure Assignment",
+		filters={
+			"employee": slip.employee,
+			"docstatus": 1,
+			"from_date": ("<=", slip.end_date or slip.start_date),
+		},
+		fields=["name", "from_date", "salary_structure", "base"],
+		order_by="from_date desc",
+		limit=1,
+	)
+	if not assignment:
+		return False
+	began = frappe.db.get_value("Salary Slip", earlier_slip, "start_date")
+	if not began or getdate(assignment[0].from_date) <= getdate(began):
+		return False
+	gives = _assigned_pf_wage(slip, assignment[0])
+	return gives > 0 and flt(wage) + 1 >= gives
+
+
+# What stands for the UAN of someone PF was deducted from, when theirs is empty today.
+PF_MEMBER_UAN = "100000000000"
+
+
+def _assigned_pf_wage(slip, assignment):
+	"""Full-month Basic + DA the assignment gives, worked out as its own check
+	works it out. The employee is read as a PF member whatever their UAN says
+	today: PF was deducted from them."""
+	uan = frappe.db.get_value("Employee", slip.employee, "uan_number") or PF_MEMBER_UAN
+	mapping = get_mapping_for_company(slip.company)
+	structure = frappe.get_cached_doc("Salary Structure", assignment.salary_structure)
+	return sum(
+		_row_monthly_amount(r, flt(assignment.base), {"uan_number": uan})
+		for r in structure.earnings or []
+		if _is_pf_wage_row(r, mapping) and not r.statistical_component
+	)
 
 
 # ---------------------------------------------------------------------------
