@@ -50,17 +50,21 @@ def execute(filters=None):
 			}
 		)
 
+	# what the return itself would say: who is not on it, and what does not add up
+	said = "<br>".join(frappe.utils.escape_html(line) for line in exceptions if line)
 	if not data:
+		# the report shows no message above an empty table, so it is said here
 		frappe.msgprint(
 			_("No ESI-covered employees found in submitted Salary Slips for {0} in {1}.").format(
 				frappe.bold(filters.company), frappe.bold(getdate(wage_month).strftime("%b %Y"))
-			),
+			)
+			+ (f"<br><br>{said}" if said else ""),
 			title=_("Nothing to show"),
 			indicator="orange",
 		)
 
 	data.sort(key=lambda x: (x["employee_name"] or "", x["employee"] or ""))
-	return get_columns(), data
+	return get_columns(), data, said or None
 
 
 def _department_employees(filters):
