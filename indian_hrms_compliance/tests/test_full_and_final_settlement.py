@@ -324,6 +324,54 @@ class TestPaymentEntry(unittest.TestCase):
 		bank = next(r for r in rows if r.reference_type == "Full and Final Statement")
 		self.assertEqual(bank.credit_in_account_currency, 80000)
 
+	def test_the_entry_names_the_statement_it_settles(self):
+		doc = self.statement()
+		doc.append("payables", {"component": "Gratuity", "amount": 100000, "account": "Payable - X"})
+		doc.total_payable_amount, doc.total_receivable_amount = 100000, 0
+		entry = doc.create_journal_entry()
+		self.assertEqual(entry.full_and_final_statement, "FNF-X")
+		self.assertEqual(entry.voucher_type, "Bank Entry")
+
+	def test_equal_sides_need_no_bank_line(self):
+		doc = self.statement()
+		doc.append("payables", {"component": "Gratuity", "amount": 30000.1, "account": "Payable - X"})
+		doc.append("payables", {"component": "Bonus", "amount": 20000.2, "account": "Payable - X"})
+		doc.append("payables", {"component": "Leave Encashment", "amount": 900, "paid_via_salary_slip": 1})
+		doc.append("receivables", {"component": "Notice Period Shortfall", "amount": 50000.3})
+		doc.total_payable_amount, doc.total_receivable_amount = 50900.3, 50000.3
+		self.assertEqual(doc.net_payable(), 0)
+		entry = doc.create_journal_entry()
+		rows = entry.accounts
+		self.assertEqual(len(rows), 3)
+		for row in rows:
+			# ERPNext refuses a line with neither a debit nor a credit
+			self.assertTrue(row.debit_in_account_currency or row.credit_in_account_currency)
+			self.assertNotEqual(row.reference_type, "Full and Final Statement")
+		self.assertAlmostEqual(
+			sum(r.debit_in_account_currency or 0 for r in rows),
+			sum(r.credit_in_account_currency or 0 for r in rows),
+		)
+		# nothing goes through the bank, so no bank reference is asked for
+		self.assertEqual(entry.voucher_type, "Journal Entry")
+		self.assertEqual(entry.full_and_final_statement, "FNF-X")
+
+	def test_a_typed_line_on_a_party_account_names_the_employee(self):
+		doc = self.statement()
+		doc.append("payables", {"component": "Ex Gratia", "amount": 900, "account": "Expense - X"})
+		doc.append("receivables", {"component": "Shortage", "amount": 400, "account": "Debtors - X"})
+		doc.total_payable_amount, doc.total_receivable_amount = 900, 400
+		real = frappe.db.get_value
+
+		def looked_up(doctype, name=None, *args, **kwargs):
+			if doctype == "Account":
+				return "Receivable" if name == "Debtors - X" else None
+			return real(doctype, name, *args, **kwargs)
+
+		with patch.object(frappe.db, "get_value", side_effect=looked_up):
+			rows = {r.account: r for r in doc.create_journal_entry().accounts}
+		self.assertEqual((rows["Debtors - X"].party_type, rows["Debtors - X"].party), ("Employee", "EMP-X"))
+		self.assertFalse(rows["Expense - X"].party)
+
 	def test_advances_and_claims_are_settled_by_the_entry(self):
 		doc = self.statement()
 		doc.append(
@@ -475,6 +523,7 @@ class TestPaidOnce(unittest.TestCase):
 		fnf = unittest.mock.MagicMock()
 		fnf.status = status
 		fnf.money_moved_by.return_value = moved
+		fnf.reversed_by = lambda doc: full_and_final_statement.FullandFinalStatement.reversed_by(fnf, doc)
 		with patch.object(frappe, "get_doc", return_value=fnf) as fetched:
 			full_and_final_statement.update_full_and_final_statement_status(entry)
 		return fnf, fetched
@@ -518,6 +567,51 @@ class TestPaidOnce(unittest.TestCase):
 		doc.total_receivable_amount = 130000
 		self.assertGreater(doc.money_moved_by(entry(30000, 0)), 0)
 		self.assertLess(doc.money_moved_by(entry(0, 30000)), 0)
+
+	def made_from(self, docstatus, statement="FNF-1", **extra):
+		"""An entry made from the statement, none of whose lines names it."""
+		entry = self.entry(docstatus)
+		entry.update({"full_and_final_statement": statement, **extra})
+		return entry
+
+	def test_an_entry_made_from_the_statement_settles_it_without_a_line_naming_it(self):
+		fnf, fetched = self.statement_marked(self.made_from(1), "Unpaid", moved=0)
+		fetched.assert_called_once_with("Full and Final Statement", "FNF-1")
+		fnf.db_set.assert_called_once_with("status", "Paid")
+		fnf.update_linked_payable_documents.assert_called_once()
+
+	def test_cancelling_it_reopens_the_statement(self):
+		fnf, _fetched = self.statement_marked(self.made_from(2), "Paid", moved=0)
+		fnf.db_set.assert_called_once_with("status", "Unpaid")
+
+	def test_its_reversal_reopens_the_statement_though_no_money_moves(self):
+		fnf, _fetched = self.statement_marked(self.made_from(1, reversal_of="JV-1"), "Paid", moved=0)
+		fnf.db_set.assert_called_once_with("status", "Unpaid")
+		fnf, _fetched = self.statement_marked(self.made_from(2, reversal_of="JV-1"), "Unpaid", moved=0)
+		fnf.db_set.assert_called_once_with("status", "Paid")
+
+	def test_a_second_entry_is_refused_though_no_money_moves(self):
+		with self.assertRaises(frappe.ValidationError):
+			self.statement_marked(self.made_from(1), "Paid", moved=0)
+
+	def test_the_bank_line_decides_before_the_reversal_mark(self):
+		# money back through the bank is a reversal whatever the entry says of itself
+		fnf, _fetched = self.statement_marked(self.made_from(1), "Paid", moved=-1)
+		fnf.db_set.assert_called_once_with("status", "Unpaid")
+		# and money out is a payment even on an entry marked as reversing another
+		with self.assertRaises(frappe.ValidationError):
+			self.statement_marked(self.made_from(1, reversal_of="JV-1"), "Paid", moved=1)
+
+	def test_an_entry_naming_its_statement_twice_settles_it_once(self):
+		entry = self.entry(1, "FNF-1")
+		entry.full_and_final_statement = "FNF-1"
+		fnf, fetched = self.statement_marked(entry, "Unpaid")
+		self.assertEqual(fetched.call_count, 1)
+		fnf.db_set.assert_called_once_with("status", "Paid")
+
+	def test_an_entry_of_no_statement_touches_none(self):
+		_fnf, fetched = self.statement_marked(self.entry(1), "Unpaid")
+		fetched.assert_not_called()
 
 	def test_two_lines_of_one_entry_pay_the_statement_once(self):
 		fnf, fetched = self.statement_marked(self.entry(1, "FNF-1", "FNF-1"), "Unpaid")

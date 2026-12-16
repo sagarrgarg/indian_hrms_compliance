@@ -383,6 +383,21 @@ def apply_property_setters():
 def get_custom_fields():
 	"""HR specific custom fields that need to be added to the masters in ERPNext"""
 	return {
+		"Journal Entry": [
+			{
+				# the entry that settles a Full and Final Statement: set when the entry is
+				# made from the statement, and what marks the statement Paid
+				"fieldname": "full_and_final_statement",
+				"fieldtype": "Link",
+				"label": _("Full and Final Statement"),
+				"options": "Full and Final Statement",
+				# in the heading of the form on ERPNext 15 and 16 alike
+				"insert_after": "posting_date",
+				"depends_on": "full_and_final_statement",
+				"read_only": 1,
+				"print_hide": 1,
+			},
+		],
 		"Salary Component": [
 			{
 				"fieldname": "exclude_from_gross_wages",

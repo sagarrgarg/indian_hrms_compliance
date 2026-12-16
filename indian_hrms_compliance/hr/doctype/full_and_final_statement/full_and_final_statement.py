@@ -258,21 +258,34 @@ class FullandFinalStatement(Document):
 					},
 				)
 
-		jv.append(
-			"accounts",
-			{
-				"account": self.bank_account(),
-				"credit_in_account_currency": difference if difference > 0 else 0,
-				"debit_in_account_currency": -(difference) if difference < 0 else 0,
-				"reference_type": self.doctype,
-				"reference_name": self.name,
-			},
-		)
+		if difference:
+			jv.append(
+				"accounts",
+				{
+					"account": self.bank_account(),
+					"credit_in_account_currency": difference if difference > 0 else 0,
+					"debit_in_account_currency": -(difference) if difference < 0 else 0,
+					"reference_type": self.doctype,
+					"reference_name": self.name,
+				},
+			)
+		else:
+			# what is owed to the employee and what the employee owes cancel out:
+			# nothing passes through the bank, the entry only sets one against the other
+			jv.voucher_type = "Journal Entry"
+		# the entry settles this statement whatever is later changed on its rows
+		jv.full_and_final_statement = self.name
 		# Left empty, the form fills in the cost centre of the user's own default company,
 		# and an entry of any other company is then refused.
 		cost_center = self.cost_center()
 		for row in jv.accounts:
 			row.cost_center = cost_center
+			# ERPNext refuses a line on a receivable or payable account that names no party
+			if not row.party and frappe.db.get_value("Account", row.account, "account_type") in (
+				"Receivable",
+				"Payable",
+			):
+				row.party_type, row.party = "Employee", self.employee
 		return jv
 
 	def net_payable(self):
@@ -281,7 +294,7 @@ class FullandFinalStatement(Document):
 		paid_here = sum(
 			flt(d.amount) for d in self.payables if flt(d.amount) > 0 and not d.paid_via_salary_slip
 		)
-		return paid_here - flt(self.total_receivable_amount)
+		return flt(paid_here - flt(self.total_receivable_amount), self.precision("total_payable_amount"))
 
 	def money_moved_by(self, entry):
 		"""Above zero when a journal entry moves the statement's money the way its payment
@@ -292,6 +305,13 @@ class FullandFinalStatement(Document):
 			if row.reference_type == self.doctype and row.reference_name == self.name
 		)
 		return moved * self.net_payable()
+
+	def reversed_by(self, entry) -> bool:
+		"""True when a journal entry takes the settlement back instead of making it. Where
+		no money passes through the bank the rows cannot tell, so ERPNext's own mark of
+		a reversing entry decides."""
+		moved = self.money_moved_by(entry)
+		return moved < 0 or (not moved and bool(entry.get("reversal_of")))
 
 	def bank_account(self):
 		"""Where the settlement is likely paid from: the account of the mode the salary is
@@ -399,16 +419,22 @@ def get_account_and_amount(ref_doctype, ref_document, company):
 
 
 def update_full_and_final_statement_status(doc, method=None):
-	"""Updates FnF status on Journal Entry Submission/Cancellation"""
+	"""A journal entry submitted or cancelled: the statements it settles follow. They are
+	the one the entry was made from and any its rows name."""
 	statements = dict.fromkeys(
-		entry.reference_name
-		for entry in doc.accounts
-		if entry.reference_type == "Full and Final Statement" and entry.reference_name
+		[
+			doc.get("full_and_final_statement"),
+			*(
+				entry.reference_name
+				for entry in doc.accounts
+				if entry.reference_type == "Full and Final Statement"
+			),
+		]
 	)
-	for name in statements:
+	for name in filter(None, statements):
 		fnf = frappe.get_doc("Full and Final Statement", name)
-		moved = fnf.money_moved_by(doc)
-		if doc.docstatus == 1 and moved > 0 and fnf.status == "Paid":
+		reverses = fnf.reversed_by(doc)
+		if doc.docstatus == 1 and not reverses and fnf.status == "Paid":
 			frappe.throw(
 				_(
 					"Full and Final Statement {0} is already paid: this entry would pay it a second time."
@@ -416,7 +442,7 @@ def update_full_and_final_statement_status(doc, method=None):
 				title=_("Already Paid"),
 			)
 		# a reversal takes the payment back, and cancelling the reversal restores it
-		paid = (doc.docstatus == 1) != (moved < 0)
+		paid = (doc.docstatus == 1) != reverses
 		fnf.db_set("status", "Paid" if paid else "Unpaid")
 		fnf.notify_update()
 		fnf.update_linked_payable_documents()

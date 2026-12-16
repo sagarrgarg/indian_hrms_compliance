@@ -189,14 +189,11 @@
  "is_submittable": 1,
  "links": [
   {
-   "is_child_table": 1,
-   "link_doctype": "Journal Entry Account",
-   "link_fieldname": "reference_name",
-   "parent_doctype": "Journal Entry",
-   "table_fieldname": "accounts"
+   "link_doctype": "Journal Entry",
+   "link_fieldname": "full_and_final_statement"
   }
  ],
- "modified": "2024-04-19 15:45:04.206575",
+ "modified": "2026-12-17 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Full and Final Statement",
