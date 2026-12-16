@@ -364,51 +364,140 @@ def _how_they_left(employee):
 	) or (None, None)
 
 
-def _exits_to_say(company, month_start, month_end, already, mapping):
-	"""Insured persons whose exit this return has to say: they were in last month's
-	(ESI on their slip, or still covered then), nothing is paid to them this month, and
-	their last day has passed. Someone paid in the month they left lands here, the
-	month after: their own month's row has wages, so it cannot carry the last day."""
+EXIT_REASONS = (LEFT, RETIRED, EXPIRED, RETRENCHED)
+# How far back the returns made here are read for people they carried: a last day
+# typed late is still told, and a contribution period is six months.
+MONTHS_BACK = 6
+
+
+def _returns_made(company, month_start, month_end):
+	"""Rows of the returns made here for the months around this one (not this month's own)."""
+	parent = frappe.qb.DocType("ESI Monthly Contribution")
+	row = frappe.qb.DocType("ESI Monthly Row")
+	return (
+		frappe.qb.from_(row)
+		.join(parent)
+		.on(parent.name == row.parent)
+		.select(
+			row.employee,
+			row.employee_name,
+			row.ip_number,
+			row.total_wages,
+			row.reason_code_for_zero,
+			row.last_working_day,
+			parent.wage_month,
+		)
+		.where(
+			(row.parenttype == "ESI Monthly Contribution")
+			& (parent.company == company)
+			& (parent.filing_status.isin(["Generated", "Filed"]))
+			& (parent.wage_month >= add_months(month_start, -MONTHS_BACK))
+			& ((parent.wage_month < month_start) | (parent.wage_month > month_end))
+		)
+		.orderby(parent.wage_month)
+		.run(as_dict=True)
+	)
+
+
+def _exits_to_say(company, month_start, month_end, paid, mapping):
+	"""Insured persons whose exit this return has to say, and those it cannot say yet.
+
+	Someone paid in the month they left has wages on that month's row, so it cannot
+	carry the last day: they are told the month after. They are found on last month's
+	slips (ESI on the slip, or still covered then), and on the returns made here in
+	the last six months, so a last day typed late is still told.
+
+	Not told: someone on this month's return; an insured person (the IP number) still
+	in service or paid this month under another Employee record (a transfer to a new
+	Employee ID, someone taken on again); someone a return made here has told already.
+	Held back, and named: someone with a Salary Slip still in draft, as ESIC drops an
+	insured person once told, and their wages are not on a return yet.
+
+	Returns ``(exit rows, labels of those held back)``."""
+	already = {row["employee"] for row in paid}
+	paid_ips = {row["ip_number"] for row in paid if row["ip_number"]}
 	last_month = add_months(month_start, -1)
-	slips = frappe.get_all(
+	made = _returns_made(company, month_start, month_end)
+	told = {r.employee for r in made if r.last_working_day or r.reason_code_for_zero in EXIT_REASONS}
+	told_ips = {
+		r.ip_number
+		for r in made
+		if r.ip_number and (r.last_working_day or r.reason_code_for_zero in EXIT_REASONS)
+	}
+	made_last_month = any(last_month <= getdate(r.wage_month) < month_start for r in made)
+
+	# who may have left: on a slip of last month, or carried with wages by a return made here
+	candidates = {}
+	for meta in frappe.get_all(
 		"Salary Slip",
 		filters={
 			"company": company,
 			"docstatus": 1,
 			"start_date": ("between", [last_month, add_days(month_start, -1)]),
-			"employee": ("not in", list(already) or [""]),
 		},
 		fields=["name", "employee", "employee_name"],
 		order_by="employee",
-	)
-	covered, rows = None, {}
-	for meta in slips:
-		if meta.employee in rows:
+	):
+		candidates.setdefault(meta.employee, frappe._dict(employee_name=meta.employee_name, slip=meta.name))
+	for r in made:
+		if flt(r.total_wages) and getdate(r.wage_month) < month_start:
+			candidates.setdefault(r.employee, frappe._dict(employee_name=r.employee_name, slip=None))
+
+	in_service = None
+	covered, exits, held = None, {}, []
+	for employee, seen in candidates.items():
+		if employee in already or employee in told:
 			continue
 		emp = (
-			frappe.db.get_value("Employee", meta.employee, ["esic_ip_number", "relieving_date"], as_dict=True)
+			frappe.db.get_value("Employee", employee, ["esic_ip_number", "relieving_date"], as_dict=True)
 			or {}
 		)
 		if not emp.get("relieving_date") or getdate(emp.relieving_date) > month_end:
 			continue
-		figures = _slip_esi(_load_slip(meta.name), mapping)
-		if not (figures["employee"] or figures["employer"]):
-			if covered is None:
-				covered = covered_earlier_in_period(company, last_month, mapping)
-			if meta.employee not in covered:
+		ip, relieved = emp.get("esic_ip_number"), getdate(emp.relieving_date)
+		if ip and (ip in paid_ips or ip in told_ips):
+			continue
+		if seen.slip:
+			figures = _slip_esi(_load_slip(seen.slip), mapping)
+			if not (figures["employee"] or figures["employer"]):
+				if covered is None:
+					covered = covered_earlier_in_period(company, last_month, mapping)
+				if employee not in covered:
+					continue
+				# Without wages last month and gone by then: that month's own row told it.
+				# Had a return been made here for that month, it would be among the told
+				# above; it is not, so that return said "on leave" and the day came later.
+				unpaid = not (figures["basic_da"] or figures["gross"])
+				if unpaid and relieved < month_start and not made_last_month:
+					continue
+		if ip:
+			if in_service is None:
+				in_service = _ips_in_service(company, month_end)
+			if in_service.get(ip, set()) - {employee}:
 				continue
-			# without wages last month and gone by then: that month's own row told it
-			unpaid = not (figures["basic_da"] or figures["gross"])
-			if unpaid and getdate(emp.relieving_date) < month_start:
-				continue
-		rows[meta.employee] = exit_row(
-			meta.employee,
-			meta.employee_name,
-			emp.get("esic_ip_number"),
-			getdate(emp.relieving_date),
-			*_how_they_left(meta.employee),
-		)
-	return list(rows.values())
+		label = f"{employee} ({seen.employee_name})"
+		if frappe.db.exists("Salary Slip", {"employee": employee, "company": company, "docstatus": 0}):
+			held.append(label)
+			continue
+		row = exit_row(employee, seen.employee_name, ip, relieved, *_how_they_left(employee))
+		# two Employee records of one insured person that have both left: one row, the later day
+		key = ip or employee
+		if key not in exits or exits[key]["last_working_day"] < relieved:
+			exits[key] = row
+	return list(exits.values()), held
+
+
+def _ips_in_service(company, month_end):
+	"""IP number -> the Employee records of the company still in service at the month's end."""
+	out = {}
+	for emp in frappe.get_all(
+		"Employee",
+		filters={"company": company, "esic_ip_number": ("is", "set")},
+		fields=["name", "esic_ip_number", "relieving_date"],
+	):
+		if not emp.relieving_date or getdate(emp.relieving_date) > month_end:
+			out.setdefault(emp.esic_ip_number, set()).add(emp.name)
+	return out
 
 
 def build_esi_rows(company, wage_month, settings=None, mapping=None):
@@ -519,8 +608,14 @@ def build_esi_rows(company, wage_month, settings=None, mapping=None):
 			}
 		)
 
-	exits = _exits_to_say(company, month_start, month_end, {row["employee"] for row in rows}, mapping)
+	exits, held = _exits_to_say(company, month_start, month_end, rows, mapping)
 	rows += exits
+	if held:
+		exceptions.append(
+			"- Left, but a Salary Slip of theirs is still a draft, so neither those wages nor the exit "
+			"are on this return (ESIC drops an insured person once the exit is told). Submit the slip, "
+			"or delete it if it is not to be paid, and make the return again: " + _name_list(held)
+		)
 	if exits:
 		exceptions.append(
 			"- Left, and told to ESIC on this return (a row without days or wages, with the reason "
