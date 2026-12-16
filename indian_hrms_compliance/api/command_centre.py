@@ -1120,6 +1120,8 @@ def _exit(scope):
 
 
 def _statutory(scope):
+	from indian_hrms_compliance.overrides.statutory_dues import PAYMENT_RETURN_TYPES
+
 	where = partial(_where, scope, employee=None)
 	today = scope.today
 	open_rows = {"filing_status": ("in", OPEN_FILING)}
@@ -1177,12 +1179,18 @@ def _statutory(scope):
 			note = _("{0} days late").format(-days)
 		else:
 			note = _("in {0} days").format(days) if days else _("today")
+		amount = flt(row.amount_filed)
+		if amount:
+			figure = {"value": amount, "fmt": "currency"}
+		else:
+			# no figure is not a figure of nil: a payment's amount comes with the period's payroll
+			unknown = row.return_type in PAYMENT_RETURN_TYPES
+			figure = {"fmt": "text", "text": _("amount not known yet") if unknown else ""}
 		rows.append(
 			{
 				"label": f"{row.return_type} · {row.period_label}",
 				"sub": None if scope.company else row.company,
-				"value": flt(row.amount_filed),
-				"fmt": "currency",
+				**figure,
 				"note": note,
 				"tone": "red" if days < 0 else ("amber" if days <= 7 else "grey"),
 				"route": {"type": "Form", "doctype": "Compliance Filing", "name": row.name},
