@@ -206,9 +206,16 @@ STATES = [
 		"pt_applicable": 0,
 		"pt_max_annual_cap": 0,
 		"lwf_applicable": 1,
-		"lwf_filing_frequency": "Annual",
-		"lwf_employee_amount": 31,
-		"lwf_employer_amount": 62,
+		# 0.2% of the month's wages, capped; the employer pays twice that (Punjab Labour
+		# Welfare Fund Act, 1965, s.9A as it applies in Haryana). The cap is revised
+		# every January by the Board: 35 from January 2026 (notification of 8 May 2026).
+		# Deducted every month; the year's total is paid before 31 December.
+		"lwf_filing_frequency": "Monthly",
+		"lwf_calculation": "Percentage of Gross",
+		"lwf_employee_percent": 0.2,
+		"lwf_employer_multiplier": 2,
+		"lwf_employee_amount": 35,
+		"lwf_employer_amount": 70,
 		"shops_estab_act_name": "Punjab Shops and Commercial Establishments Act, 1958 (as adopted)",
 		"shops_estab_annual_return_form": "Form F",
 		"shops_estab_annual_return_due": "Renewal as per notification",

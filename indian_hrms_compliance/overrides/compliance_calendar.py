@@ -1140,7 +1140,12 @@ SEED_DEFINITIONS = [
 LWF_SCHEDULES = {
 	"HR": {
 		"frequency": "Annual",
-		"note": "The year's employee and employer contributions are payable before 31 December.",
+		"note": (
+			"The year's employee and employer contributions are payable before 31 December. The cap on "
+			"the employee's share (35 a month in 2026) is revised every January by the Haryana Labour "
+			"Welfare Board, in some years with effect back to January: change the amounts on the "
+			"Indian State when it is notified."
+		),
 		"rows": [("Jan-Dec", "January", 0, "December", 0, "December", 30, 0)],
 	},
 	"DL": {

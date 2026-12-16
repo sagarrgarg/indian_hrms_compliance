@@ -155,3 +155,64 @@ class TestPoshReportYear(unittest.TestCase):
 			),
 			(1, 2, 3, 4),
 		)
+
+
+class TestHaryanaWelfareFund(unittest.TestCase):
+	"""0.2% of the wages a month, capped at 35 from January 2026, and twice that from
+	the employer (Punjab Labour Welfare Fund Act, 1965, s.9A as it applies in Haryana;
+	Board notification of 8 May 2026)."""
+
+	SHIPPED = {"lwf_calculation": "Flat", "lwf_employee_amount": 31, "lwf_employer_amount": 62}
+
+	def seeded(self):
+		import frappe
+
+		from indian_hrms_compliance.patches.v15_0.seed_indian_states import STATES
+
+		return frappe._dict(next(s for s in STATES if s["state_code"] == "HR"))
+
+	def moved(self, on_the_site):
+		import frappe
+		from unittest.mock import patch
+
+		from indian_hrms_compliance.patches.v15_0 import haryana_welfare_fund_of_2026
+
+		written = {}
+		state = frappe._dict(on_the_site) if on_the_site else None
+		with (
+			patch.object(frappe.db, "get_value", return_value=state),
+			patch.object(frappe.db, "set_value", side_effect=lambda dt, name, values: written.update(values)),
+		):
+			haryana_welfare_fund_of_2026.execute()
+		return written
+
+	def test_a_new_site_starts_on_the_rate_of_2026(self):
+		from indian_hrms_compliance.overrides.state_statutory import lwf_amounts
+
+		state = self.seeded()
+		self.assertEqual(lwf_amounts(state, 12000), (24, 48))
+		self.assertEqual(lwf_amounts(state, 17500), (35, 70))
+		self.assertEqual(lwf_amounts(state, 60000), (35, 70))
+		# deducted every month; the year's total is paid before 31 December
+		self.assertEqual(state.lwf_filing_frequency, "Monthly")
+
+	def test_a_site_still_on_the_flat_amounts_it_was_given_is_moved(self):
+		written = self.moved(self.SHIPPED)
+		self.assertEqual(
+			(
+				written["lwf_calculation"],
+				written["lwf_employee_percent"],
+				written["lwf_employer_multiplier"],
+				written["lwf_employee_amount"],
+				written["lwf_employer_amount"],
+				written["lwf_filing_frequency"],
+			),
+			("Percentage of Gross", 0.2, 2, 35, 70, "Monthly"),
+		)
+
+	def test_figures_hr_entered_are_left_alone(self):
+		self.assertEqual(
+			self.moved(self.SHIPPED | {"lwf_employee_amount": 34, "lwf_employer_amount": 68}), {}
+		)
+		self.assertEqual(self.moved(self.SHIPPED | {"lwf_calculation": "Percentage of Gross"}), {})
+		self.assertEqual(self.moved(None), {})
