@@ -280,13 +280,20 @@ class FullandFinalStatement(Document):
 		cost_center = self.cost_center()
 		for row in jv.accounts:
 			row.cost_center = cost_center
-			# ERPNext refuses a line on a receivable or payable account that names no party
-			if not row.party and frappe.db.get_value("Account", row.account, "account_type") in (
-				"Receivable",
-				"Payable",
-			):
-				row.party_type, row.party = "Employee", self.employee
+			self.set_party(row)
 		return jv
+
+	def set_party(self, row):
+		"""ERPNext refuses a line on a receivable or payable account that names no party,
+		and a line that names one on an account of any other type but equity. An account
+		of no type takes either, and keeps what the line was given."""
+		if not row.account:
+			return
+		account_type = frappe.db.get_value("Account", row.account, "account_type")
+		if account_type in ("Receivable", "Payable"):
+			row.party_type, row.party = "Employee", self.employee
+		elif account_type and account_type != "Equity":
+			row.party_type = row.party = None
 
 	def net_payable(self):
 		"""What the statement's own entry pays the employee, or takes when negative. What a

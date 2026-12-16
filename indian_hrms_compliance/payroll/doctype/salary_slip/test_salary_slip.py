@@ -2402,21 +2402,31 @@ def set_salary_component_account(sal_comp, company_list=None):
 	if not isinstance(sal_comp, Document):
 		sal_comp = frappe.get_doc("Salary Component", sal_comp)
 
-	if not sal_comp.get("accounts"):
-		for d in company_list:
-			company_abbr = frappe.get_cached_value("Company", d, "abbr")
+	# This app gives a new component a row for every company, without an account, and
+	# books a salary slip's entries when it is submitted: fill the rows of the
+	# companies asked for.
+	rows = {row.company: row for row in sal_comp.get("accounts") or []}
+	changed = False
+	for d in company_list or []:
+		if rows.get(d) and rows[d].account:
+			continue
+		company_abbr = frappe.get_cached_value("Company", d, "abbr")
 
-			if sal_comp.type == "Earning":
-				account_name = "Salary"
-				parent_account = "Indirect Expenses - " + company_abbr
-			else:
-				account_name = "Salary Deductions"
-				parent_account = "Current Liabilities - " + company_abbr
+		if sal_comp.type == "Earning":
+			account_name = "Salary"
+			parent_account = "Indirect Expenses - " + company_abbr
+		else:
+			account_name = "Salary Deductions"
+			parent_account = "Current Liabilities - " + company_abbr
 
-			sal_comp.append(
-				"accounts", {"company": d, "account": create_account(account_name, d, parent_account)}
-			)
-			sal_comp.save()
+		account = create_account(account_name, d, parent_account)
+		if rows.get(d):
+			rows[d].account = account
+		else:
+			sal_comp.append("accounts", {"company": d, "account": account})
+		changed = True
+	if changed:
+		sal_comp.save()
 
 
 def create_account(account_name, company, parent_account, account_type=None):
@@ -2809,8 +2819,8 @@ def setup_test():
 	frappe.db.set_single_value("HR Settings", "leave_approval_notification_template", None)
 
 
-def make_payroll_period():
-	default_company = erpnext.get_default_company()
+def make_payroll_period(company=None):
+	default_company = company or erpnext.get_default_company()
 	company_based_payroll_period = {
 		default_company: f"_Test Payroll Period {default_company}",
 		"_Test Company": "_Test Payroll Period",

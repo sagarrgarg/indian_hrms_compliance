@@ -4,11 +4,13 @@
 """Rules behind the lines a Full and Final Statement works out by itself.
 
 Gratuity is fifteen days' wages for every completed year of service, a part of a
-year over six months counting as a year; on death and at the end of a fixed term
-no minimum service applies and the exact service counts (Code on Social Security,
-2020, s.53). Absence does not shorten service (s.54). The daily rate is the
-full-month rate, not what a short month paid. Tax is taken only on the lines that
-are income and that no salary slip pays.
+year over six months counting as a year. It needs five years, the fifth complete
+with 240 days (s.54, as the High Courts read it); none on death, where the exact
+service counts, nor on disablement; and one year under the contract at the end of
+a fixed term (Code on Social Security, 2020, s.53; Central Rules 2026, rule 33).
+Absence does not shorten service (s.54). The daily rate is the full-month rate,
+not what a short month paid. Tax is taken only on the lines that are income and
+that no salary slip pays.
 """
 
 import unittest
@@ -38,6 +40,21 @@ def earning(component, amount, rate=None, **flags):
 
 def slip(*earnings):
 	return frappe._dict(earnings=list(earnings), company="_Test Company")
+
+
+def account_types(types, asked=None):
+	"""The database, answering for the type of an account from `types` alone."""
+	real = frappe.db.get_value
+
+	def looked_up(*args, **kwargs):
+		if args and args[0] == "Account":
+			name = args[1] if len(args) > 1 else kwargs.get("filters")
+			if asked is not None:
+				asked.append(name)
+			return types.get(name)
+		return real(*args, **kwargs)
+
+	return patch.object(frappe.db, "get_value", side_effect=looked_up)
 
 
 class TestDailyRate(unittest.TestCase):
@@ -226,6 +243,53 @@ class TestReferenceLines(unittest.TestCase):
 		self.assertIn("ENC-3 is a draft", notes[2])
 
 
+class TestLineStatus(unittest.TestCase):
+	"""A line is Unsettled until HR has seen its amount, and again when the amount changes."""
+
+	def statement(self, before=None):
+		doc = frappe.new_doc("Full and Final Statement")
+		doc.get_doc_before_save = lambda: before
+		return doc
+
+	def test_a_new_line_starts_unsettled_and_says_so_when_it_was_marked_settled(self):
+		# a line copied from an amended or duplicated statement arrives Settled with an
+		# amount nobody has checked on this one
+		doc = self.statement()
+		doc.append("payables", {"component": "Ex Gratia", "amount": 900, "status": "Settled"})
+		doc.append("receivables", {"component": "Shortage", "amount": 100})
+		with patch.object(frappe, "msgprint") as told:
+			ext._sync_line_status(doc)
+		self.assertEqual([doc.payables[0].status, doc.receivables[0].status], ["Unsettled", "Unsettled"])
+		told.assert_called_once()
+		self.assertIn("starts as Unsettled", told.call_args.args[0])
+
+	def test_new_lines_nobody_marked_are_not_announced(self):
+		doc = self.statement()
+		doc.append("payables", {"component": "Gratuity", "amount": 900, "status": "Unsettled"})
+		with patch.object(frappe, "msgprint") as told:
+			ext._sync_line_status(doc)
+		told.assert_not_called()
+
+	def test_a_saved_line_keeps_its_status_until_the_amount_changes(self):
+		before = frappe.new_doc("Full and Final Statement")
+		kept = before.append("payables", {"component": "Gratuity", "amount": 900, "status": "Settled"})
+		moved = before.append("payables", {"component": "Bonus", "amount": 300, "status": "Settled"})
+		kept.name, moved.name = "row-1", "row-2"
+		doc = self.statement(before)
+		doc.append("payables", {"component": "Gratuity", "amount": 900, "status": "Settled"}).name = "row-1"
+		doc.append("payables", {"component": "Bonus", "amount": 350, "status": "Settled"}).name = "row-2"
+		with patch.object(frappe, "msgprint") as told:
+			ext._sync_line_status(doc)
+		self.assertEqual([r.status for r in doc.payables], ["Settled", "Unsettled"])
+		told.assert_not_called()
+
+	def test_a_line_of_no_amount_has_nothing_to_settle(self):
+		doc = self.statement()
+		doc.append("payables", {"component": "Gratuity", "amount": 0, "status": "Unsettled"})
+		ext._sync_line_status(doc)
+		self.assertEqual(doc.payables[0].status, "Settled")
+
+
 class TestTaxAdded(unittest.TestCase):
 	"""Tax on 17,25,000 is 1,50,800 and on 15,25,000 it is 1,13,100: pay in lieu of
 	2,00,000 adds 37,700."""
@@ -247,13 +311,22 @@ class TestTaxAdded(unittest.TestCase):
 
 
 class TestGratuityService(unittest.TestCase):
-	def gratuity(self, days, exit_type=None, reason=None, method="Round off Work Experience", minimum=5):
+	def gratuity(
+		self,
+		days,
+		exit_type=None,
+		reason=None,
+		method="Round off Work Experience",
+		minimum=5,
+		india=True,
+	):
 		doc = frappe.new_doc("Gratuity")
 		doc._gratuity_settings = frappe._dict(
 			method=method, total_working_days_per_year=365, minimum_year_for_gratuity=minimum
 		)
 		doc.get_total_working_days = lambda: days
 		doc.exit_details = lambda: (exit_type, reason)
+		doc.in_india = lambda: india
 		return doc
 
 	def test_over_six_months_counts_as_a_year(self):
@@ -264,15 +337,37 @@ class TestGratuityService(unittest.TestCase):
 		years, due = self.gratuity(4 * 365 + 60).service_years()
 		self.assertEqual((years, due), (4, False))
 
+	def test_the_fifth_year_is_complete_with_240_days(self):
+		self.assertEqual(self.gratuity(4 * 365 + 240).service_years(), (5, True))
+		# over six months of the fifth year round the service up, and are still not enough
+		self.assertEqual(self.gratuity(4 * 365 + 239).service_years(), (5, False))
+		self.assertEqual(self.gratuity(4 * 365 + 200).service_years(), (5, False))
+
+	def test_it_says_when_only_the_240_days_make_it_due(self):
+		basis = self.gratuity(4 * 365 + 250).service_basis()
+		self.assertIn("4 years and 250 days", basis)
+		self.assertIn("240 days", basis)
+		self.assertIsNone(self.gratuity(5 * 365 + 1).service_basis())
+		self.assertIsNone(self.gratuity(4 * 365 + 100).service_basis())
+		self.assertIsNone(self.gratuity(4 * 365 + 250, exit_type="Death").service_basis())
+
+	def test_outside_india_the_rules_own_rounding_decides(self):
+		self.assertEqual(self.gratuity(4 * 365 + 200, india=False).service_years(), (5, True))
+		self.assertIsNone(self.gratuity(4 * 365 + 250, india=False).service_basis())
+
 	def test_death_needs_no_minimum_and_is_pro_rata(self):
 		years, due = self.gratuity(822, exit_type="Death").service_years()
 		self.assertTrue(due)
 		self.assertAlmostEqual(years, 2.25, places=2)
 
-	def test_end_of_a_fixed_term_too(self):
-		years, due = self.gratuity(400, exit_type="End of Contract").service_years()
-		self.assertTrue(due)
-		self.assertAlmostEqual(years, 1.1, places=1)
+	def test_a_fixed_term_needs_one_year_and_then_counts_whole_years(self):
+		# under the contract for less than a year: nothing
+		self.assertEqual(self.gratuity(300, exit_type="End of Contract").service_years(), (1, False))
+		# 1 January to 31 December is a year, though the dates are 364 days apart
+		self.assertEqual(self.gratuity(364, exit_type="End of Contract").service_years(), (1, True))
+		self.assertEqual(self.gratuity(400, exit_type="End of Contract").service_years(), (1, True))
+		# a further part of a year over six months is one more year
+		self.assertEqual(self.gratuity(365 + 195, exit_type="End of Contract").service_years(), (2, True))
 
 	def test_disablement_needs_no_minimum_but_counts_whole_years(self):
 		reason = gratuity_module.DISABLEMENT
@@ -360,17 +455,63 @@ class TestPaymentEntry(unittest.TestCase):
 		doc.append("payables", {"component": "Ex Gratia", "amount": 900, "account": "Expense - X"})
 		doc.append("receivables", {"component": "Shortage", "amount": 400, "account": "Debtors - X"})
 		doc.total_payable_amount, doc.total_receivable_amount = 900, 400
-		real = frappe.db.get_value
 
-		def looked_up(doctype, name=None, *args, **kwargs):
-			if doctype == "Account":
-				return "Receivable" if name == "Debtors - X" else None
-			return real(doctype, name, *args, **kwargs)
-
-		with patch.object(frappe.db, "get_value", side_effect=looked_up):
+		with account_types({"Debtors - X": "Receivable"}):
 			rows = {r.account: r for r in doc.create_journal_entry().accounts}
 		self.assertEqual((rows["Debtors - X"].party_type, rows["Debtors - X"].party), ("Employee", "EMP-X"))
 		self.assertFalse(rows["Expense - X"].party)
+
+	def test_a_line_on_an_account_that_takes_no_party_names_none(self):
+		# ERPNext refuses a party on an account of any type but receivable, payable or
+		# equity: an entry carrying one could never be submitted
+		doc = self.statement()
+		doc.append(
+			"payables",
+			{
+				"component": "Gratuity",
+				"amount": 900,
+				"account": "Provision - X",
+				"reference_document_type": "Gratuity",
+				"reference_document": "GRA-1",
+			},
+		)
+		doc.append(
+			"payables",
+			{
+				"component": "Leave Encashment",
+				"amount": 300,
+				"account": "Untyped - X",
+				"reference_document_type": "Leave Encashment",
+				"reference_document": "LE-1",
+			},
+		)
+		doc.append(
+			"assets_allocated",
+			{"reference": "ASM-1", "action": "Recover Cost", "cost": 500, "account": "Asset - X"},
+		)
+		doc.total_payable_amount, doc.total_receivable_amount = 1200, 500
+		types = {"Provision - X": "Current Liability", "Asset - X": "Fixed Asset", "Untyped - X": None}
+
+		with account_types(types):
+			rows = {r.account: r for r in doc.create_journal_entry().accounts}
+		self.assertFalse(rows["Provision - X"].party_type or rows["Provision - X"].party)
+		self.assertFalse(rows["Asset - X"].party_type or rows["Asset - X"].party)
+		# an account of no type takes one: the line keeps the employee it is owed to
+		self.assertEqual(rows["Untyped - X"].party, "EMP-X")
+
+	def test_a_line_without_an_account_is_not_looked_up(self):
+		doc = self.statement()
+		doc.append("payables", {"component": "Ex Gratia", "amount": 900, "account": "Expense - X"})
+		doc.total_payable_amount, doc.total_receivable_amount = 900, 0
+		asked = []
+
+		# with no name the database would answer for whichever account comes first
+		with patch.object(doc, "bank_account", return_value=None), account_types({}, asked):
+			rows = doc.create_journal_entry().accounts
+		bank = next(r for r in rows if r.reference_type == "Full and Final Statement")
+		self.assertFalse(bank.account)
+		self.assertFalse(bank.party)
+		self.assertEqual(asked, ["Expense - X"])
 
 	def test_advances_and_claims_are_settled_by_the_entry(self):
 		doc = self.statement()

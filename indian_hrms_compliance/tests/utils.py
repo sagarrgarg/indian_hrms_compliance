@@ -6,11 +6,35 @@ which both versions ship, and build their own data.
 """
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests.utils import FrappeTestCase, change_settings
+
+
+TEST_BRANCH = "_Test Branch"
 
 
 class HRMSTestSuite(FrappeTestCase):
-	pass
+	# Frappe HR's base class carries it; the ported modules call it from there
+	change_settings = staticmethod(change_settings)
+
+	@classmethod
+	def setUpClass(cls):
+		# Registered first, so it runs last: once the class is rolled back, the cache
+		# would still hold the default and the setting written below.
+		cls.addClassCleanup(frappe.clear_cache)
+		super().setUpClass()
+		give_new_employees_a_branch()
+		# The salary structures these modules build come from Frappe HR and are not
+		# laid out to the Indian wage code; the validator has tests of its own.
+		frappe.db.set_single_value("HR Settings", "wage_code_enforcement", "OFF")
+
+
+def give_new_employees_a_branch():
+	"""This app asks every active employee for a Branch, and the employee builders of
+	ERPNext and Frappe HR set none. A site default fills it in for them, as it does
+	on a site that has one branch. Rolled back with the test class."""
+	if not frappe.db.exists("Branch", TEST_BRANCH):
+		frappe.get_doc({"doctype": "Branch", "branch": TEST_BRANCH}).insert()
+	frappe.defaults.set_global_default("branch", TEST_BRANCH)
 
 
 def make_user(email: str, role: str = "HR Manager") -> str:

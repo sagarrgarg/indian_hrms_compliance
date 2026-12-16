@@ -11,12 +11,19 @@ from erpnext.controllers.accounts_controller import AccountsController
 
 from indian_hrms_compliance.compat import agg
 
-# Exits where gratuity is due whatever the length of service: death, the end of a
-# fixed term, and disablement due to accident or disease (Code on Social Security,
-# 2020, s.53(1) second proviso). For the first two the exact service counts, pro
-# rata, and not rounded years (s.53(2) third proviso).
-PRO_RATA_EXITS = ("Death", "End of Contract")
+# Exits where the five years are not needed: death, disablement due to accident or
+# disease, and the end of a fixed term (Code on Social Security, 2020, s.53(1) second
+# proviso). On death the exact service counts, pro rata (s.53(2) third proviso). A
+# fixed term needs one year under the contract and then counts whole years like any
+# other service (Social Security (Central) Rules, 2026, rule 33(1)(a) second proviso).
+DEATH = "Death"
+FIXED_TERM = "End of Contract"
 DISABLEMENT = "Disablement (Accident or Disease)"
+
+# Days worked in a year that make it a year of continuous service (s.54(2)). The High
+# Courts count four years and this many days as the five years gratuity asks for
+# (Mettur Beardsell, Madras 1996; followed in Kerala 2015 and Delhi 2024).
+DAYS_THAT_MAKE_A_YEAR = 240
 
 # Statutory ceiling on gratuity payable — ₹20,00,000 under the Payment of
 # Gratuity Act, Sec 4(3) (retained by the Code on Social Security, 2020).
@@ -176,6 +183,12 @@ class Gratuity(AccountsController):
 
 	def get_work_experience(self) -> float:
 		work_experience, due = self.service_years()
+		if not due and self.exit_details()[0] == FIXED_TERM:
+			frappe.throw(
+				_(
+					"Employee: {0} was under the contract for less than one year, and a fixed term then gives no gratuity"
+				).format(bold(self.employee))
+			)
 		if not due:
 			frappe.throw(
 				_("Employee: {0} have to complete minimum {1} years for gratuity").format(
@@ -186,20 +199,58 @@ class Gratuity(AccountsController):
 
 	def service_years(self) -> tuple[float, bool]:
 		"""``(years, due)``: the service gratuity is worked on, and whether it is due.
-		On death, disablement and at the end of a fixed term the rule's minimum does
-		not apply; on death and at the end of a fixed term the exact service counts."""
+		On death and disablement the rule's minimum does not apply, and on death the
+		exact service counts. A fixed term needs one year under the contract."""
 		rule = self.gratuity_settings
-		work_experience = self.get_total_working_days() / (rule.total_working_days_per_year or 1)
+		days = self.get_total_working_days()
+		per_year = rule.total_working_days_per_year or 1
 		exit_type, reason = self.exit_details()
-		pro_rata = exit_type in PRO_RATA_EXITS
 
-		if rule.method == "Round off Work Experience" and not pro_rata:
-			work_experience = round(work_experience)
+		if rule.method == "Round off Work Experience" and exit_type != DEATH:
+			years = round(days / per_year)
 		else:
-			work_experience = flt(work_experience, self.precision("current_work_experience"))
+			years = flt(days / per_year, self.precision("current_work_experience"))
 
-		due = pro_rata or reason == DISABLEMENT or work_experience >= flt(rule.minimum_year_for_gratuity)
-		return work_experience, due
+		if exit_type == DEATH or reason == DISABLEMENT:
+			due = True
+		elif exit_type == FIXED_TERM:
+			# the day of joining and the last day both count: twelve months are a year
+			due = days + 1 >= per_year
+		elif self.in_india():
+			due = days >= self.days_needed()
+		else:
+			due = years >= flt(rule.minimum_year_for_gratuity)
+		return years, due
+
+	def in_india(self) -> bool:
+		return frappe.get_cached_value("Company", self.company, "country") == "India"
+
+	def days_needed(self) -> float:
+		"""The service the rule's minimum comes to in India, where the last of those
+		years is complete with 240 days worked."""
+		rule = self.gratuity_settings
+		per_year = rule.total_working_days_per_year or 1
+		minimum = flt(rule.minimum_year_for_gratuity)
+		if not minimum:
+			return 0
+		return (minimum - 1) * per_year + min(DAYS_THAT_MAKE_A_YEAR, per_year)
+
+	def service_basis(self) -> str | None:
+		"""Says so when gratuity is due only because 240 days of the last year count as
+		a year: the Code asks for the full years, and the courts read it this way."""
+		rule = self.gratuity_settings
+		exit_type, reason = self.exit_details()
+		if exit_type in (DEATH, FIXED_TERM) or reason == DISABLEMENT or not self.in_india():
+			return None
+		days = self.get_total_working_days()
+		per_year = rule.total_working_days_per_year or 1
+		minimum = flt(rule.minimum_year_for_gratuity)
+		if not minimum or not self.days_needed() <= days < minimum * per_year:
+			return None
+		whole = int(days // per_year)
+		return _(
+			"due on {0} years and {1} days of service because {2} days worked in the last year count as a year (High Courts of Madras, Kerala and Delhi; the Code asks for {3} years). Check the days worked before paying."
+		).format(whole, int(days - whole * per_year), DAYS_THAT_MAKE_A_YEAR, f"{minimum:g}")
 
 	def exit_details(self) -> tuple[str | None, str | None]:
 		"""Type and reason of the employee's latest approved exit."""

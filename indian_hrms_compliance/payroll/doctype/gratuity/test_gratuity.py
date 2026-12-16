@@ -2,7 +2,7 @@
 # See license.txt
 
 import frappe
-from frappe.tests.utils import FrappeTestCase, change_settings
+from frappe.tests.utils import change_settings
 from frappe.utils import add_days, add_months, floor, flt, get_datetime, get_first_day, getdate
 
 from erpnext.setup.doctype.employee.test_employee import make_employee
@@ -10,7 +10,6 @@ from erpnext.setup.doctype.holiday_list.test_holiday_list import set_holiday_lis
 
 from indian_hrms_compliance.hr.doctype.attendance.attendance import mark_attendance
 from indian_hrms_compliance.hr.doctype.expense_claim.test_expense_claim import get_payable_account
-from indian_hrms_compliance.payroll.doctype.gratuity.gratuity import get_last_salary_slip
 from indian_hrms_compliance.payroll.doctype.salary_slip.test_salary_slip import (
 	make_deduction_salary_component,
 	make_earning_salary_component,
@@ -18,11 +17,12 @@ from indian_hrms_compliance.payroll.doctype.salary_slip.test_salary_slip import 
 	make_holiday_list,
 )
 from indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure import make_salary_slip
+from indian_hrms_compliance.tests.utils import HRMSTestSuite
 
 test_dependencies = ["Salary Component", "Salary Slip", "Account"]
 
 
-class TestGratuity(FrappeTestCase):
+class TestGratuity(HRMSTestSuite):
 	def setUp(self):
 		for dt in ["Gratuity", "Salary Slip", "Additional Salary"]:
 			frappe.db.delete(dt)
@@ -124,7 +124,10 @@ class TestGratuity(FrappeTestCase):
 		set_mode_of_payment_account()
 
 		gratuity = create_gratuity(
-			expense_account="Payment Account - _TC", mode_of_payment="Cash", employee=self.employee, rule=rule
+			expense_account="Payment Account - _TC",
+			mode_of_payment="Cash",
+			employee=self.employee,
+			rule=rule.name,
 		)
 
 		# work experience calculation
@@ -221,9 +224,13 @@ class TestGratuity(FrappeTestCase):
 				"reference_document": gratuity.name,
 				"amount": gratuity.amount,
 				"account": gratuity.payable_account,
-				"status": "Settled",
 			},
 		)
+		# a new line starts Unsettled: its amount is seen, then it is marked
+		fnf.save()
+		self.assertEqual([row.status for row in fnf.payables], ["Unsettled"])
+		for row in fnf.payables:
+			row.status = "Settled"
 		fnf.submit()
 
 		jv = fnf.create_journal_entry()

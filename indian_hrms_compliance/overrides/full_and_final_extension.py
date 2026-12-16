@@ -256,6 +256,10 @@ def _apply_auto_gratuity_line(doc, notes):
 	name = frappe.db.get_value("Gratuity", {"employee": doc.employee, "docstatus": ("!=", 2)}, "name")
 	if not name:
 		name = _attempt(_("Gratuity"), lambda: _draft_gratuity(doc), doc, notes)
+	if name:
+		basis = frappe.get_doc("Gratuity", name).service_basis()
+		if basis:
+			notes.append(f"{_('Gratuity')}: {basis}")
 	_sync_reference_lines(doc, "payables", "Gratuity", "Gratuity", [name] if name else [], notes)
 
 
@@ -265,6 +269,7 @@ def _draft_gratuity(doc):
 	from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
 		get_mapping_for_company,
 	)
+	from indian_hrms_compliance.payroll.doctype.gratuity.gratuity import FIXED_TERM
 
 	# Rules are not per company (the doctype has no company field), so the oldest enabled rule.
 	rule = frappe.db.get_value("Gratuity Rule", {"disable": 0}, "name", order_by="creation asc")
@@ -290,6 +295,13 @@ def _draft_gratuity(doc):
 		}
 	)
 	years, due = gratuity.service_years()
+	if not due and gratuity.exit_details()[0] == FIXED_TERM:
+		# said, because the Code's own words (pro rata) could be read to give some
+		frappe.throw(
+			_(
+				"none on a fixed term of less than one year under the contract (Social Security (Central) Rules, 2026, rule 33)."
+			)
+		)
 	if not due or not years:
 		return None
 	try:
@@ -928,13 +940,23 @@ def _sync_line_status(doc):
 	for table in ("payables", "receivables"):
 		for row in (before.get(table) if before else None) or []:
 			saved[row.name] = row
+	taken_back = False
 	for table in ("payables", "receivables"):
 		for row in doc.get(table) or []:
 			old = saved.get(row.name)
 			if not flt(row.amount):
 				row.status = "Settled"
 			elif not old or (flt(old.amount) != flt(row.amount) and old.status == row.status):
+				# a new line may be a copy, from an amended statement, of an amount
+				# nobody has checked on this one
+				taken_back = taken_back or (not old and row.status == "Settled")
 				row.status = "Unsettled"
+	if taken_back:
+		frappe.msgprint(
+			_("A new line starts as Unsettled. Check its amount, then mark it Settled."),
+			alert=True,
+			indicator="orange",
+		)
 
 
 def _remove_component_line(doc, table, component):

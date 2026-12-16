@@ -416,9 +416,12 @@ class TestLeaveEncashment(FrappeTestCase):
 				"reference_document": leave_encashment.name,
 				"amount": leave_encashment.encashment_amount,
 				"account": leave_encashment.payable_account,
-				"status": "Settled",
 			},
 		)
+		# a new line starts Unsettled: its amount is seen, then it is marked
+		fnf.save()
+		for row in [*fnf.payables, *fnf.receivables]:
+			row.status = "Settled"
 		fnf.submit()
 		jv = fnf.create_journal_entry()
 		jv.accounts[1].account = (
