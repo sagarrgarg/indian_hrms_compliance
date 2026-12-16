@@ -76,6 +76,28 @@ class TestRowsTheStructureNoLongerGives(unittest.TestCase):
 		self.assertEqual(slip.earnings, [])
 		told.assert_not_called()
 
+	def test_a_saved_slip_keeps_a_note_of_what_went_and_how_much(self):
+		# slips submitted in bulk show no alert to anyone: the slip's own timeline says it
+		slip = self.slip()
+		with (
+			patch.object(frappe, "msgprint"),
+			patch.object(type(slip), "is_new", return_value=False),
+			patch.object(type(slip), "add_comment") as noted,
+		):
+			slip.drop_rows_no_longer_given("earnings", {"Night Allowance", "Employer ESI"})
+		kind, text = noted.call_args[0]
+		self.assertEqual(kind, "Info")
+		self.assertIn("Night Allowance", text)
+		self.assertIn("40", text)
+		self.assertIn("Employer ESI", text)
+		self.assertIn("13", text)
+
+	def test_a_slip_not_yet_saved_has_no_timeline_to_write_on(self):
+		slip = self.slip()
+		with patch.object(frappe, "msgprint"), patch.object(type(slip), "add_comment") as noted:
+			slip.drop_rows_no_longer_given("earnings", {"Night Allowance"})
+		noted.assert_not_called()
+
 
 class TestTheStructurePass(unittest.TestCase):
 	"""One pass over the structure's rows of a table. A component may have two rows with

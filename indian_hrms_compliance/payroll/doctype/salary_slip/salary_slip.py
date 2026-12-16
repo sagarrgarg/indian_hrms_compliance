@@ -18,6 +18,7 @@ from frappe.utils import (
 	date_diff,
 	floor,
 	flt,
+	fmt_money,
 	formatdate,
 	get_first_day,
 	get_last_day,
@@ -2189,14 +2190,26 @@ class SalarySlip(AccountsController):
 			return False
 		self.set(component_type, [d for d in self.get(component_type) if d not in gone])
 		# an employer's information row was never typed by hand: nothing to tell
-		typed = [d.salary_component for d in gone if flt(d.amount) and not d.statistical_component]
+		typed = [d for d in gone if flt(d.amount) and not d.statistical_component]
 		if typed:
 			frappe.msgprint(
 				_("Taken off the slip, as the Salary Structure does not give it now: {0}").format(
-					", ".join(typed)
+					", ".join(d.salary_component for d in typed)
 				),
 				alert=True,
 			)
+			if not self.is_new():
+				# Slips submitted in bulk show the alert to nobody, and the pay now
+				# differs from the draft someone looked at: the slip itself says why.
+				self.add_comment(
+					"Info",
+					_("Taken off on saving, as the Salary Structure does not give it now: {0}").format(
+						", ".join(
+							f"{d.salary_component} ({fmt_money(d.amount, currency=self.currency)})"
+							for d in typed
+						)
+					),
+				)
 		return True
 
 	def add_accrual_component(self, struct_row, amount):
