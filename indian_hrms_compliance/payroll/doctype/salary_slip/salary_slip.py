@@ -1687,6 +1687,12 @@ class SalarySlip(AccountsController):
 
 		set_gross_pay_and_base_gross_pay()
 
+		# The employer's welfare fund row kept from an earlier save is not income:
+		# its tax flag has just been fetched from the Salary Component again.
+		from indian_hrms_compliance.overrides.state_statutory import welfare_row_is_not_income
+
+		welfare_row_is_not_income(self)
+
 		if self.salary_structure:
 			self.calculate_component_amounts("deductions")
 
@@ -2031,11 +2037,6 @@ class SalarySlip(AccountsController):
 		return tax_deducted
 
 	def calculate_component_amounts(self, component_type):
-		if component_type == "earnings":
-			# rebuilt on every earnings pass, like the rows they mirror
-			self.set("accrued_benefits", [])
-			self.benefit_ledger_components = []
-
 		if not getattr(self, "_salary_structure_doc", None):
 			self.set_salary_structure_doc()
 
@@ -2055,12 +2056,15 @@ class SalarySlip(AccountsController):
 				row.condition = sanitize_expression(row.condition)
 				row.formula = sanitize_expression(row.formula)
 
-	def add_structure_components(self, component_type):
+	def add_structure_components(self, component_type, again=True):
 		self.data, self.default_data = self.get_data_for_eval()
 		if component_type == "earnings":
-			# Rebuilt on every earnings pass, like the rows it mirrors.
+			# Rebuilt on every earnings pass, like the rows they mirror.
 			self.set("employer_provisions", [])
+			self.set("accrued_benefits", [])
+			self.benefit_ledger_components = []
 
+		given, withheld = set(), set()
 		for struct_row in self._salary_structure_doc.get(component_type):
 			if component_type == "earnings" and frappe.get_cached_value(
 				"Salary Component", struct_row.salary_component, "is_flexible_benefit"
@@ -2068,9 +2072,21 @@ class SalarySlip(AccountsController):
 				# a flexible benefit left as an earning row by a v15 structure: it is paid
 				# from the benefits table (add_employee_benefits), never from this row
 				continue
-			self.add_structure_component(struct_row, component_type)
+			gave = self.add_structure_component(struct_row, component_type)
+			if gave is not None:
+				(given if gave else withheld).add(struct_row.salary_component)
+
+		# A component may have two rows whose conditions exclude each other: it is
+		# withheld only when no row of it gave anything.
+		if self.drop_rows_no_longer_given(component_type, withheld - given) and again:
+			# A formula may have counted a row that has now gone: once more, without it.
+			self.add_structure_components(component_type, again=False)
 
 	def add_structure_component(self, struct_row, component_type):
+		"""Put one row of the Salary Structure on the slip. Returns True when it wrote
+		the component's row, False when the structure has the component but gives
+		nothing this time (see ``drop_rows_no_longer_given``), None when it says
+		nothing about the slip's row either way."""
 		if (
 			self.salary_slip_based_on_timesheet
 			and struct_row.salary_component == self._salary_structure_doc.salary_component
@@ -2106,12 +2122,20 @@ class SalarySlip(AccountsController):
 				"Salary Component", struct_row.salary_component, "show_on_salary_slip"
 			):
 				self.add_statistical_info_row(struct_row, display_amount, component_type)
-			elif display_amount and component_type == "earnings":
+				return True
+			if display_amount and component_type == "earnings":
 				# Hidden employer provision (e.g. Gratuity): not on the slip, but kept
 				# so get_gl_entries can still book Dr expense / Cr payable.
 				self.add_employer_provision_row(struct_row, display_amount)
+			# Nothing to show this time: no paid days, the condition does not hold,
+			# or the component is no longer shown.
+			return False
 
 		else:
+			if amount is None:
+				# the condition does not hold (or the ESI share is not due)
+				return False
+
 			# default behavior, the system does not add if component amount is zero
 			# if remove_if_zero_valued is unchecked, then ask system to add component row
 			remove_if_zero_valued = frappe.get_cached_value(
@@ -2134,6 +2158,38 @@ class SalarySlip(AccountsController):
 					default_amount=default_amount,
 					remove_if_zero_valued=remove_if_zero_valued,
 				)
+				return True
+
+	def drop_rows_no_longer_given(self, component_type, components):
+		"""Take off the slip the rows of ``components``: the ones the Salary Structure
+		has but does not give this time. Rows are kept from one save of a draft to the
+		next and only updated, so a row the structure no longer writes (its condition
+		stopped holding once the unpaid days were corrected; no employer's share left to
+		show) would stay with its old amount: paid or deducted, taxed, and read by the
+		PF and ESI returns. A draft saved again is what a new slip would be. What an
+		Additional Salary put there stays, and so does a tax row: the tax is worked
+		out afresh on every save, and finds its component again by that row.
+		Returns True when a row went."""
+		gone = [
+			d
+			for d in self.get(component_type)
+			if d.salary_component in components
+			and not d.additional_salary
+			and not d.variable_based_on_taxable_salary
+		]
+		if not gone:
+			return False
+		self.set(component_type, [d for d in self.get(component_type) if d not in gone])
+		# an employer's information row was never typed by hand: nothing to tell
+		typed = [d.salary_component for d in gone if flt(d.amount) and not d.statistical_component]
+		if typed:
+			frappe.msgprint(
+				_("Taken off the slip, as the Salary Structure does not give it now: {0}").format(
+					", ".join(typed)
+				),
+				alert=True,
+			)
+		return True
 
 	def add_accrual_component(self, struct_row, amount):
 		"""An accrual earning (e.g. a bonus paid at year end) is not paid on this slip:

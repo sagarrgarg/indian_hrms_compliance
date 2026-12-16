@@ -64,6 +64,21 @@ def apply_state_statutory_overrides(slip):
 			_set_statistical_earning(slip, mapping.lwf_employer_component, employer)
 
 
+def welfare_row_is_not_income(slip):
+	"""The employer's welfare fund share is on the slip for information, not as pay.
+	Its tax flag is fetched from the Salary Component on every draft save, where it
+	is on by default, before the tax is worked out: taken off here, the share is not
+	taxed as the employee's income."""
+	from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
+		get_mapping_for_company,
+	)
+
+	component = (get_mapping_for_company(slip.company) or {}).get("lwf_employer_component")
+	for row in slip.get("earnings") or []:
+		if component and row.salary_component == component and row.do_not_include_in_total:
+			row.is_tax_applicable = 0
+
+
 def lwf_wages(slip):
 	"""Wages LWF is worked out on: gross pay without the earnings flagged
 	'Exclude from Gross Wages' on Salary Component (the monthly Statutory Bonus).
@@ -120,7 +135,9 @@ def _is_lwf_month(state, month) -> bool:
 
 def _set_statistical_earning(slip, component, amount):
 	"""Employer-side contribution: a statistical earning row, so it shows on the
-	slip and in reports without touching gross or net pay."""
+	slip and in reports without touching gross or net pay. It is the employer's
+	cost, so it is kept out of the accounts as pay (or it would be credited to
+	Payroll Payable and paid with the salary) and is not taxed."""
 	amount = flt(amount)
 	for row in slip.get("earnings") or []:
 		if row.salary_component == component:
@@ -128,6 +145,8 @@ def _set_statistical_earning(slip, component, amount):
 			row.default_amount = amount
 			row.statistical_component = 1
 			row.do_not_include_in_total = 1
+			row.do_not_include_in_accounts = 1
+			row.is_tax_applicable = 0
 			return
 	if amount <= 0:
 		return
@@ -142,7 +161,9 @@ def _set_statistical_earning(slip, component, amount):
 			"statistical_component": 1,
 			# Slip totals skip rows by this flag, not by statistical_component.
 			"do_not_include_in_total": 1,
+			"do_not_include_in_accounts": 1,
 			"depends_on_payment_days": 0,
+			"is_tax_applicable": 0,
 		},
 	)
 
