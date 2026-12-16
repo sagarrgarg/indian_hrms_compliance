@@ -24,8 +24,12 @@ class TestEmploymentWindowGuard(FrappeTestCase):
 	def setUpClass(cls):
 		super().setUpClass()
 		create_company()
+		# Branch is mandatory on an active Employee.
+		branch = "Employment Window Branch"
+		if not frappe.db.exists("Branch", branch):
+			frappe.get_doc({"doctype": "Branch", "branch": branch}).insert(ignore_permissions=True)
 		cls.emp = make_employee(
-			"empwindow_guard_test@example.com", company="_Test Company", employment_type=None
+			"empwindow_guard_test@example.com", company="_Test Company", employment_type=None, branch=branch
 		)
 		# Seed the window directly so status stays Active — the exact gap the
 		# guard plugs (a future relieving date while the employee is still Active).
