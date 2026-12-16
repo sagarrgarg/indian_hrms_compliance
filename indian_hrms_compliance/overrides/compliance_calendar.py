@@ -38,6 +38,7 @@ from frappe import _
 from frappe.utils import (
 	add_days,
 	add_months,
+	cint,
 	flt,
 	fmt_money,
 	formatdate,
@@ -69,7 +70,8 @@ RETURN_TYPE_TO_FILING_DOCTYPE = {
 	"Professional Tax": ("Professional Tax Return", "period_start"),
 	"LWF": ("LWF Return", "period_start"),
 	"Form 16": ("Form 16", "fiscal_year"),
-	"POSH Annual Report": ("POSH Annual Report", "fiscal_year"),
+	# one report for each calendar year (POSH Act, s.21)
+	"POSH Annual Report": ("POSH Annual Report", "calendar_year"),
 }
 
 # Reverse: filing doctype -> return_type. Used by the doc_event.
@@ -257,7 +259,13 @@ def _spec_for_definition(definition, fy_start_date):
 			yield (label, hs, he, due)
 
 	elif frequency == "Annual":
-		s, e, label = _fy_window(fy_start_d)
+		if definition.due_offset_from == "Calendar Year End":
+			# a return counted from the end of the calendar year reports that year:
+			# January to December of the year this fiscal year begins in
+			s, e = date_cls(fy_start_d.year, 1, 1), date_cls(fy_start_d.year, 12, 31)
+			label = str(fy_start_d.year)
+		else:
+			s, e, label = _fy_window(fy_start_d)
 		yield (label, s, e, _due_date(s, e, definition))
 
 	elif frequency == "One-time":
@@ -312,6 +320,13 @@ def _detect_existing_filing_for(return_type, company, state, period_start, perio
 		hits = frappe.get_all(
 			dt,
 			filters={"company": company, "fiscal_year": fy_meta},
+			fields=["name", "docstatus"],
+			limit=1,
+		)
+	elif period_field == "calendar_year":
+		hits = frappe.get_all(
+			dt,
+			filters={"company": company, "calendar_year": str(getdate(period_end).year)},
 			fields=["name", "docstatus"],
 			limit=1,
 		)
@@ -387,12 +402,11 @@ def _filing_status_for_underlying(dt, name):
 		if docstatus == 1:
 			return "Filed"
 		return "In Progress"
-	# POSH Annual Report uses status (Draft / Submitted) field.
+	# The POSH report is never submitted: its own status says when it has reached
+	# the District Officer.
 	if dt == "POSH Annual Report":
-		docstatus = frappe.db.get_value(dt, name, "docstatus")
-		if docstatus == 1:
-			return "Filed"
-		return "In Progress"
+		status = frappe.db.get_value(dt, name, "status")
+		return "Filed" if status == "Filed with District Officer" else "In Progress"
 	return "In Progress"
 
 
@@ -404,6 +418,8 @@ def _filed_on_for_underlying(dt, name):
 		return frappe.db.get_value(dt, name, "filed_on")
 	if dt == "TDS Challan":
 		return frappe.db.get_value(dt, name, "challan_date")
+	if dt == "POSH Annual Report":
+		return frappe.db.get_value(dt, name, "filed_with_district_officer_on")
 	# Form 16 — use modified date.
 	return None
 
@@ -693,17 +709,10 @@ def auto_link_filing_on_save(doc, method=None):
 		period_start = fy_row.year_start_date
 		period_end = fy_row.year_end_date
 	elif doc.doctype == "POSH Annual Report":
-		# fiscal_year (Link to Fiscal Year)
-		fy = doc.get("fiscal_year")
-		if not fy:
+		year = cint(doc.get("calendar_year"))
+		if not year:
 			return
-		fy_row = frappe.db.get_value(
-			"Fiscal Year", fy, ["year_start_date", "year_end_date"], as_dict=True
-		)
-		if not fy_row:
-			return
-		period_start = fy_row.year_start_date
-		period_end = fy_row.year_end_date
+		period_start, period_end = date_cls(year, 1, 1), date_cls(year, 12, 31)
 
 	if not (period_start and period_end):
 		return
@@ -1051,6 +1060,13 @@ def _compute_penalty(compliance_filing, definition=None, as_on=None):
 # Federal-default Compliance Return Definitions seeded on Company.on_update.
 # State-specific (PT / LWF / S&E) are NOT auto-seeded — HR adds per their
 # state registrations.
+POSH_REPORT_DAYS_AFTER_YEAR_END = 31
+POSH_REPORT_NOTE = (
+	"The Internal Committee's report for the calendar year, to the employer and the District "
+	"Officer. The Act names no date: 31 January is customary. Change Due Offset Days if your "
+	"District Officer has fixed another."
+)
+
 SEED_DEFINITIONS = [
 	{
 		"return_type": "PF ECR",
@@ -1105,10 +1121,13 @@ SEED_DEFINITIONS = [
 	{
 		"return_type": "POSH Annual Report",
 		"frequency": "Annual",
-		"due_offset_days": 0,  # 31 Mar / 31 Dec per IC discretion
+		# The report is for the calendar year (POSH Act, s.21). Neither the Act nor
+		# its Rules name a date; 31 January is the customary one.
+		"due_offset_days": POSH_REPORT_DAYS_AFTER_YEAR_END,
 		"due_offset_from": "Calendar Year End",
 		"linked_filing_doctype": "POSH Annual Report",
 		"penalty_basis_description": "POSH Sec 26: up to Rs 50,000.",
+		"notes": POSH_REPORT_NOTE,
 	},
 ]
 

@@ -1,7 +1,7 @@
 {
  "actions": [],
  "allow_rename": 0,
- "autoname": "format:POSH-AR-{company}-{fiscal_year}",
+ "autoname": "format:POSH-AR-{company}-{calendar_year}",
  "creation": "2026-05-30 14:00:00.000000",
  "doctype": "DocType",
  "editable_grid": 0,
@@ -9,7 +9,7 @@
  "field_order": [
   "identity_section",
   "company",
-  "fiscal_year",
+  "calendar_year",
   "column_break_meta",
   "internal_committee",
   "status",
@@ -45,13 +45,14 @@
    "in_standard_filter": 1
   },
   {
-   "fieldname": "fiscal_year",
-   "fieldtype": "Link",
-   "options": "Fiscal Year",
-   "label": "Fiscal Year",
+   "description": "The report covers one calendar year, January to December (the Act, s.21).",
+   "fieldname": "calendar_year",
+   "fieldtype": "Data",
+   "label": "Calendar Year",
    "reqd": 1,
    "in_list_view": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "length": 4
   },
   {
    "fieldname": "column_break_meta",
@@ -80,7 +81,7 @@
   {
    "fieldname": "stats_intro_html",
    "fieldtype": "HTML",
-   "options": "<p style='color:#666;font-size:12px;margin:0'>Per Sec 21 of POSH Act 2013, every Internal Committee shall prepare an annual report containing the following details and submit it to the employer and the District Officer. Click 'Recompute Stats' to refresh from POSH Complaint records.</p>"
+   "options": "<p style='color:#666;font-size:12px;margin:0'>Per Sec 21 of POSH Act 2013, every Internal Committee shall prepare an annual report for each calendar year containing the following details and submit it to the employer and the District Officer. Click 'Recompute Stats' to refresh from POSH Complaint records.</p>"
   },
   {
    "fieldname": "complaints_received",
@@ -114,7 +115,7 @@
    "fieldname": "workshops_conducted",
    "fieldtype": "Int",
    "label": "Number of POSH awareness workshops conducted",
-   "description": "Manually entered — count of awareness sessions conducted in the FY."
+   "description": "Entered by hand: awareness sessions held in the year."
   },
   {
    "fieldname": "policy_section",
@@ -158,7 +159,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-05-30 14:00:00.000000",
+ "modified": "2026-12-17 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "POSH Annual Report",
@@ -188,9 +189,18 @@
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": [
-  {"color": "Red", "title": "Draft"},
-  {"color": "Yellow", "title": "Finalised"},
-  {"color": "Green", "title": "Filed with District Officer"}
+  {
+   "color": "Red",
+   "title": "Draft"
+  },
+  {
+   "color": "Yellow",
+   "title": "Finalised"
+  },
+  {
+   "color": "Green",
+   "title": "Filed with District Officer"
+  }
  ],
  "track_changes": 1
 }

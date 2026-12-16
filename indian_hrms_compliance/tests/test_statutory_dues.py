@@ -78,3 +78,80 @@ class TestDueDates(unittest.TestCase):
 		self.assertEqual(calendar._tds_statement_due_date("2026-09-30"), getdate("2026-10-31"))
 		self.assertEqual(calendar._tds_statement_due_date("2026-12-31"), getdate("2027-01-31"))
 		self.assertEqual(calendar._tds_statement_due_date("2027-03-31"), getdate("2027-05-31"))
+
+	def test_the_posh_report_is_for_the_calendar_year_and_customarily_due_on_31_january(self):
+		import frappe
+
+		seeded = next(d for d in calendar.SEED_DEFINITIONS if d["return_type"] == "POSH Annual Report")
+		definition = frappe._dict(seeded, use_cadence_schedule=0, cadence_schedule=[])
+		rows = list(calendar._spec_for_definition(definition, getdate("2026-04-01")))
+		self.assertEqual(
+			rows, [("2026", getdate("2026-01-01"), getdate("2026-12-31"), getdate("2027-01-31"))]
+		)
+		# the Act names no date, and the definition says so
+		self.assertIn("31 January is customary", seeded["notes"])
+
+	def test_other_annual_returns_keep_the_fiscal_year(self):
+		import frappe
+
+		definition = frappe._dict(
+			return_type="Form 16",
+			frequency="Annual",
+			due_offset_days=76,
+			due_offset_from="Period End",
+			use_cadence_schedule=0,
+			cadence_schedule=[],
+		)
+		((_label, start, end, due),) = calendar._spec_for_definition(definition, getdate("2026-04-01"))
+		self.assertEqual(
+			(start, end, due), (getdate("2026-04-01"), getdate("2027-03-31"), getdate("2027-06-15"))
+		)
+
+
+class TestPoshReportYear(unittest.TestCase):
+	def report(self, year):
+		import frappe
+
+		return frappe.get_doc(
+			{"doctype": "POSH Annual Report", "company": "_Test Company", "calendar_year": year}
+		)
+
+	def test_the_year_is_a_calendar_year_already_begun(self):
+		import frappe
+
+		doc = self.report(" 2026 ")
+		doc.validate_year()
+		self.assertEqual(doc.calendar_year, "2026")
+		for wrong in ("", "2012", "2026-27", str(getdate().year + 1)):
+			with self.assertRaises(frappe.ValidationError):
+				self.report(wrong).validate_year()
+
+	def test_complaints_are_counted_from_january_to_december(self):
+		import frappe
+		from unittest.mock import patch
+
+		asked = []
+
+		def counted(query, values):
+			asked.append(values)
+			return [[len(asked)]]
+
+		doc = self.report("2026")
+		with patch.object(frappe.db, "sql", side_effect=counted):
+			with patch.object(frappe.db, "get_value", return_value=None):
+				doc._recompute_stats()
+		first, last = getdate("2026-01-01"), getdate("2026-12-31")
+		self.assertEqual(asked[0], ("_Test Company", first, last))
+		self.assertEqual(asked[1], ("_Test Company", first, last))
+		# open at the end of the year, and of those the ones older than ninety days
+		self.assertEqual(asked[2], ("_Test Company", last, last))
+		self.assertEqual(asked[3], ("_Test Company", getdate("2026-10-02"), last))
+		self.assertEqual(
+			(
+				doc.complaints_received,
+				doc.complaints_disposed,
+				doc.complaints_pending_at_year_end,
+				doc.complaints_pending_over_90_days,
+			),
+			(1, 2, 3, 4),
+		)

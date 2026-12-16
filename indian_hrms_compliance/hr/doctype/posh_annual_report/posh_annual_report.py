@@ -1,70 +1,70 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
+from datetime import date
+
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import getdate
+from frappe.utils import add_days, cint, getdate, today
 
 
 class POSHAnnualReport(Document):
 	def validate(self):
+		self.validate_year()
 		self._recompute_stats()
+		if self.status == "Filed with District Officer" and not self.filed_with_district_officer_on:
+			# the compliance calendar closes its row on this date
+			self.filed_with_district_officer_on = today()
+
+	def validate_year(self):
+		"""One report for each calendar year (the Act, s.21), which began in 2013."""
+		year = cint(self.calendar_year)
+		if not 2013 <= year <= getdate().year:
+			frappe.throw(
+				_("Calendar Year must be a year from 2013 to {0}.").format(getdate().year),
+				title=_("Calendar Year"),
+			)
+		self.calendar_year = str(year)
 
 	def _recompute_stats(self):
-		"""Aggregate POSH Complaint counts for the FY into the stats fields.
-		Reads via direct SQL with bypass=True since the permission_query_
-		conditions hook would otherwise filter complaints away from HR.
-		(HR cannot see complaint *detail*; they can see *counts* via the
-		Annual Report.)"""
-		if not (self.company and self.fiscal_year):
+		"""Complaint counts of the calendar year. Read with SQL: HR may see the counts
+		on this report but not the complaints themselves, which a permission query
+		keeps from them."""
+		if not (self.company and self.calendar_year):
 			return
-		fy = frappe.db.get_value(
-			"Fiscal Year", self.fiscal_year, ["year_start_date", "year_end_date"], as_dict=True
-		)
-		if not fy:
-			return
+		year = cint(self.calendar_year)
+		first, last = date(year, 1, 1), date(year, 12, 31)
 
-		# Total complaints filed in the FY for this Company
 		self.complaints_received = frappe.db.sql(
 			"""
 			SELECT COUNT(*) FROM `tabPOSH Complaint`
 			WHERE company = %s AND filing_date BETWEEN %s AND %s
 			""",
-			(self.company, fy.year_start_date, fy.year_end_date),
+			(self.company, first, last),
 		)[0][0]
 
-		# Disposed = workflow_state=Closed within the FY
 		self.complaints_disposed = frappe.db.sql(
 			"""
 			SELECT COUNT(*) FROM `tabPOSH Complaint`
 			WHERE company = %s AND workflow_state = 'Closed'
 			  AND closed_on BETWEEN %s AND %s
 			""",
-			(self.company, fy.year_start_date, fy.year_end_date),
+			(self.company, first, last),
 		)[0][0]
 
-		# Pending at year end = not Closed AND filed on or before year_end_date
-		self.complaints_pending_at_year_end = frappe.db.sql(
-			"""
+		# open at the end of the year: filed by then and not closed by then
+		open_at_year_end = """
 			SELECT COUNT(*) FROM `tabPOSH Complaint`
-			WHERE company = %s AND workflow_state != 'Closed'
-			  AND filing_date <= %s
-			""",
-			(self.company, fy.year_end_date),
-		)[0][0]
-
-		# Pending > 90 days = not Closed AND filing_date older than 90 days from year_end_date
-		from frappe.utils import add_days
-
-		cutoff = add_days(fy.year_end_date, -90)
+			WHERE company = %s AND filing_date <= %s
+			  AND (workflow_state != 'Closed' OR closed_on > %s)
+		"""
+		self.complaints_pending_at_year_end = frappe.db.sql(open_at_year_end, (self.company, last, last))[0][
+			0
+		]
+		# ...of which filed more than ninety days before the year ended
 		self.complaints_pending_over_90_days = frappe.db.sql(
-			"""
-			SELECT COUNT(*) FROM `tabPOSH Complaint`
-			WHERE company = %s AND workflow_state != 'Closed'
-			  AND filing_date <= %s
-			""",
-			(self.company, cutoff),
+			open_at_year_end, (self.company, add_days(last, -90), last)
 		)[0][0]
 
 		# Auto-link the IC + policy if not set
