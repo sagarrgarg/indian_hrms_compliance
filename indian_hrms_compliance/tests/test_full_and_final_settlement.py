@@ -628,6 +628,15 @@ class TestStatutoryBonus(unittest.TestCase):
 		self.assertIsNone(ext.bonus_note(self.YEAR, minimum=4081.7, paid=5000, cap=7000, currency="INR"))
 		self.assertIsNone(ext.bonus_note(self.YEAR, minimum=0, paid=0, cap=7000, currency="INR"))
 
+	def test_a_shortfall_of_rounding_is_not_worth_a_note(self):
+		# 8.33% of 15,000 for twelve months is 6 short of a twelfth: under a rupee a month
+		self.assertIsNone(
+			ext.bonus_note(self.YEAR, minimum=15000, paid=14994, cap=15000, currency="INR", rounding=12)
+		)
+		self.assertIsNotNone(
+			ext.bonus_note(self.YEAR, minimum=15000, paid=14980, cap=15000, currency="INR", rounding=12)
+		)
+
 	def test_nothing_paid_is_said_in_words(self):
 		note = ext.bonus_note(self.YEAR, minimum=583.33, paid=0, cap=7000, currency="INR")
 		self.assertIn("nothing was paid with the salary", note)

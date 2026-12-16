@@ -945,10 +945,12 @@ def bonus_cap(minimum_wages, on_date):
 	return max(BONUS_WAGE_CAP, flt(in_force[-1]) if in_force else 0)
 
 
-def bonus_note(year, minimum, paid, cap, currency, dismissed=False):
-	"""What to tell HR when the year's slips show less bonus than the least the law gives."""
+def bonus_note(year, minimum, paid, cap, currency, dismissed=False, rounding=0):
+	"""What to tell HR when the year's slips show less bonus than the least the law gives.
+	A shortfall within ``rounding`` is not worth a note: a bonus worked at 8.33% is a few
+	paise a month under a twelfth."""
 	short = flt(flt(minimum) - flt(paid), 2)
-	if short <= 0:
+	if short <= 0 or short < flt(rounding):
 		return None
 
 	def money(amount):
@@ -1093,6 +1095,8 @@ def _note_bonus(doc, notes):
 			months[-1][3] if months else BONUS_WAGE_CAP,
 			frappe.get_cached_value("Company", doc.company, "default_currency"),
 			dismissed,
+			# a rupee for each month paid
+			rounding=len(months),
 		)
 		if note:
 			notes.append(note)
