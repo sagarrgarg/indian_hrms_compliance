@@ -61,11 +61,23 @@ def record_issue(salary_structure, severity, code, message):
 
 
 def _requeue_log(payload):
-	frappe.enqueue(
-		"indian_hrms_compliance.hr.doctype.salary_structure_validation_log.salary_structure_validation_log.insert_log",
-		queue="short",
-		payload=payload,
-	)
+	"""Runs after the rollback of a save that threw. Nothing may raise here: a queue
+	that takes no more jobs costs this audit row, not the message the user is
+	waiting for."""
+	try:
+		frappe.enqueue(
+			"indian_hrms_compliance.hr.doctype.salary_structure_validation_log.salary_structure_validation_log.insert_log",
+			queue="short",
+			payload=payload,
+		)
+	except Exception:
+		try:
+			frappe.log_error(
+				title="Salary Structure Validation Log could not be queued",
+				message=frappe.get_traceback(),
+			)
+		except Exception:
+			pass
 
 
 def _new_log(payload):
