@@ -6,9 +6,8 @@
 Produces the quarterly TDS-on-salary statement file for a given
 (Company × Fiscal Year × Quarter) from submitted Salary Slips.
 
-The file format we emit is a *simplified RPU input file* — a pipe-
-delimited (^) text per the broad NSDL TIN RPU spec, divided into
-four logical line types:
+The file we emit is a *working file*, not the statement itself: a caret-
+delimited (^) text of the figures the statement needs, in five line types:
 
   FH  — File Header     (1 row, file metadata)
   BH  — Batch Header    (1 row per statement; here 1)
@@ -17,9 +16,12 @@ four logical line types:
   SD  — Salary Detail   (Annexure II; Q4 only, 1 per employee)
 
 Each row is prefixed with a 2-char record type and a running line
-number. Numeric amounts are rendered as integer rupees (RPU rejects
-decimals in most amount fields). HR runs the offline NSDL RPU
-utility against this .txt to produce the .fvu for upload.
+number. Numeric amounts are rendered as integer rupees. It is NOT in the
+department's notified file format (there every record starts with its line
+number, challans are "CD" records, and each record carries many more fields
+and hashes), so the validation utility (FVU) will not take it. HR prepares
+the statement in the Return Preparation Utility or TDS software from these
+figures.
 
 The DEDUCTEE PAN column is mandatory; employees without PAN are
 skipped and logged in exceptions (with the option to override via
@@ -55,7 +57,7 @@ from indian_hrms_compliance.payroll.doctype.tds_return_form_24q.tds_return_form_
 )
 
 
-# RPU file delimiter — caret per NSDL spec.
+# The working file's delimiter.
 FIELD_SEP = "^"
 LINE_SEP = "\n"
 
@@ -325,13 +327,12 @@ def _rpu_int(amount):
 
 
 def _build_rpu_txt(doc):
-	"""Build the simplified RPU input file. Each record is prefixed with
-	a 2-char record type ('FH', 'BH', 'CH', 'DD', 'SD') and a sequential
-	line number. All records are caret-separated.
+	"""Build the working file. Each record is prefixed with a 2-char record
+	type ('FH', 'BH', 'CH', 'DD', 'SD') and a sequential line number. All
+	records are caret-separated.
 
-	NOTE: full NSDL RPU spec has 40+ optional columns per record; we emit
-	the *minimum required* set so the file parses cleanly. RPU will warn
-	on missing optional fields but accept the file."""
+	NOTE: this is not the notified statement format (see the module
+	docstring): it holds the figures to prepare the statement from."""
 	lines = []
 	line_no = 1
 
@@ -439,8 +440,8 @@ def _build_rpu_txt(doc):
 
 
 def _sanitise(val):
-	"""Strip embedded delimiters defensively. RPU rejects rows whose
-	column count is off; an unescaped ^ inside Name would shift columns."""
+	"""Strip embedded delimiters defensively: an unescaped ^ inside a name
+	would shift the columns."""
 	if val is None:
 		return ""
 	return str(val).replace(FIELD_SEP, " ").replace("\r", " ").replace("\n", " ").strip()
@@ -480,7 +481,7 @@ def _attach_txt_file(doc, txt_content):
 
 @frappe.whitelist()
 def generate_form_24q(form_24q_name):
-	"""Build Annexure I (and Annexure II for Q4), totals, and the RPU
+	"""Build Annexure I (and Annexure II for Q4), totals, and the working
 	.txt file. Idempotent — reruns wipe Annexure rows and regenerate.
 
 	Challans on the doc are PRESERVED across regeneration (HR enters them
@@ -534,7 +535,7 @@ def generate_form_24q(form_24q_name):
 		)
 	if not doc.challans:
 		exceptions.append(
-			"- No challan rows entered. RPU will reject the .fvu without challan attribution. "
+			"- No challan rows entered. A statement cannot be validated without its challans. "
 			"Add a Form 24Q Challan row before filing."
 		)
 	if skipped_zero_tds:

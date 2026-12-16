@@ -4,7 +4,7 @@
 """TDS Return Form 24Q — Phase 6B-2.
 
 Per (Company × Fiscal Year × Quarter) container for the quarterly TDS
-on salary statement filed with CPC TDS via the NSDL TIN RPU.
+on salary statement filed with CPC TDS.
 
 Workflow:
   1. HR creates the draft with company + FY + quarter.
@@ -12,10 +12,11 @@ Workflow:
      Q1 of FY 2026-27 onwards; legacy Form 24Q otherwise.
   3. HR clicks "Generate" → overrides.form_24q_generator.generate_form_24q
      populates challans + Annexure I (+ Annexure II for Q4), builds the
-     RPU .txt and attaches it.
-  4. HR runs the .txt through the offline RPU utility, validates with
-     FVU, uploads the .fvu to the e-filing portal, then captures the
-     acknowledgement number via "Mark Filed".
+     working .txt and attaches it.
+  4. HR prepares the statement from these figures in the Return
+     Preparation Utility or TDS software (the .txt is not in the notified
+     file format), validates it with FVU, uploads the .fvu, then captures
+     the token number via "Mark Filed".
 
 Per-quarter window is enforced by ``_enforce_unique_filing`` — at most
 one non-cancelled return per (Company, FY, Quarter).

@@ -178,7 +178,7 @@
    "fieldname": "ack_number",
    "fieldtype": "Data",
    "label": "Acknowledgement Number",
-   "description": "15-digit RPU acknowledgement number issued upon successful filing."
+   "description": "The 15-digit token number issued when the statement is accepted."
   },
   {
    "fieldname": "challan_section",
@@ -248,14 +248,14 @@
   {
    "fieldname": "file_section",
    "fieldtype": "Section Break",
-   "label": "RPU Input File"
+   "label": "Working File"
   },
   {
    "fieldname": "txt_file",
    "fieldtype": "Attach",
-   "label": "RPU Input File (.txt)",
+   "label": "Working File (.txt)",
    "read_only": 1,
-   "description": "Pipe-delimited (^) per NSDL TIN RPU spec. Run RPU offline to produce the .fvu for upload."
+   "description": "The quarter's challans, deductees and (in Q4) salary details in one text file, to prepare the statement from. It is not in the department's notified file format, so its validation utility (FVU) will not take it: key the figures into the Return Preparation Utility or your TDS software."
   },
   {
    "fieldname": "exceptions_section",
@@ -284,7 +284,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-20 12:00:00.000000",
+ "modified": "2026-12-18 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "TDS Return Form 24Q",

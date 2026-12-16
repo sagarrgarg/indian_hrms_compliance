@@ -4,10 +4,10 @@
 // Phase 6B-2 — TDS Return Form 24Q form add-ons.
 //
 //   - "Generate" / "Regenerate" — builds Annexure I (+ II for Q4) +
-//     the RPU .txt and attaches it.
-//   - "Mark as Filed" — prompts for the 15-digit RPU acknowledgement
-//     number; required to flip status.
-//   - "Download RPU File" — quick link when txt_file is attached.
+//     the working .txt and attaches it.
+//   - "Mark as Filed" — prompts for the 15-digit token number of the
+//     filed statement; required to flip status.
+//   - "Download Working File" — quick link when txt_file is attached.
 
 frappe.ui.form.on("TDS Return Form 24Q", {
 	refresh(frm) {
@@ -23,7 +23,7 @@ frappe.ui.form.on("TDS Return Form 24Q", {
 				() => {
 					const msg =
 						frm.doc.filing_status === "Generated"
-							? __("This will overwrite Annexure rows + the attached RPU file. Continue?")
+							? __("This will overwrite Annexure rows + the attached working file. Continue?")
 							: __("Generate Annexure I (and II if Q4) from submitted Salary Slips?");
 					frappe.confirm(msg, () => {
 						frappe.call({
@@ -66,7 +66,7 @@ frappe.ui.form.on("TDS Return Form 24Q", {
 								fieldtype: "Data",
 								reqd: 1,
 								description: __(
-									"15-digit RPU acknowledgement number issued by NSDL TIN after .fvu upload."
+									"The 15-digit token number issued when the statement is accepted."
 								),
 							},
 						],
@@ -97,7 +97,7 @@ frappe.ui.form.on("TDS Return Form 24Q", {
 
 		if (frm.doc.txt_file) {
 			frm.add_custom_button(
-				__("Download RPU File"),
+				__("Download Working File"),
 				() => window.open(frm.doc.txt_file),
 				__("View")
 			);
