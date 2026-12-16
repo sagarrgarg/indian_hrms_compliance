@@ -2,6 +2,7 @@
 # License: GNU General Public License v3. See license.txt
 
 
+import re
 import unicodedata
 from datetime import date
 
@@ -73,6 +74,32 @@ TAX_COMPONENTS_BY_COMPANY = "tax_components_by_company"
 # flanking working day may sit in the previous/next period.
 SANDWICH_LOOKAROUND_DAYS = 10
 
+
+# What the calculation writes only after it has gone over a table. A condition that
+# reads one of these is judged on the figure of the save before, and the row it gives
+# changes that figure: see ``SalarySlip.structure_pass``.
+_AFTER_DEDUCTIONS = ("net_pay", "rounded_total", "total_deduction", "year_to_date", "month_to_date")
+_AFTER_EARNINGS = (*_AFTER_DEDUCTIONS, "gross_pay", "gross_wages", "bonus_advance", "gross_year_to_date")
+OWN_TOTALS = {
+	table: re.compile(r"\b(?:base_)?(?:" + "|".join(names) + r")\b")
+	for table, names in (("earnings", _AFTER_EARNINGS), ("deductions", _AFTER_DEDUCTIONS))
+}
+
+
+# What a slip row takes over from the Salary Structure's row, or from the Salary
+# Component where the structure has none.
+COMPONENT_ROW_ATTRIBUTES = (
+	"depends_on_payment_days",
+	"salary_component",
+	"abbr",
+	"do_not_include_in_total",
+	"do_not_include_in_accounts",
+	"is_tax_applicable",
+	"is_flexible_benefit",
+	"accrual_component",
+	"variable_based_on_taxable_salary",
+	"exempted_from_income_tax",
+)
 
 class SalarySlip(AccountsController):
 	def before_submit(self):
@@ -437,8 +464,11 @@ class SalarySlip(AccountsController):
 
 		# Employer provisions (statistical): self-balancing Dr/Cr, single cost center.
 		# Shown ones sit in earnings as info rows; hidden ones in employer_provisions.
+		# The employer's welfare fund share is one of them whatever its Salary Component
+		# says: the state's rules write it as a row that is neither pay nor in the totals.
+		welfare = self._gl_employer_welfare_component()
 		for e in list(self.earnings) + list(self.get("employer_provisions") or []):
-			if not self._gl_is_statistical(e.salary_component):
+			if not self._gl_is_employer_provision(e, welfare):
 				continue
 			amt = flt(flt(e.amount) * ex, 2)
 			if not amt:
@@ -510,6 +540,21 @@ class SalarySlip(AccountsController):
 
 	def _gl_is_statistical(self, component):
 		return bool(frappe.get_cached_value("Salary Component", component, "statistical_component"))
+
+	def _gl_is_employer_provision(self, row, welfare=None):
+		"""An employer's contribution: booked as its cost against what it owes, never
+		as pay. ``welfare``: the mapped employer's welfare fund component, whose row is
+		neither pay nor in the totals whether or not the component is statistical."""
+		return self._gl_is_statistical(row.salary_component) or (
+			row.salary_component == welfare and not self._gl_hits_accounts(row)
+		)
+
+	def _gl_employer_welfare_component(self):
+		from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
+			get_mapping_for_company,
+		)
+
+		return (get_mapping_for_company(self.company) or {}).get("lwf_employer_component")
 
 	def _gl_only_tax_impact(self, component):
 		fb, oti = frappe.get_cached_value(
@@ -2041,6 +2086,7 @@ class SalarySlip(AccountsController):
 		if not getattr(self, "_salary_structure_doc", None):
 			self.set_salary_structure_doc()
 
+		self.drop_rows_of_additional_salaries_gone(component_type)
 		self.add_structure_components(component_type)
 		self.add_additional_salary_components(component_type)
 
@@ -2084,12 +2130,28 @@ class SalarySlip(AccountsController):
 				# from the benefits table (add_employee_benefits), never from this row
 				continue
 			gave = self.add_structure_component(struct_row, component_type)
+			if gave is False and OWN_TOTALS[component_type].search(struct_row.condition or ""):
+				# Judged on the slip's own total of the save before, which the row itself
+				# changes: taken off, it would come and go with every save. It is left as
+				# it was, as it has always been.
+				continue
 			if gave is not None:
 				(given if gave else withheld).add(struct_row.salary_component)
 
 		# A component may have two rows whose conditions exclude each other: it is
 		# withheld only when no row of it gave anything.
-		return self.drop_rows_no_longer_given(component_type, withheld - given)
+		gone = withheld - given
+		if gone:
+			# Professional tax and the welfare fund are set by the state's rules after
+			# this pass, whatever the structure gives: those rows are not its to take off.
+			from indian_hrms_compliance.overrides.state_statutory import written_by_state_rules
+
+			try:
+				gone -= written_by_state_rules(self, gone)
+			except Exception:
+				# as where those rules are applied: the slip is made all the same
+				frappe.log_error(title="State PT/LWF override failed", message=frappe.get_traceback())
+		return self.drop_rows_no_longer_given(component_type, gone)
 
 	def add_structure_component(self, struct_row, component_type):
 		"""Put one row of the Salary Structure on the slip. Returns True when it wrote
@@ -2178,7 +2240,7 @@ class SalarySlip(AccountsController):
 		PF and ESI returns. A draft saved again is what a new slip would be. What an
 		Additional Salary put there stays, and so does a tax row: the tax is worked
 		out afresh on every save, and finds its component again by that row.
-		Returns True when a row went."""
+		Returns True when a row went or changed."""
 		gone = [
 			d
 			for d in self.get(component_type)
@@ -2186,31 +2248,71 @@ class SalarySlip(AccountsController):
 			and not d.additional_salary
 			and not d.variable_based_on_taxable_salary
 		]
+		reset = False
+		for d in self.get(component_type):
+			if d.salary_component in components and d.additional_salary and flt(d.default_amount):
+				# An Additional Salary that overwrote the structure's amount: the structure
+				# has no part in the row now, as on a new slip, where it is the Salary
+				# Component that says whether the amount is for the paid days.
+				d.default_amount = 0
+				for attr, value in get_salary_component_data(d.salary_component).items():
+					if attr in COMPONENT_ROW_ATTRIBUTES:
+						d.set(attr, value)
+				reset = True
 		if not gone:
-			return False
+			return reset
 		self.set(component_type, [d for d in self.get(component_type) if d not in gone])
 		# an employer's information row was never typed by hand: nothing to tell
-		typed = [d for d in gone if flt(d.amount) and not d.statistical_component]
-		if typed:
-			frappe.msgprint(
-				_("Taken off the slip, as the Salary Structure does not give it now: {0}").format(
-					", ".join(d.salary_component for d in typed)
-				),
-				alert=True,
-			)
-			if not self.is_new():
-				# Slips submitted in bulk show the alert to nobody, and the pay now
-				# differs from the draft someone looked at: the slip itself says why.
-				self.add_comment(
-					"Info",
-					_("Taken off on saving, as the Salary Structure does not give it now: {0}").format(
-						", ".join(
-							f"{d.salary_component} ({fmt_money(d.amount, currency=self.currency)})"
-							for d in typed
-						)
-					),
-				)
+		self.say_taken_off(
+			[d for d in gone if not d.statistical_component],
+			_("Taken off the slip, as the Salary Structure does not give it now: {0}"),
+			_("Taken off on saving, as the Salary Structure does not give it now: {0}"),
+		)
 		return True
+
+	def drop_rows_of_additional_salaries_gone(self, component_type):
+		"""Take off the slip what an Additional Salary put there on an earlier save of
+		this draft, when it does not apply any more: disabled since, or outside the
+		slip's dates now. The row would stay otherwise, and be paid all the same.
+		(One that is cancelled takes its rows off the drafts itself: see
+		``AdditionalSalary.take_off_draft_salary_slips``.)"""
+		linked = [d for d in self.get(component_type) if d.additional_salary]
+		if not linked:
+			return
+		applies = {
+			d.name
+			for d in get_additional_salaries(self.employee, self.start_date, self.end_date, component_type)
+		}
+		gone = [d for d in linked if d.additional_salary not in applies]
+		if not gone:
+			return
+		self.set(component_type, [d for d in self.get(component_type) if d not in gone])
+		self.say_taken_off(
+			gone,
+			_("Taken off the slip, as its Additional Salary does not apply now: {0}"),
+			_(
+				"Taken off on saving, as its Additional Salary does not apply now "
+				"(disabled, or outside the slip's dates): {0}"
+			),
+		)
+
+	def say_taken_off(self, rows, alert, note):
+		"""Tell whoever saves the slip which paid or deducted rows went, and keep it on
+		the slip: slips submitted in bulk show the alert to nobody, and the pay now
+		differs from the draft someone looked at."""
+		rows = [d for d in rows if flt(d.amount)]
+		if not rows:
+			return
+		frappe.msgprint(alert.format(", ".join(d.salary_component for d in rows)), alert=True)
+		if not self.is_new():
+			self.add_comment(
+				"Info",
+				note.format(
+					", ".join(
+						f"{d.salary_component} ({fmt_money(d.amount, currency=self.currency)})" for d in rows
+					)
+				),
+			)
 
 	def add_accrual_component(self, struct_row, amount):
 		"""An accrual earning (e.g. a bonus paid at year end) is not paid on this slip:
@@ -2798,6 +2900,23 @@ class SalarySlip(AccountsController):
 				component_row = d
 				break
 
+		if component_row and additional_salary and additional_salary.overwrite and component_row.additional_salary:
+			# The row of an earlier save of this draft. The structure's part of it is the
+			# row this pass has just written (taken off again below), not what an earlier
+			# save found: by that part the amount is paid as it is or for the paid days.
+			fresh = next(
+				(
+					d
+					for d in self.get(component_type)
+					if d.salary_component == component_data.salary_component and not d.additional_salary
+				),
+				None,
+			)
+			if fresh:
+				for attr in COMPONENT_ROW_ATTRIBUTES:
+					component_row.set(attr, fresh.get(attr))
+				component_row.default_amount = flt(fresh.default_amount)
+
 		if additional_salary and additional_salary.overwrite:
 			# Additional Salary with overwrite checked, remove default rows of same component
 			self.set(
@@ -2816,18 +2935,7 @@ class SalarySlip(AccountsController):
 				return
 
 			component_row = self.append(component_type)
-			for attr in (
-				"depends_on_payment_days",
-				"salary_component",
-				"abbr",
-				"do_not_include_in_total",
-				"do_not_include_in_accounts",
-				"is_tax_applicable",
-				"is_flexible_benefit",
-				"accrual_component",
-				"variable_based_on_taxable_salary",
-				"exempted_from_income_tax",
-			):
+			for attr in COMPONENT_ROW_ATTRIBUTES:
 				component_row.set(attr, component_data.get(attr))
 
 		if additional_salary:

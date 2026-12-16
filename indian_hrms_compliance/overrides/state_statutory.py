@@ -23,45 +23,97 @@ from frappe.utils import flt, getdate
 
 
 def apply_state_statutory_overrides(slip):
-	from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
-		get_mapping_for_company,
-	)
-
-	mapping = get_mapping_for_company(slip.company)
-	if not mapping:
+	mapping, state = _rules_for(slip, say=True)
+	if not state:
 		return
-	if not (mapping.get("pt_component") or mapping.get("lwf_employee_component")):
-		return
-
-	from indian_hrms_compliance.overrides._state_resolver import resolve_employee_state
-
-	state_code = resolve_employee_state(slip.employee)
-	if not state_code or not frappe.db.exists("Indian State", state_code):
-		frappe.log_error(
-			title="PT/LWF: work state not resolved",
-			message=f"Employee {slip.employee} ({slip.name or 'new slip'}): no Indian State from Branch "
-			f"State, Office address, Company address or HR Settings default ({state_code!r}). "
-			"PT / LWF not applied.",
-		)
-		return
-	state = frappe.get_cached_doc("Indian State", state_code)
 
 	month = getdate(slip.start_date).month
 	gender = frappe.db.get_value("Employee", slip.employee, "gender")
 
 	# --- Professional Tax (slab-driven) ---
-	if mapping.get("pt_component") and state.pt_applicable:
+	if _sets_professional_tax(mapping, state):
 		from indian_hrms_compliance.overrides.pt_return_generator import _compute_expected_pt
 
 		pt = flt(_compute_expected_pt(state, flt(slip.gross_pay), gender, month))
 		_set_deduction(slip, mapping.pt_component, pt)
 
 	# --- LWF (only in the state's deduction months) ---
-	if mapping.get("lwf_employee_component") and state.lwf_applicable and _is_lwf_month(state, month):
+	if _sets_welfare_fund(mapping, state, month):
 		employee, employer = lwf_amounts(state, lwf_wages(slip)) if flt(slip.payment_days) else (0, 0)
 		_set_deduction(slip, mapping.lwf_employee_component, employee)
 		if mapping.get("lwf_employer_component"):
 			_set_statistical_earning(slip, mapping.lwf_employer_component, employer)
+
+
+def written_by_state_rules(slip, among=None):
+	"""The Salary Components whose rows ``apply_state_statutory_overrides`` sets on
+	this slip, whatever the Salary Structure gives. A structure may name them too
+	(its validator asks for the professional tax row): a row of it that gives
+	nothing does not take the state's amount off the slip.
+
+	``among``: the components the caller asks about. Where none of them is mapped
+	to professional tax or the welfare fund, the work state is not looked up."""
+	if among is not None and not (_mapped_components(slip.company) & set(among)):
+		return set()
+	mapping, state = _rules_for(slip)
+	if not state:
+		return set()
+	written = set()
+	if _sets_professional_tax(mapping, state):
+		written.add(mapping.pt_component)
+	if _sets_welfare_fund(mapping, state, getdate(slip.start_date).month):
+		written.add(mapping.lwf_employee_component)
+		if mapping.get("lwf_employer_component"):
+			written.add(mapping.lwf_employer_component)
+	return written
+
+
+def _mapped_components(company):
+	from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
+		get_mapping_for_company,
+	)
+
+	mapping = get_mapping_for_company(company) or {}
+	fields = ("pt_component", "lwf_employee_component", "lwf_employer_component")
+	return {mapping.get(field) for field in fields} - {None, ""}
+
+
+def _rules_for(slip, say=False):
+	"""(mapping, Indian State) the slip's professional tax and welfare fund follow,
+	or (None, None) where neither is mapped or the work state is not known."""
+	from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
+		get_mapping_for_company,
+	)
+
+	mapping = get_mapping_for_company(slip.company)
+	if not mapping:
+		return None, None
+	if not (mapping.get("pt_component") or mapping.get("lwf_employee_component")):
+		return None, None
+
+	from indian_hrms_compliance.overrides._state_resolver import resolve_employee_state
+
+	state_code = resolve_employee_state(slip.employee)
+	if not state_code or not frappe.db.exists("Indian State", state_code):
+		if say:
+			frappe.log_error(
+				title="PT/LWF: work state not resolved",
+				message=f"Employee {slip.employee} ({slip.name or 'new slip'}): no Indian State from Branch "
+				f"State, Office address, Company address or HR Settings default ({state_code!r}). "
+				"PT / LWF not applied.",
+			)
+		return None, None
+	return mapping, frappe.get_cached_doc("Indian State", state_code)
+
+
+def _sets_professional_tax(mapping, state):
+	return bool(mapping.get("pt_component") and state.pt_applicable)
+
+
+def _sets_welfare_fund(mapping, state, month):
+	return bool(
+		mapping.get("lwf_employee_component") and state.lwf_applicable and _is_lwf_month(state, month)
+	)
 
 
 def welfare_row_is_not_income(slip):
