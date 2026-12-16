@@ -140,3 +140,4 @@ indian_hrms_compliance.patches.v15_0.set_defaults_for_new_settings #2026-12-14
 indian_hrms_compliance.patches.v15_0.recompute_salary_structure_assignment_ctc
 indian_hrms_compliance.patches.v15_0.add_default_hr_role_permissions #2026-12-16b
 indian_hrms_compliance.patches.v15_0.migrate_exit_request_status #2026-12-17
+indian_hrms_compliance.patches.v15_0.remove_retired_workspaces #2026-12-16

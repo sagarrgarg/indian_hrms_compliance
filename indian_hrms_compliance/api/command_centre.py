@@ -1,0 +1,1061 @@
+# Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
+# License: GNU General Public License v3. See license.txt
+
+"""HR Command Centre: the one payload behind the desk page HR runs the employee lifecycle from.
+
+Plan, hire, people, attendance, expenses, payroll, exit and statutory dues each show a handful
+of figures, and everything that is waiting on someone is collected in one list.
+
+Every figure is a count or a sum over documents and carries the filters it was worked out
+from, so the list it opens is the list it counted. The payload is kept for ten minutes per set
+of filters; the page shows when it was built and offers a refresh.
+"""
+
+from datetime import date, datetime
+from functools import partial
+
+import frappe
+from frappe import _
+from frappe.utils import (
+	add_days,
+	add_months,
+	cint,
+	date_diff,
+	flt,
+	get_datetime,
+	get_first_day,
+	get_last_day,
+	getdate,
+	now_datetime,
+)
+
+from indian_hrms_compliance.compat import agg
+
+ROLES = ("HR Manager", "HR User", "System Manager")
+# Totals of pay are for those who run payroll, not for every HR user.
+PAY_ROLES = ("HR Manager", "System Manager")
+CACHE_KEY = "ihc_hr_command_centre"
+CACHE_SECONDS = 600
+OPEN_FILING = ("Pending", "In Progress")
+# An approval left this long turns red.
+STALE_DAYS = 7
+# Wages are due within two working days of an exit; exits older than this are history.
+EXIT_LOOKBACK_DAYS = 180
+NOBODY = ["__none__"]
+TONE_ORDER = {"red": 0, "amber": 1, "blue": 2}
+
+
+@frappe.whitelist()
+def get_command_centre(
+	company: str | None = None, branch: str | None = None, month: str | None = None, refresh=0
+):
+	frappe.only_for(ROLES)
+	scope = get_scope(company, branch, month)
+
+	key = frappe.as_json(
+		[scope.companies, scope.branch, str(scope.month_start), scope.show_pay, str(scope.today)]
+	)
+	cached = None if cint(refresh) else frappe.cache.hget(CACHE_KEY, key)
+	if cached and (now_datetime() - get_datetime(cached["as_of"])).total_seconds() < CACHE_SECONDS:
+		return cached
+
+	payload = build(scope)
+	frappe.cache.hset(CACHE_KEY, key, payload)
+	return payload
+
+
+def build(scope):
+	payload = {
+		"as_of": now_datetime().strftime("%Y-%m-%d %H:%M:%S"),
+		"filters": {
+			"company": scope.company,
+			"branch": scope.branch,
+			"month": str(scope.month_start),
+			"month_label": scope.month_label,
+		},
+		"companies": scope.companies,
+		"show_pay": scope.show_pay,
+		"actions": _guarded(_actions, scope) or [],
+		"sections": [],
+	}
+	in_use = {}
+	for builder in (_plan, _hire, _people, _today, _expenses, _payroll, _exit, _statutory):
+		section = _guarded(builder, scope)
+		if section:
+			payload["sections"].append(_without_unused(section, in_use))
+	return payload
+
+
+def _without_unused(section, in_use):
+	"""Move the figures of features this site has never used out of the way.
+
+	A zero on a document type that holds no rows at all says nothing; the section names such
+	types in one line instead, so the page stays short and the feature stays findable.
+	"""
+	kept, unused = [], {}
+	for tile in section["tiles"]:
+		route = tile.get("route") or {}
+		doctype = route.get("doctype") if route.get("type") == "List" else None
+		if doctype and not tile.get("count") and not tile.get("value") and not _in_use(doctype, in_use):
+			unused.setdefault(doctype, {"label": _(doctype), "route": list_route(doctype, {})})
+		else:
+			kept.append(tile)
+	section["tiles"] = kept
+	section["unused"] = list(unused.values())
+	return section
+
+
+def _in_use(doctype, seen):
+	if doctype not in seen:
+		seen[doctype] = bool(frappe.get_all(doctype, limit=1))
+	return seen[doctype]
+
+
+def _guarded(builder, scope):
+	"""One failing section must not blank the page."""
+	try:
+		return builder(scope)
+	except Exception:
+		frappe.log_error(
+			title=f"HR Command Centre: {getattr(builder, '__name__', 'section')} failed",
+			message=frappe.get_traceback(),
+		)
+		return None
+
+
+# ------------------------------------------------------------------------------ scope
+
+
+def get_scope(company=None, branch=None, month=None):
+	today = getdate()
+	permitted = _permitted_companies()
+	if company and company not in permitted:
+		frappe.throw(_("You do not have access to company {0}.").format(company), frappe.PermissionError)
+
+	if company:
+		company_filter = company
+	elif len(permitted) >= frappe.db.count("Company"):
+		company_filter = None
+	else:
+		company_filter = ("in", permitted or NOBODY)
+
+	month_start = get_first_day(getdate(month)) if month else get_first_day(today)
+	scope = frappe._dict(
+		today=today,
+		company=company or None,
+		companies=[company] if company else permitted,
+		company_filter=company_filter,
+		branch=branch or None,
+		# set when the view is narrowed, for documents that carry neither company nor branch
+		employees=None,
+		month_start=month_start,
+		month_end=get_last_day(month_start),
+		month_label=month_start.strftime("%b %Y"),
+		show_pay=bool(set(PAY_ROLES) & set(frappe.get_roles())),
+	)
+	if scope.branch or company_filter is not None:
+		scope.employees = frappe.get_all("Employee", filters=_employees(scope), pluck="name") or NOBODY
+	return scope
+
+
+def _permitted_companies():
+	"""Companies this user may see: user permissions apply, as on any list."""
+	try:
+		permitted = frappe.get_list("Company", pluck="name", limit_page_length=0, order_by="name asc")
+	except frappe.PermissionError:
+		permitted = []
+	if not permitted:
+		own = frappe.db.get_value("Employee", {"user_id": frappe.session.user, "status": "Active"}, "company")
+		permitted = [own] if own else []
+	return permitted
+
+
+def _where(scope, base=None, company="company", employee="employee", branch=None):
+	"""`base` narrowed to the chosen company and branch.
+
+	Few documents carry a branch, and some no company; those are narrowed to the employees
+	in view instead.
+	"""
+	filters = dict(base or {})
+	if company and scope.company_filter is not None:
+		filters[company] = scope.company_filter
+	if branch and scope.branch:
+		filters[branch] = scope.branch
+	elif employee and scope.employees is not None and (scope.branch or not company):
+		filters[employee] = ("in", scope.employees)
+	return filters
+
+
+def _employees(scope, base=None):
+	from indian_hrms_compliance.overrides.employee_master import exclude_virtual
+
+	# management-only records carry no payroll, leave or attendance
+	return exclude_virtual(_where(scope, base, employee=None, branch="branch"))
+
+
+# ---------------------------------------------------------------------- figures and links
+
+
+def _plain(value):
+	"""A filter value as JSON carries it: dates as text, tuples as lists."""
+	if isinstance(value, list | tuple):
+		return [_plain(v) for v in value]
+	if isinstance(value, date | datetime):
+		return str(value)
+	return value
+
+
+def list_route(doctype, filters):
+	return {"type": "List", "doctype": doctype, "filters": {k: _plain(v) for k, v in filters.items()}}
+
+
+def names_route(doctype, names):
+	"""The link of a figure that is a set worked out in code: the page lists the documents itself.
+
+	As a list filter the names would stay behind as that list's saved filter, long after the
+	figure was looked at.
+	"""
+	return {"type": "Names", "doctype": doctype, "names": sorted(names)}
+
+
+def _count(doctype, filters):
+	return frappe.db.count(doctype, filters)
+
+
+def _sum(doctype, field, filters):
+	rows = frappe.get_all(doctype, filters=filters, fields=[agg("SUM", field, "total")])
+	return flt(rows[0].total) if rows else 0.0
+
+
+def _money(value):
+	return frappe.format_value(flt(value), {"fieldtype": "Currency"})
+
+
+def _tile(label, doctype, filters, tone="grey", sub=None, money=None):
+	"""A figure and the list behind it. `money` names a Currency field to add up instead of counting."""
+	count = _count(doctype, filters)
+	return {
+		"label": label,
+		"value": _sum(doctype, money, filters) if money else count,
+		"fmt": "currency" if money else "int",
+		"count": count,
+		"tone": tone if count else "grey",
+		"sub": sub,
+		"route": list_route(doctype, filters),
+	}
+
+
+def _names_tile(label, doctype, names, tone="grey", sub=None):
+	"""A figure that is a set worked out in code (employees without something, say)."""
+	names = sorted(names)
+	return {
+		"label": label,
+		"value": len(names),
+		"fmt": "int",
+		"count": len(names),
+		"tone": tone if names else "grey",
+		"sub": sub,
+		"route": names_route(doctype, names),
+	}
+
+
+def _money_tile(label, value, route, sub=None, tone="grey"):
+	return {"label": label, "value": flt(value), "fmt": "currency", "tone": tone, "sub": sub, "route": route}
+
+
+def _action(actions, scope, label, doctype, filters, tone="amber", age_field=None, money=None, hint=None):
+	"""Add a row to the waiting list, when there is anything to do."""
+	count = _count(doctype, filters)
+	if not count:
+		return
+	row = {"label": label, "count": count, "tone": tone, "hint": hint, "route": list_route(doctype, filters)}
+	if money:
+		row["amount"] = _sum(doctype, money, filters)
+	if age_field:
+		oldest = frappe.get_all(doctype, filters=filters, fields=[agg("MIN", age_field, "oldest")])[0].oldest
+		if oldest:
+			row["oldest_days"] = max(date_diff(scope.today, getdate(oldest)), 0)
+			if row["oldest_days"] >= STALE_DAYS and tone == "amber":
+				row["tone"] = "red"
+	actions.append(row)
+
+
+def _names_action(actions, label, doctype, names, tone="amber", hint=None):
+	if not names:
+		return
+	actions.append(
+		{
+			"label": label,
+			"count": len(names),
+			"tone": tone,
+			"hint": hint,
+			"route": names_route(doctype, names),
+		}
+	)
+
+
+# ---------------------------------------------------------------------------- waiting list
+
+
+def _actions(scope):
+	"""Everything waiting on someone, in the order of an employee's time with the company."""
+	actions = []
+	where = partial(_where, scope)
+	add = partial(_action, actions, scope)
+	onboarding = partial(_where, scope, company="target_company", employee=None, branch="target_branch")
+	today, soon = scope.today, add_days(scope.today, 30)
+
+	# joining
+	add(
+		_("Onboarding forms to verify"),
+		"Employee Onboarding Application",
+		onboarding({"status": "Pending Verification"}),
+		age_field="creation",
+	)
+	add(
+		_("Verified joiners to make employees"),
+		"Employee Onboarding Application",
+		onboarding({"status": "Verified"}),
+		age_field="creation",
+	)
+	add(
+		_("Job offers awaiting a reply"),
+		"Job Offer",
+		where({"docstatus": ("<", 2), "status": "Awaiting Response"}, employee=None, branch="branch"),
+		tone="blue",
+	)
+	_names_action(
+		actions,
+		_("Active employees without a salary structure"),
+		"Employee",
+		_without_salary_structure(scope),
+		hint=_("They are left out of the payroll run."),
+	)
+	add(
+		_("Profile changes to review"),
+		"Employee Profile Change Request",
+		where({"status": "Submitted"}),
+		age_field="creation",
+	)
+
+	# attendance and leave
+	add(
+		_("Leave applications to approve"),
+		"Leave Application",
+		where({"docstatus": 0, "status": "Open"}),
+		age_field="posting_date",
+	)
+	add(
+		_("Leave approved but not submitted"),
+		"Leave Application",
+		where({"docstatus": 0, "status": "Approved"}),
+		tone="red",
+		hint=_("The leave is not booked until the application is submitted."),
+	)
+	add(
+		_("Attendance requests to approve"),
+		"Attendance Request",
+		where({"docstatus": 0, "status": ("in", ("Open", "Needs Clarification"))}),
+		age_field="creation",
+	)
+	add(
+		_("Shift requests to approve"),
+		"Shift Request",
+		where({"docstatus": 0, "status": "Draft"}),
+		age_field="creation",
+	)
+	add(
+		_("Compensatory leave requests to approve"),
+		"Compensatory Leave Request",
+		where({"docstatus": 0}, company=None),
+		age_field="creation",
+	)
+
+	# money
+	add(
+		_("Expense claims to approve"),
+		"Expense Claim",
+		where({"docstatus": 0, "approval_status": "Draft"}),
+		age_field="posting_date",
+		money="total_claimed_amount",
+	)
+	add(
+		_("Expense claims to pay"),
+		"Expense Claim",
+		where({"docstatus": 1, "status": ("in", ("Unpaid", "Partially Paid"))}),
+		age_field="posting_date",
+		money="grand_total",
+	)
+	add(
+		_("Advances to approve"),
+		"Employee Advance",
+		where({"docstatus": 0}),
+		age_field="posting_date",
+		money="advance_amount",
+	)
+	add(
+		_("Advances to pay"),
+		"Employee Advance",
+		where({"docstatus": 1, "status": "Unpaid"}),
+		age_field="posting_date",
+		money="advance_amount",
+	)
+	add(
+		_("Salary additions and deductions to approve"),
+		"Additional Salary",
+		where({"docstatus": 0}),
+		age_field="creation",
+	)
+	add(
+		_("Draft salary slips"),
+		"Salary Slip",
+		where({"docstatus": 0}),
+		age_field="start_date",
+		hint=_("Salary is not paid, and PF, ESI and tax are not counted, until the slips are submitted."),
+	)
+
+	# confirmation, contract, retirement
+	add(
+		_("Probation ending within 30 days"),
+		"Employee",
+		_employees(
+			scope,
+			{
+				"status": "Active",
+				"scheduled_confirmation_date": ("<=", soon),
+				"final_confirmation_date": ("is", "not set"),
+			},
+		),
+		tone="blue",
+	)
+	add(
+		_("On probation without a confirmation date"),
+		"Employee",
+		_employees(
+			scope,
+			{
+				"status": "Active",
+				"employment_type": "Probation",
+				"scheduled_confirmation_date": ("is", "not set"),
+				"final_confirmation_date": ("is", "not set"),
+			},
+		),
+		tone="blue",
+	)
+	add(
+		_("Contracts ending within 30 days"),
+		"Employee",
+		_employees(scope, {"status": "Active", "contract_end_date": ("<=", soon)}),
+	)
+	add(
+		_("Retiring within 90 days"),
+		"Employee",
+		_employees(scope, {"status": "Active", "date_of_retirement": ("<=", add_days(today, 90))}),
+		tone="blue",
+	)
+
+	# exit
+	add(
+		_("Exit requests to approve"),
+		"Exit Request",
+		where({"status": "Pending Approval"}),
+		age_field="submission_date",
+	)
+	_names_action(
+		actions,
+		_("Left without a settled full and final"),
+		"Employee",
+		_left_without_settlement(scope),
+		tone="red",
+		hint=_("Wages are due within two working days of the last day."),
+	)
+	add(
+		_("Full and final statements to settle"),
+		"Full and Final Statement",
+		where({"docstatus": 0}),
+		age_field="transaction_date",
+	)
+
+	# conduct
+	add(
+		_("Grievances open"),
+		"Employee Grievance",
+		where({"docstatus": ("<", 2), "status": "Open"}, employee="raised_by"),
+		age_field="date",
+	)
+	add(
+		_("POSH complaints open"),
+		"POSH Complaint",
+		where({"closed_on": ("is", "not set")}, employee=None),
+		tone="red",
+	)
+	add(_("Disciplinary actions open"), "Disciplinary Action", where({"closed_on": ("is", "not set")}))
+
+	# statutory
+	overdue = where({"filing_status": ("in", OPEN_FILING), "due_date": ("<", today)}, employee=None)
+	cost = _sum("Compliance Filing", "penalty_amount", overdue)
+	add(
+		_("Statutory dues overdue"),
+		"Compliance Filing",
+		overdue,
+		tone="red",
+		money="amount_filed",
+		hint=_("Interest, damages and fees so far: about {0}").format(_money(cost)) if cost else None,
+	)
+	add(
+		_("Statutory dues in the next 7 days"),
+		"Compliance Filing",
+		where(
+			{"filing_status": ("in", OPEN_FILING), "due_date": ("between", [today, add_days(today, 7)])},
+			employee=None,
+		),
+		money="amount_filed",
+	)
+
+	return sorted(actions, key=lambda row: TONE_ORDER.get(row["tone"], 3))
+
+
+def _without_salary_structure(scope):
+	active = set(
+		frappe.get_all(
+			"Employee",
+			filters=_employees(scope, {"status": "Active", "date_of_joining": ("<=", scope.today)}),
+			pluck="name",
+		)
+	)
+	if not active:
+		return set()
+	assigned = set(
+		frappe.get_all(
+			"Salary Structure Assignment",
+			filters={"docstatus": 1, "employee": ("in", list(active))},
+			pluck="employee",
+		)
+	)
+	return active - assigned
+
+
+def _left_without_settlement(scope):
+	left = set(
+		frappe.get_all(
+			"Employee",
+			filters=_employees(
+				scope,
+				{
+					"status": "Left",
+					"relieving_date": ("between", [add_days(scope.today, -EXIT_LOOKBACK_DAYS), scope.today]),
+				},
+			),
+			pluck="name",
+		)
+	)
+	if not left:
+		return set()
+	settled = set(
+		frappe.get_all(
+			"Full and Final Statement",
+			filters={"docstatus": 1, "employee": ("in", list(left))},
+			pluck="employee",
+		)
+	)
+	return left - settled
+
+
+# -------------------------------------------------------------------------------- sections
+
+
+def _plan(scope):
+	"""Headcount against the staffing plan, and salary committed against salary paid."""
+	month = [scope.month_start, scope.month_end]
+	active = _tile(_("Active employees"), "Employee", _employees(scope, {"status": "Active"}), tone="brand")
+	joined = _count("Employee", _employees(scope, {"date_of_joining": ("between", month)}))
+	left = _count("Employee", _employees(scope, {"status": "Left", "relieving_date": ("between", month)}))
+	active["sub"] = _("{0} joined, {1} left in {2}").format(joined, left, scope.month_label)
+	tiles = [active]
+
+	plans = frappe.get_all(
+		"Staffing Plan",
+		filters=_where(
+			scope,
+			{"docstatus": 1, "from_date": ("<=", scope.today), "to_date": (">=", scope.today)},
+			employee=None,
+		),
+		pluck="name",
+	)
+	if plans:
+		planned = cint(_sum("Staffing Plan Detail", "number_of_positions", {"parent": ("in", plans)}))
+		gap = planned - active["value"]
+		tiles.append(
+			{
+				"label": _("Planned positions"),
+				"value": planned,
+				"fmt": "int",
+				"tone": "amber" if gap < 0 else "grey",
+				"sub": (_("{0} over plan") if gap < 0 else _("{0} still to fill")).format(abs(gap)),
+				"route": list_route("Staffing Plan", {"name": ("in", plans)}),
+			}
+		)
+	else:
+		tiles.append(
+			{
+				"label": _("Planned positions"),
+				"value": None,
+				"fmt": "text",
+				"text": _("No plan"),
+				"tone": "grey",
+				"sub": _("Add a Staffing Plan to compare headcount with it."),
+				"route": list_route("Staffing Plan", _where(scope, {}, employee=None)),
+			}
+		)
+
+	openings = _where(scope, {"status": "Open"}, employee=None)
+	tile = _tile(_("Open job openings"), "Job Opening", openings, tone="blue")
+	tile["sub"] = _("{0} vacancies").format(cint(_sum("Job Opening", "vacancies", openings)))
+	tiles.append(tile)
+
+	if scope.show_pay:
+		tiles.extend(_salary_cost(scope))
+	return {"key": "plan", "title": _("Plan"), "tiles": tiles}
+
+
+def _salary_cost(scope):
+	"""Gross salary committed by the current assignments, against gross paid in the month."""
+	active = frappe.get_all("Employee", filters=_employees(scope, {"status": "Active"}), pluck="name")
+	latest = {}
+	if active:
+		for row in frappe.get_all(
+			"Salary Structure Assignment",
+			filters={"docstatus": 1, "employee": ("in", active), "from_date": ("<=", scope.month_end)},
+			fields=["name", "employee", "annual_gross_earning", "ctc"],
+			order_by="from_date desc",
+		):
+			latest.setdefault(row.employee, row)
+	committed = sum(flt(row.annual_gross_earning) for row in latest.values()) / 12
+	ctc = sum(flt(row.ctc) for row in latest.values()) / 12
+	assignments = sorted(row.name for row in latest.values())
+
+	slips = _where(scope, {"docstatus": 1, "start_date": ("between", [scope.month_start, scope.month_end])})
+	paid = _sum("Salary Slip", "gross_pay", slips)
+	return [
+		{
+			"label": _("Gross salary committed per month"),
+			"value": committed,
+			"fmt": "currency",
+			"count": len(assignments),
+			"tone": "grey",
+			"sub": _("Assignments in force: {0}; cost to company {1} a month").format(
+				len(assignments), _money(ctc)
+			),
+			"route": names_route("Salary Structure Assignment", assignments),
+		},
+		_money_tile(
+			_("Gross salary paid in {0}").format(scope.month_label),
+			paid,
+			list_route("Salary Slip", slips),
+			sub=_("{0}% of what is committed").format(round(paid / committed * 100))
+			if committed and paid
+			else None,
+		),
+	]
+
+
+def _hire(scope):
+	month = [scope.month_start, scope.month_end]
+	company_only = partial(_where, scope, employee=None)
+	onboarding = partial(_where, scope, company="target_company", employee=None, branch="target_branch")
+	return {
+		"key": "hire",
+		"title": _("Hire and onboard"),
+		"tiles": [
+			_tile(
+				_("Job requisitions open"),
+				"Job Requisition",
+				company_only({"status": ("in", ("Pending", "Open & Approved"))}),
+				tone="blue",
+			),
+			_tile(
+				_("Applicants in the pipeline"),
+				"Job Applicant",
+				{"status": ("in", ("Open", "Replied", "Shortlisted", "Hold"))},
+				tone="blue",
+			),
+			_tile(
+				_("Offers awaiting a reply"),
+				"Job Offer",
+				_where(
+					scope,
+					{"docstatus": ("<", 2), "status": "Awaiting Response"},
+					employee=None,
+					branch="branch",
+				),
+				tone="amber",
+			),
+			_tile(
+				_("Onboarding in progress"),
+				"Employee Onboarding Application",
+				onboarding({"status": ("in", ("Draft", "Pending Verification", "Verified"))}),
+				tone="amber",
+			),
+			_tile(
+				_("Joined in {0}").format(scope.month_label),
+				"Employee",
+				_employees(scope, {"date_of_joining": ("between", month)}),
+				tone="green",
+			),
+		],
+	}
+
+
+def _people(scope):
+	active = {"status": "Active"}
+	tiles = [
+		_tile(
+			_("On probation"),
+			"Employee",
+			_employees(scope, {**active, "employment_type": "Probation"}),
+			tone="blue",
+		),
+		_tile(
+			_("Without a reporting manager"),
+			"Employee",
+			_employees(scope, {**active, "reports_to": ("is", "not set")}),
+			tone="amber",
+			sub=_("Approvals and the organisation chart follow this."),
+		),
+		_tile(
+			_("Without a department"),
+			"Employee",
+			_employees(scope, {**active, "department": ("is", "not set")}),
+			tone="amber",
+		),
+		_tile(
+			_("Without a login"),
+			"Employee",
+			_employees(scope, {**active, "user_id": ("is", "not set")}),
+			tone="amber",
+			sub=_("They cannot use the employee app."),
+		),
+		_tile(
+			_("Organisation gaps found"),
+			"Org Integrity Finding",
+			_where(scope, {"status": "Open"}, employee=None),
+			tone="amber",
+		),
+	]
+
+	# headcount by company when several are in view, otherwise by department
+	by = "company" if not scope.company and len(scope.companies) > 1 else "department"
+	groups = frappe.get_all(
+		"Employee",
+		filters=_employees(scope, active),
+		fields=[by, agg("COUNT", "name", "total")],
+		group_by=by,
+	)
+	rows = [
+		{
+			"label": row.get(by) or _("Not set"),
+			"value": row.total,
+			"fmt": "int",
+			"route": list_route(
+				"Employee", _employees(scope, {**active, by: row.get(by) or ("is", "not set")})
+			),
+		}
+		for row in sorted(groups, key=lambda row: -row.total)[:8]
+	]
+	return {
+		"key": "people",
+		"title": _("People and organisation"),
+		"tiles": tiles,
+		"rows": rows,
+		"rows_title": _("Active employees by company")
+		if by == "company"
+		else _("Active employees by department"),
+		"link": {"label": _("Organisation chart"), "route": {"type": "Page", "page": "organizational-chart"}},
+	}
+
+
+def _today(scope):
+	today = scope.today
+	where = partial(_where, scope)
+	marked = {"docstatus": 1, "attendance_date": today}
+	checkins = where({"time": ("between", [today, today])}, company=None)
+	people_in = len(set(frappe.get_all("Employee Checkin", filters=checkins, pluck="employee")))
+	records = _count("Employee Checkin", checkins)
+	return {
+		"key": "today",
+		"title": _("Today"),
+		"tiles": [
+			{
+				"label": _("People checked in"),
+				"value": people_in,
+				"fmt": "int",
+				"count": records,
+				"tone": "green" if people_in else "grey",
+				"sub": _("{0} check-in records").format(records),
+				"route": list_route("Employee Checkin", checkins),
+			},
+			_tile(
+				_("On leave"),
+				"Leave Application",
+				where(
+					{
+						"docstatus": 1,
+						"status": "Approved",
+						"from_date": ("<=", today),
+						"to_date": (">=", today),
+					}
+				),
+				tone="amber",
+			),
+			_tile(
+				_("Marked present"),
+				"Attendance",
+				where({**marked, "status": ("in", ("Present", "Work From Home"))}),
+				tone="green",
+			),
+			_tile(_("Marked absent"), "Attendance", where({**marked, "status": "Absent"}), tone="red"),
+			_tile(
+				_("Attendance requests waiting"),
+				"Attendance Request",
+				where({"docstatus": 0, "status": ("in", ("Open", "Needs Clarification"))}),
+				tone="amber",
+			),
+		],
+	}
+
+
+def _expenses(scope):
+	where = partial(_where, scope)
+	month = [scope.month_start, scope.month_end]
+	with_employees = where({"docstatus": 1, "status": ("in", ("Paid", "Partly Claimed and Returned"))})
+	advances = frappe.get_all(
+		"Employee Advance",
+		filters=with_employees,
+		fields=[
+			agg("SUM", "paid_amount", "paid"),
+			agg("SUM", "claimed_amount", "claimed"),
+			agg("SUM", "return_amount", "returned"),
+		],
+	)[0]
+	outstanding = flt(advances.paid) - flt(advances.claimed) - flt(advances.returned)
+	return {
+		"key": "expenses",
+		"title": _("Expenses and advances"),
+		"tiles": [
+			_tile(
+				_("Claimed in {0}").format(scope.month_label),
+				"Expense Claim",
+				where({"docstatus": 1, "posting_date": ("between", month)}),
+				money="total_claimed_amount",
+			),
+			_tile(
+				_("Claims waiting for approval"),
+				"Expense Claim",
+				where({"docstatus": 0, "approval_status": "Draft"}),
+				tone="amber",
+				money="total_claimed_amount",
+			),
+			_tile(
+				_("Claims approved, not paid"),
+				"Expense Claim",
+				where({"docstatus": 1, "status": ("in", ("Unpaid", "Partially Paid"))}),
+				tone="amber",
+				money="grand_total",
+			),
+			_money_tile(
+				_("Advances with employees"),
+				outstanding,
+				list_route("Employee Advance", with_employees),
+				sub=_("Paid out, not yet claimed against or returned"),
+				tone="amber" if outstanding else "grey",
+			),
+		],
+	}
+
+
+def _payroll(scope):
+	where = partial(_where, scope)
+	month = {"start_date": ("between", [scope.month_start, scope.month_end])}
+	submitted = where({"docstatus": 1, **month})
+	tiles = [
+		_tile(_("Slips submitted for {0}").format(scope.month_label), "Salary Slip", submitted, tone="green"),
+		_tile(
+			_("Slips in draft for {0}").format(scope.month_label),
+			"Salary Slip",
+			where({"docstatus": 0, **month}),
+			tone="amber",
+		),
+	]
+	last = frappe.get_all(
+		"Salary Slip", filters=where({"docstatus": 1}), fields=[agg("MAX", "start_date", "start")]
+	)[0].start
+	tiles[0]["sub"] = (
+		_("Last submitted run: {0}").format(getdate(last).strftime("%b %Y"))
+		if last
+		else _("No payroll submitted yet")
+	)
+
+	on_payroll = set(
+		frappe.get_all("Salary Slip", filters=where({"docstatus": ("<", 2), **month}), pluck="employee")
+	)
+	if on_payroll:
+		due = set(
+			frappe.get_all(
+				"Employee",
+				filters=_employees(scope, {"status": "Active", "date_of_joining": ("<=", scope.month_end)}),
+				pluck="name",
+			)
+		)
+		tiles.append(
+			_names_tile(
+				_("Active without a slip for {0}").format(scope.month_label),
+				"Employee",
+				due - on_payroll,
+				tone="red",
+			)
+		)
+	if scope.show_pay:
+		tiles.append(
+			_tile(_("Net pay for {0}").format(scope.month_label), "Salary Slip", submitted, money="net_pay")
+		)
+	tiles.append(
+		_tile(
+			_("Additions and deductions in {0}").format(scope.month_label),
+			"Additional Salary",
+			where({"docstatus": 1, "payroll_date": ("between", [scope.month_start, scope.month_end])}),
+		)
+	)
+	return {
+		"key": "payroll",
+		"title": _("Payroll"),
+		"tiles": tiles,
+		"link": {
+			"label": _("Payroll Control Center"),
+			"route": {"type": "Page", "page": "payroll-control", "shell": "Payroll"},
+		},
+	}
+
+
+def _exit(scope):
+	where = partial(_where, scope)
+	month = [scope.month_start, scope.month_end]
+	return {
+		"key": "exit",
+		"title": _("Exit and full and final"),
+		"tiles": [
+			_tile(
+				_("Serving notice"),
+				"Exit Request",
+				where({"status": "Approved", "intended_last_working_date": (">=", scope.today)}),
+				tone="amber",
+			),
+			_tile(
+				_("Last day in {0}").format(scope.month_label),
+				"Exit Request",
+				where(
+					{
+						"status": ("in", ("Approved", "Completed")),
+						"intended_last_working_date": ("between", month),
+					}
+				),
+				tone="amber",
+			),
+			_tile(
+				_("Left in {0}").format(scope.month_label),
+				"Employee",
+				_employees(scope, {"status": "Left", "relieving_date": ("between", month)}),
+			),
+			_names_tile(
+				_("Left without a settled full and final"),
+				"Employee",
+				_left_without_settlement(scope),
+				tone="red",
+				sub=_("Exits of the last {0} days").format(EXIT_LOOKBACK_DAYS),
+			),
+			_tile(
+				_("Full and final unpaid"),
+				"Full and Final Statement",
+				where({"docstatus": 1, "status": "Unpaid"}),
+				tone="red",
+				money="total_payable_amount" if scope.show_pay else None,
+			),
+		],
+	}
+
+
+def _statutory(scope):
+	where = partial(_where, scope, employee=None)
+	today = scope.today
+	open_rows = {"filing_status": ("in", OPEN_FILING)}
+	overdue = where({**open_rows, "due_date": ("<", today)})
+	tiles = [
+		_tile(_("Overdue"), "Compliance Filing", overdue, tone="red", money="amount_filed"),
+		_tile(
+			_("Due in the next 30 days"),
+			"Compliance Filing",
+			where({**open_rows, "due_date": ("between", [today, add_days(today, 30)])}),
+			tone="amber",
+			money="amount_filed",
+		),
+		_tile(
+			_("Paid or filed in {0}").format(scope.month_label),
+			"Compliance Filing",
+			where(
+				{
+					"filing_status": ("in", ("Filed", "Late Filed")),
+					"filed_on": ("between", [scope.month_start, scope.month_end]),
+				}
+			),
+			tone="green",
+			money="amount_filed",
+		),
+		_tile(
+			_("Cost of filing late, last 12 months"),
+			"Compliance Filing",
+			where({"filing_status": "Late Filed", "filed_on": (">=", add_months(today, -12))}),
+			tone="amber",
+			money="penalty_amount",
+		),
+	]
+	tiles[0]["sub"] = (
+		_("{0} returns; cost of delay so far about {1}").format(
+			tiles[0]["count"], _money(_sum("Compliance Filing", "penalty_amount", overdue))
+		)
+		if tiles[0]["count"]
+		else _("Nothing overdue")
+	)
+	tiles[1]["sub"] = _("{0} returns").format(tiles[1]["count"])
+	tiles[2]["sub"] = _("{0} returns").format(tiles[2]["count"])
+	tiles[3]["sub"] = _("{0} returns; interest, damages and fees").format(tiles[3]["count"])
+
+	rows = []
+	for row in frappe.get_all(
+		"Compliance Filing",
+		filters=where(open_rows),
+		fields=["name", "return_type", "period_label", "company", "due_date", "amount_filed"],
+		order_by="due_date asc",
+		limit_page_length=8,
+	):
+		days = date_diff(row.due_date, today)
+		if days < 0:
+			note = _("{0} days late").format(-days)
+		else:
+			note = _("in {0} days").format(days) if days else _("today")
+		rows.append(
+			{
+				"label": f"{row.return_type} · {row.period_label}",
+				"sub": None if scope.company else row.company,
+				"value": flt(row.amount_filed),
+				"fmt": "currency",
+				"note": note,
+				"tone": "red" if days < 0 else ("amber" if days <= 7 else "grey"),
+				"route": {"type": "Form", "doctype": "Compliance Filing", "name": row.name},
+			}
+		)
+	return {
+		"key": "statutory",
+		"title": _("Statutory dues"),
+		"tiles": tiles,
+		"rows": rows,
+		"rows_title": _("Next to pay or file"),
+	}

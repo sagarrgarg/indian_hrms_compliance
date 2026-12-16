@@ -15,7 +15,7 @@ add_to_apps_screen = [
 		"logo": "/assets/indian_hrms_compliance/images/frappe-hr-logo.svg",
 		"title": "Indian HRMS & Compliance",
 		# v16 serves the desk at /desk (it redirects /app there); v15 at /app
-		"route": "/desk/hr" if int(frappe.__version__.split(".")[0]) >= 16 else "/app/hr",
+		"route": ("/desk" if int(frappe.__version__.split(".")[0]) >= 16 else "/app") + "/hr-command-centre",
 		"has_permission": "indian_hrms_compliance.hr.utils.check_app_permission",
 	}
 ]

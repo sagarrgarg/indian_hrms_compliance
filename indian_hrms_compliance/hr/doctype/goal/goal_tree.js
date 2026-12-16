@@ -209,7 +209,7 @@ frappe.treeview_settings["Goal"] = {
 			`).insertBefore(node.$ul);
 		}
 	},
-	breadcrumb: "Performance",
+	breadcrumb: "HR",
 	get_tree_root: false,
 	add_tree_node: "indian_hrms_compliance.hr.doctype.goal.goal.add_tree_node",
 	root_label: __("All Goals"),
