@@ -525,7 +525,9 @@ def generate_form_24q(form_24q_name):
 	doc.total_employees = len({r.employee for r in doc.annexure_i_rows})
 
 	# Challan reconciliation — warn (don't block) when totals diverge.
-	exceptions = []
+	from indian_hrms_compliance.overrides.statutory_dues import drafts_note
+
+	exceptions = list(filter(None, [drafts_note(doc.company, q_start, q_end)]))
 	exceptions.extend(exc_i)
 	exceptions.extend(exc_ii)
 	if doc.challans and doc.total_tax_deposited != doc.total_tax_deducted:

@@ -264,6 +264,11 @@ def generate_lwf_return(lwf_return_name):
 		exceptions.append(
 			f"- {skipped_no_state} salary slip(s) skipped — employee state could not be resolved."
 		)
+	from indian_hrms_compliance.overrides.statutory_dues import drafts_note
+
+	drafts = drafts_note(doc.company, doc.period_start, doc.period_end, doc.state)
+	if drafts:
+		exceptions.insert(0, drafts)
 	doc.exceptions = "\n".join(exceptions) if exceptions else ""
 
 	doc.save(ignore_permissions=True)

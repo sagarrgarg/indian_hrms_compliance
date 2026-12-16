@@ -92,6 +92,8 @@ FILING_AMOUNT_FIELD = {
 BACKFILL_DAYS = 30
 # How far back a filed payment is checked against payroll for a difference.
 SUPPLEMENTARY_LOOKBACK_MONTHS = 12
+# What the daily job writes on a payment it closes, and how it knows the row again.
+NOTHING_DEDUCTED = "Nothing deducted for this in the period's payroll."
 OPEN_STATUSES = ("Pending", "In Progress")
 FILED_STATUSES = ("Filed", "Late Filed")
 
@@ -938,6 +940,43 @@ def raise_supplementary_dues(td=None):
 			)
 
 
+def reopen_closed_for_nothing(td=None):
+	"""A payment the daily job closed, as the period's payroll showed nothing to pay,
+	comes back when a slip submitted since shows one. One closed by hand stays closed."""
+	from indian_hrms_compliance.overrides import statutory_dues
+
+	td = getdate(td or today())
+	rows = frappe.get_all(
+		"Compliance Filing",
+		filters={
+			"filing_status": "Not Applicable",
+			"return_type": ("in", statutory_dues.PAYMENT_RETURN_TYPES),
+			"supplementary": 0,
+			"notes": ("like", f"%{NOTHING_DEDUCTED}%"),
+			"period_end": (">=", add_months(td, -SUPPLEMENTARY_LOOKBACK_MONTHS)),
+		},
+		fields=["name", "company", "return_type", "state", "period_start", "period_end", "notes"],
+	)
+	for row in rows:
+		try:
+			due, _has_payroll = statutory_dues.payroll_dues(
+				row.return_type, row.company, row.period_start, row.period_end, row.state
+			)
+			if flt(due) >= 1:
+				# the amount and what the delay has cost are put on it with the open rows
+				frappe.db.set_value(
+					"Compliance Filing",
+					row.name,
+					{"filing_status": "Pending", "notes": row.notes.replace(NOTHING_DEDUCTED, "").strip()},
+					update_modified=False,
+				)
+		except Exception:
+			frappe.log_error(
+				title=f"Statutory dues could not be checked again for {row.name}",
+				message=frappe.get_traceback(),
+			)
+
+
 def _raise_supplementary(row, shortfall, earlier):
 	label = f"{row.period_label} (supplementary{f' {earlier + 1}' if earlier else ''})"
 	frappe.get_doc(
@@ -1326,6 +1365,7 @@ def refresh_statutory_dues():
 
 	td = getdate(today())
 	raise_supplementary_dues(td)
+	reopen_closed_for_nothing(td)
 	rows = frappe.get_all(
 		"Compliance Filing",
 		filters={"filing_status": ("in", ["Pending", "In Progress"]), "period_start": ("<=", td)},
@@ -1358,13 +1398,18 @@ def refresh_statutory_dues():
 					and has_payroll
 					and not due
 					and getdate(row.period_end) < td
+					# payroll of the period is not finished while a slip of it is a draft
+					and not statutory_dues.slips_in_draft(
+						row.company, row.period_start, row.period_end, row.state
+					)
 				)
 				if nothing_to_pay:
 					values["filing_status"] = "Not Applicable"
 					if row.supplementary:
 						values["notes"] = "Payroll no longer shows a difference for this period."
-					elif not row.notes:
-						values["notes"] = "Nothing deducted for this in the period's payroll."
+					elif NOTHING_DEDUCTED not in (row.notes or ""):
+						# beside a note of HR's own too: it is what lets the row come back
+						values["notes"] = "\n".join(filter(None, [row.notes, NOTHING_DEDUCTED]))
 				elif has_payroll and flt(due) != amount:
 					# With no payroll for the period, an amount typed by hand stays.
 					values["amount_filed"] = amount = flt(due)
@@ -1555,20 +1600,25 @@ def _reminder_text(row, reminder_type):
 		if row.get("period_end") and getdate(row.period_end) >= getdate(today()):
 			text += " in payroll so far"
 	text += f", due {formatdate(row.due_date)}."
-	if (
-		not flt(row.get("amount_filed"))
-		and not row.get("linked_filing_name")
-		and row.return_type in statutory_dues.PAYMENT_RETURN_TYPES
-		and not frappe.db.exists(
+	if not row.get("linked_filing_name") and row.return_type in statutory_dues.PAYMENT_RETURN_TYPES:
+		# the amount is what submitted slips say: without them it is not known, and
+		# with some of the period's slips still drafts it is short by their share
+		if not frappe.db.exists(
 			"Salary Slip",
 			{
 				"company": row.company,
 				"docstatus": 1,
 				"start_date": ("between", [row.period_start, row.period_end]),
 			},
-		)
-	):
-		text += " Payroll for the period is not submitted yet, so the amount is not known."
+		):
+			if not flt(row.get("amount_filed")):
+				text += " Payroll for the period is not submitted yet, so the amount is not known."
+		else:
+			drafts = statutory_dues.slips_in_draft(
+				row.company, row.period_start, row.period_end, row.get("state")
+			)
+			if drafts:
+				text += f" {len(drafts)} Salary Slip(s) of the period are still drafts, so the amount is not final."
 	if reminder_type == "Overdue":
 		text += f" Late by {int(row.get('days_late') or 0)} day(s)."
 		if flt(row.get("penalty_amount")):

@@ -579,6 +579,12 @@ def build_pf_ecr_rows(company, wage_month, settings=None, mapping=None, skip_no_
 
 	exceptions += _pf_compliance_exceptions(by_emp, no_pf, mapping, wage_month)
 
+	from indian_hrms_compliance.overrides.statutory_dues import drafts_note
+
+	drafts = drafts_note(company, get_first_day(wage_month), get_last_day(wage_month))
+	if drafts:
+		exceptions.insert(0, drafts)
+
 	# Sort by UAN for stable output.
 	rows.sort(key=lambda r: r["uan"])
 	stats = {"skipped_not_pf_member": len(no_pf), "skipped_no_uan": skipped_no_uan}

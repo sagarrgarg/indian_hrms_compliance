@@ -8,10 +8,14 @@ on Social Security (s.127) and the ESI Regulations 2026 (regs 19, 21, 22).
 """
 
 import unittest
+from unittest.mock import patch
 
+import frappe
 from frappe.utils import getdate
 
 from indian_hrms_compliance.overrides import compliance_calendar as calendar
+from indian_hrms_compliance.overrides import _state_resolver as state_resolver
+from indian_hrms_compliance.overrides import statutory_dues
 from indian_hrms_compliance.overrides.statutory_dues import late_cost
 
 
@@ -216,3 +220,84 @@ class TestHaryanaWelfareFund(unittest.TestCase):
 		)
 		self.assertEqual(self.moved(self.SHIPPED | {"lwf_calculation": "Percentage of Gross"}), {})
 		self.assertEqual(self.moved(None), {})
+
+
+class TestSlipsStillInDraft(unittest.TestCase):
+	"""A return is worked from submitted Salary Slips. Made while slips of the period
+	are still drafts, it leaves those people out, and the amount due comes out short
+	without a word."""
+
+	ASHA = frappe._dict(employee="E1", employee_name="Asha")
+	RAVI = frappe._dict(employee="E2", employee_name="Ravi")
+
+	def test_each_person_is_named_once(self):
+		with patch.object(frappe, "get_all", return_value=[self.ASHA, self.ASHA, self.RAVI]) as asked:
+			names = statutory_dues.slips_in_draft("Company", "2026-11-01", "2026-11-30")
+		self.assertEqual(names, ["E1 (Asha)", "E2 (Ravi)"])
+		filters = asked.call_args.kwargs["filters"]
+		self.assertEqual((filters["company"], filters["docstatus"]), ("Company", 0))
+		self.assertEqual(filters["start_date"], ("between", ["2026-11-01", "2026-11-30"]))
+
+	def test_a_state_return_names_only_those_who_work_there(self):
+		works_in = {"E1": "HR", "E2": "DL"}
+		with (
+			patch.object(frappe, "get_all", return_value=[self.ASHA, self.RAVI]),
+			patch.object(state_resolver, "resolve_employee_state", side_effect=works_in.get),
+		):
+			names = statutory_dues.slips_in_draft("Company", "2026-11-01", "2026-11-30", "DL")
+		self.assertEqual(names, ["E2 (Ravi)"])
+
+	def test_the_line_a_return_carries(self):
+		many = [f"E{n} (Name)" for n in range(1, 19)]
+		with patch.object(statutory_dues, "slips_in_draft", return_value=many) as asked:
+			note = statutory_dues.drafts_note("Company", "2026-11-01", "2026-11-30", "HR")
+		asked.assert_called_once_with("Company", "2026-11-01", "2026-11-30", "HR")
+		self.assertTrue(note.startswith("- Salary Slips of the period still in draft, so not on this return"))
+		self.assertTrue(note.endswith("E15 (Name); and 3 more."))
+		with patch.object(statutory_dues, "slips_in_draft", return_value=[]):
+			self.assertEqual(statutory_dues.drafts_note("Company", "2026-11-01", "2026-11-30"), "")
+
+	def reminder(self, submitted=True, drafts=(), **row):
+		row = frappe._dict(
+			{
+				"return_type": "PF ECR",
+				"period_label": "Nov 2026",
+				"company": "Company",
+				"amount_filed": 5000,
+				"period_start": "2026-11-01",
+				"period_end": "2026-11-30",
+				"due_date": "2026-12-15",
+			}
+			| row
+		)
+		with (
+			patch.object(frappe.db, "exists", return_value=submitted),
+			patch.object(statutory_dues, "slips_in_draft", return_value=list(drafts)) as asked,
+		):
+			return calendar._reminder_text(row, "Upcoming"), asked
+
+	def test_the_reminder_says_the_amount_is_not_final(self):
+		text, asked = self.reminder(drafts=["E1 (Asha)", "E2 (Ravi)"])
+		self.assertIn("2 Salary Slip(s) of the period are still drafts", text)
+		self.assertIn("not final", text)
+		asked.assert_called_once_with("Company", "2026-11-01", "2026-11-30", None)
+		# a state return counts the people who work in that State
+		_text, asked = self.reminder(return_type="Professional Tax", state="KA")
+		asked.assert_called_once_with("Company", "2026-11-01", "2026-11-30", "KA")
+
+	def test_with_every_slip_submitted_it_says_nothing_of_it(self):
+		text, _asked = self.reminder()
+		self.assertNotIn("drafts", text)
+
+	def test_with_no_slip_submitted_it_says_the_amount_is_not_known(self):
+		text, _asked = self.reminder(submitted=False, drafts=["E1 (Asha)"], amount_filed=0)
+		self.assertIn("not submitted yet", text)
+		self.assertNotIn("still drafts", text)
+
+	def test_a_filing_already_made_is_not_looked_at(self):
+		text, asked = self.reminder(drafts=["E1 (Asha)"], linked_filing_name="PF-ECR-1")
+		self.assertNotIn("drafts", text)
+		asked.assert_not_called()
+		# nor a return that is not a payment worked from payroll
+		text, asked = self.reminder(drafts=["E1 (Asha)"], return_type="POSH Annual Report")
+		asked.assert_not_called()

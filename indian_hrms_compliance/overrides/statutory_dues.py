@@ -157,6 +157,38 @@ def payroll_dues(return_type, company, period_start, period_end, state=None):
 	return _state_due(company, period_start, period_end, state, fields), True
 
 
+def slips_in_draft(company, period_start, period_end, state=None):
+	"""Who has a Salary Slip of the period that is still a draft, as "ID (name)". A
+	return is worked from submitted slips: these people are not on it, and what it
+	says is due is short by their share. With ``state``, only those who work there."""
+	rows = frappe.get_all(
+		"Salary Slip",
+		filters={"company": company, "docstatus": 0, "start_date": ("between", [period_start, period_end])},
+		fields=["employee", "employee_name"],
+		order_by="employee",
+	)
+	if state:
+		from indian_hrms_compliance.overrides._state_resolver import resolve_employee_state
+
+		rows = [row for row in rows if resolve_employee_state(row.employee) == state]
+	return list(dict.fromkeys(f"{row.employee} ({row.employee_name})" for row in rows))
+
+
+def drafts_note(company, period_start, period_end, state=None, limit=15):
+	"""The line a return carries when slips of its period are still drafts, else ''."""
+	names = slips_in_draft(company, period_start, period_end, state)
+	if not names:
+		return ""
+	more = len(names) - limit
+	return (
+		"- Salary Slips of the period still in draft, so not on this return (submit them, or delete "
+		"the ones not to be paid, and make it again): "
+		+ "; ".join(names[:limit])
+		+ (f"; and {more} more" if more > 0 else "")
+		+ "."
+	)
+
+
 def pf_totals(company, wage_month):
 	"""Challan heads of the month from its submitted slips (``pf_challan_totals``),
 	members without a UAN included: they are owed too. None when no slip has PF."""
