@@ -79,19 +79,19 @@
    "fieldname": "reason_code_for_zero",
    "fieldtype": "Select",
    "label": "Reason Code for Zero Workings",
-   "options": "\n1 - On Leave\n2 - Strike\n3 - Lockout\n4 - Out of Coverage\n5 - Disciplinary Action\n6 - Retired\n7 - Out of Employment\n8 - Expired",
-   "description": "Required by ESIC portal when no_of_days = 0."
+   "options": "\n0 - Without Reason\n1 - On Leave\n2 - Left Service\n3 - Retired\n4 - Out of Coverage\n5 - Expired\n6 - Non Implemented area\n7 - Compliance by Immediate Employer\n8 - Suspension of work\n9 - Strike/Lockout\n10 - Retrenchment\n11 - No Work\n12 - Doesnt Belong To This Employer\n13 - Duplicate IP",
+   "description": "ESIC's own codes, for a month without paid days. Someone who left gets a row without days or wages, with the reason and the last working day, in the first month they are not paid."
   },
   {
    "fieldname": "last_working_day",
    "fieldtype": "Date",
    "label": "Last Working Day",
-   "description": "Set only if the employee exited during the wage month."
+   "description": "Only on a row without paid days whose reason ends the employment: ESIC does not take it on a row with wages."
   }
  ],
  "istable": 1,
  "links": [],
- "modified": "2026-12-17 17:00:00.000000",
+ "modified": "2026-12-18 11:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "ESI Monthly Row",

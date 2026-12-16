@@ -42,6 +42,7 @@ import frappe
 from frappe import _
 from frappe.utils import (
 	add_days,
+	add_months,
 	add_years,
 	flt,
 	get_first_day,
@@ -56,7 +57,12 @@ from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_com
 )
 from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
-ESI_SETTINGS = ("esi_wage_ceiling", "esi_wage_ceiling_disabled", "esi_employee_rate_pct", "esi_employer_rate_pct")
+ESI_SETTINGS = (
+	"esi_wage_ceiling",
+	"esi_wage_ceiling_disabled",
+	"esi_employee_rate_pct",
+	"esi_employer_rate_pct",
+)
 # no employee's share on an average daily wage up to this (S.O. 6338(E), rule 52)
 ESI_EXEMPT_DAILY_WAGE = 176
 # a monthly rate is this many days' wages (Central Rules 2026, rule 2(1)(h))
@@ -298,13 +304,111 @@ def _wage_ceiling(employee, settings):
 	return flt(settings["esi_wage_ceiling_disabled" if _with_disability(employee) else "esi_wage_ceiling"])
 
 
-def _reason_for_zero(status):
-	status = (status or "").lower()
-	if status == "left":
-		return "7 - Out of Employment"
-	if status == "suspended":
-		return "5 - Disciplinary Action"
-	return "1 - On Leave"
+# ESIC's own codes, from the instruction sheet of its monthly contribution template.
+# These are the ones this app can tell; the form offers them all.
+ON_LEAVE = "1 - On Leave"
+LEFT = "2 - Left Service"
+RETIRED = "3 - Retired"
+EXPIRED = "5 - Expired"
+RETRENCHED = "10 - Retrenchment"
+
+
+def left_as(request_type=None, reason_category=None):
+	"""ESIC's reason for someone whose last day is in the month, from their Exit Request."""
+	if request_type == "Retirement":
+		return RETIRED
+	if request_type == "Death":
+		return EXPIRED
+	if reason_category == "Redundancy (Termination)":
+		return RETRENCHED
+	return LEFT
+
+
+def reason_for(wages, leaving=None):
+	"""What the return says of a month without wages: how the person left, or leave.
+	Of a month with wages it says nothing, not even of the month someone leaves in:
+	ESIC takes the last working day only on a row without paid days."""
+	if wages:
+		return ""
+	return leaving or ON_LEAVE
+
+
+def days_paid(days):
+	"""ESIC takes whole days: a fraction of a day counts as the next one."""
+	return math.ceil(flt(days))
+
+
+def exit_row(employee, employee_name, ip_number, relieved, request_type=None, reason_category=None):
+	"""The row that tells ESIC someone has left: no days, no wages, the reason and the
+	last working day. ESIC then drops them from the employer's list."""
+	return {
+		"employee": employee,
+		"employee_name": employee_name,
+		"ip_number": ip_number or "",
+		"salary_slip": None,
+		"no_of_days": 0,
+		"total_wages": 0,
+		"employee_contribution": 0,
+		"employer_contribution": 0,
+		"reason_code_for_zero": left_as(request_type, reason_category),
+		"last_working_day": relieved,
+	}
+
+
+def _how_they_left(employee):
+	return frappe.db.get_value(
+		"Exit Request",
+		{"employee": employee, "status": ("in", ("Approved", "Completed"))},
+		["request_type", "reason_category"],
+		order_by="creation desc",
+	) or (None, None)
+
+
+def _exits_to_say(company, month_start, month_end, already, mapping):
+	"""Insured persons whose exit this return has to say: they were in last month's
+	(ESI on their slip, or still covered then), nothing is paid to them this month, and
+	their last day has passed. Someone paid in the month they left lands here, the
+	month after: their own month's row has wages, so it cannot carry the last day."""
+	last_month = add_months(month_start, -1)
+	slips = frappe.get_all(
+		"Salary Slip",
+		filters={
+			"company": company,
+			"docstatus": 1,
+			"start_date": ("between", [last_month, add_days(month_start, -1)]),
+			"employee": ("not in", list(already) or [""]),
+		},
+		fields=["name", "employee", "employee_name"],
+		order_by="employee",
+	)
+	covered, rows = None, {}
+	for meta in slips:
+		if meta.employee in rows:
+			continue
+		emp = (
+			frappe.db.get_value("Employee", meta.employee, ["esic_ip_number", "relieving_date"], as_dict=True)
+			or {}
+		)
+		if not emp.get("relieving_date") or getdate(emp.relieving_date) > month_end:
+			continue
+		figures = _slip_esi(_load_slip(meta.name), mapping)
+		if not (figures["employee"] or figures["employer"]):
+			if covered is None:
+				covered = covered_earlier_in_period(company, last_month, mapping)
+			if meta.employee not in covered:
+				continue
+			# without wages last month and gone by then: that month's own row told it
+			unpaid = not (figures["basic_da"] or figures["gross"])
+			if unpaid and getdate(emp.relieving_date) < month_start:
+				continue
+		rows[meta.employee] = exit_row(
+			meta.employee,
+			meta.employee_name,
+			emp.get("esic_ip_number"),
+			getdate(emp.relieving_date),
+			*_how_they_left(meta.employee),
+		)
+	return list(rows.values())
 
 
 def build_esi_rows(company, wage_month, settings=None, mapping=None):
@@ -357,9 +461,7 @@ def build_esi_rows(company, wage_month, settings=None, mapping=None):
 				)
 			continue
 		emp = (
-			frappe.db.get_value(
-				"Employee", employee, ["esic_ip_number", "status", "relieving_date"], as_dict=True
-			)
+			frappe.db.get_value("Employee", employee, ["esic_ip_number", "relieving_date"], as_dict=True)
 			or {}
 		)
 		label = f"{employee} ({agg['employee_name']})"
@@ -399,21 +501,38 @@ def build_esi_rows(company, wage_month, settings=None, mapping=None):
 		if not emp.get("esic_ip_number"):
 			no_ip.append(label)
 		relieved = getdate(emp.get("relieving_date")) if emp.get("relieving_date") else None
+		gone = bool(relieved and relieved <= month_end and not wages)
 		rows.append(
 			{
 				"employee": employee,
 				"employee_name": agg["employee_name"],
 				"ip_number": emp.get("esic_ip_number") or "",
 				"salary_slip": agg["salary_slip"],
-				"no_of_days": int(agg["days"]),
+				"no_of_days": days_paid(agg["days"]),
 				"total_wages": wages,
 				"employee_contribution": employee_share,
 				"employer_contribution": employer_share,
-				"reason_code_for_zero": "" if wages else _reason_for_zero(emp.get("status")),
-				"last_working_day": relieved if relieved and month_start <= relieved <= month_end else None,
+				"reason_code_for_zero": reason_for(
+					wages, left_as(*_how_they_left(employee)) if gone else None
+				),
+				"last_working_day": relieved if gone else None,
 			}
 		)
 
+	exits = _exits_to_say(company, month_start, month_end, {row["employee"] for row in rows}, mapping)
+	rows += exits
+	if exits:
+		exceptions.append(
+			"- Left, and told to ESIC on this return (a row without days or wages, with the reason "
+			"and the last working day; ESIC then drops them from the list): "
+			+ _name_list(
+				[
+					f"{row['employee']} ({row['employee_name']}), {row['last_working_day'].strftime('%d %b %Y')}"
+					for row in exits
+				]
+			)
+		)
+		no_ip += [f"{row['employee']} ({row['employee_name']})" for row in exits if not row["ip_number"]]
 	if not_deducted:
 		exceptions.append(
 			f"- Still covered until {period_end.strftime('%d %b %Y')} (ESI was deducted earlier in this "
@@ -495,11 +614,11 @@ ESIC_CSV_HEADERS = [
 
 
 def _build_esi_csv(rows):
-	"""Build the ESIC CSV (UTF-8, with header row).
+	"""Build the CSV (UTF-8, with header row): the six columns of ESIC's monthly
+	contribution template, the reason as its code and the day as dd/mm/yyyy.
 
-	ESIC portal accepts an Excel template that has these 6 columns; the
-	CSV form is a pragmatic stand-in that HR can upload directly OR open
-	in Excel + save-as-xlsx."""
+	The portal takes the template itself (Excel 97-2003 .xls, every column as
+	text), not a CSV: HR copies these rows into it."""
 	buf = io.StringIO()
 	writer = csv.writer(buf, quoting=csv.QUOTE_MINIMAL)
 	writer.writerow(ESIC_CSV_HEADERS)
@@ -510,8 +629,9 @@ def _build_esi_csv(rows):
 				(r.get("employee_name") or "").strip(),
 				int(r.get("no_of_days") or 0),
 				int(round(flt(r.get("total_wages")))),
-				(r.get("reason_code_for_zero") or "").strip(),
-				(r.get("last_working_day").strftime("%d-%m-%Y") if r.get("last_working_day") else ""),
+				# the code alone, and 0 where there is nothing to say
+				(r.get("reason_code_for_zero") or "0").split(" ")[0],
+				(r.get("last_working_day").strftime("%d/%m/%Y") if r.get("last_working_day") else ""),
 			]
 		)
 	return buf.getvalue()
