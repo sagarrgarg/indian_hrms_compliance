@@ -156,6 +156,73 @@ JANUARY = (datetime.date(2027, 1, 1), datetime.date(2027, 1, 31))
 NOVEMBER, DECEMBER = datetime.date(2026, 11, 1), datetime.date(2026, 12, 1)
 
 
+class TestTheInsuredStillInService(unittest.TestCase):
+	"""An insured person whose IP number another Employee record of the company carries
+	is not told as having left, if that record is in service at the month's end: joined
+	by then, and not relieved by then."""
+
+	def in_service(self, *records):
+		with patch.object(frappe, "get_all", return_value=[frappe._dict(r) for r in records]) as asked:
+			found = esi._ips_in_service("Company", datetime.date(2027, 1, 31))
+		self.asked = asked
+		return found
+
+	def record(self, name, joined="2020-01-01", relieved=None, ip="11", status="Active"):
+		return {
+			"name": name,
+			"esic_ip_number": ip,
+			"date_of_joining": joined,
+			"relieving_date": relieved,
+			"status": status,
+		}
+
+	def test_joined_and_not_relieved_by_the_months_end(self):
+		found = self.in_service(
+			self.record("A"),
+			self.record("B", relieved="2027-02-10"),
+			self.record("C", relieved="2027-01-31"),
+			self.record("D", relieved="2026-12-20"),
+		)
+		self.assertEqual(found, {"11": {"A", "B"}})
+
+	def test_a_record_made_in_advance_for_someone_who_joins_later_is_not(self):
+		# taken on again from March under the same IP number: in January and February
+		# they are out of service, and the exit is to be told
+		found = self.in_service(self.record("A", joined="2027-03-01"), self.record("B", joined="2027-01-31"))
+		self.assertEqual(found, {"11": {"B"}})
+		self.assertIn("date_of_joining", self.asked.call_args[1]["fields"])
+
+	def test_a_record_put_out_of_use_is_not(self):
+		# a second record made by mistake, or the old one of a transfer: Inactive, never
+		# relieved, and nothing can be paid under it. Suspended is still on the rolls.
+		found = self.in_service(
+			self.record("A", status="Inactive"),
+			self.record("B", status="Suspended", ip="22"),
+			self.record("C", status="Left", relieved="2027-02-10", ip="33"),
+		)
+		self.assertEqual(found, {"22": {"B"}, "33": {"C"}})
+
+
+class TestOneIpNumberOnTwoRows(unittest.TestCase):
+	"""The portal takes one row for an insured person. Two Employee records of one IP
+	number paid in one month (a transfer to a new Employee ID) come out as two rows:
+	named, as nobody but the employer can say whether they are one person."""
+
+	def rows(self, *pairs):
+		return [{"employee": employee, "ip_number": ip} for employee, ip in pairs]
+
+	def test_they_are_named_with_their_records(self):
+		twice = esi.ips_on_two_rows(self.rows(("A", "11"), ("B", "22"), ("C", "11")))
+		self.assertEqual(twice, ["IP 11: A, C"])
+
+	def test_one_row_each_is_nothing_to_say(self):
+		self.assertEqual(esi.ips_on_two_rows(self.rows(("A", "11"), ("B", "22"))), [])
+
+	def test_rows_without_an_ip_number_are_not_one_person(self):
+		# said elsewhere: the portal rejects a row without one
+		self.assertEqual(esi.ips_on_two_rows(self.rows(("A", ""), ("B", ""))), [])
+
+
 class TestWhoIsToldAsHavingLeft(unittest.TestCase):
 	"""ESIC drops an insured person once a return says they left. So the return says it
 	of the right person (the IP number, not the Employee record), when their wages are
@@ -165,7 +232,18 @@ class TestWhoIsToldAsHavingLeft(unittest.TestCase):
 		return {"esic_ip_number": ip, "relieving_date": day}
 
 	def january(
-		self, employees, slips=("A",), made=(), paid=(), drafts=(), figures=None, in_service=None, covered=()
+		self,
+		employees,
+		slips=("A",),
+		made=(),
+		paid=(),
+		drafts=(),
+		figures=None,
+		in_service=None,
+		covered=(),
+		records=None,
+		before=(),
+		submitted=(),
 	):
 		def on_slip(slip, mapping):
 			return (figures or {}).get(slip, PAID)
@@ -175,10 +253,14 @@ class TestWhoIsToldAsHavingLeft(unittest.TestCase):
 			patch.object(
 				frappe,
 				"get_all",
-				# a slip is named like its employee, or given as (slip, employee)
+				# a slip is named like its employee, or given as (slip, employee): those of
+				# last month, and ``before`` those of the month before it
 				return_value=[
-					frappe._dict(name=slip, employee=employee, employee_name=employee.lower())
-					for slip, employee in (e if isinstance(e, tuple) else (e, e) for e in slips)
+					frappe._dict(
+						name=slip, employee=employee, employee_name=employee.lower(), start_date=month
+					)
+					for month, given in ((DECEMBER, slips), (NOVEMBER, before))
+					for slip, employee in (e if isinstance(e, tuple) else (e, e) for e in given)
 				],
 			),
 			patch.object(
@@ -187,18 +269,23 @@ class TestWhoIsToldAsHavingLeft(unittest.TestCase):
 			patch.object(
 				frappe.db,
 				"exists",
-				side_effect=lambda dt, filters: any(e in drafts for e in filters["employee"][1]),
+				# a draft of theirs, or a submitted slip of this month
+				side_effect=lambda dt, filters: any(
+					e in (submitted if filters["docstatus"] else drafts) for e in filters["employee"][1]
+				),
 			),
 			patch.object(
 				esi,
 				"_records_of_ip",
-				side_effect=lambda company, ip: [
-					n for n, e in employees.items() if e["esic_ip_number"] == ip
-				],
+				side_effect=lambda company, ip: (
+					[n for n, e in employees.items() if e["esic_ip_number"] == ip]
+					if records is None
+					else records
+				),
 			),
 			patch.object(esi, "_load_slip", side_effect=lambda name: name),
 			patch.object(esi, "_slip_esi", side_effect=on_slip),
-			patch.object(esi, "covered_earlier_in_period", return_value=set(covered)),
+			patch.object(esi, "covered_earlier_in_period", return_value=set(covered)) as self.covered_asked,
 			patch.object(esi, "_ips_in_service", return_value=in_service or {}),
 			patch.object(esi, "_how_they_left", return_value=(None, None)),
 		):
@@ -296,13 +383,69 @@ class TestWhoIsToldAsHavingLeft(unittest.TestCase):
 		self.january({"A": self.left("2026-11-30")}, slips=(), made=[self.carried("A", NOVEMBER)], paid=paid)
 		self.assertEqual(self.notes.same_ip, [])
 
-	def test_told_in_the_month_they_left_without_a_slip_of_it_is_said(self):
-		# if days of the month are still to be paid, the exit is told too early
+	def test_a_draft_of_their_own_holds_the_exit_whatever_company_their_record_is_of_now(self):
+		# the Employee record moved to another company: no record of this company carries
+		# the IP number, and the draft is under the very record that left
+		exits, held = self.january({"A": self.left()}, drafts=("A",), records=[])
+		self.assertEqual((exits, held), ({}, ["A (a)"]))
+
+	def test_in_the_month_they_left_the_exit_waits_for_a_slip_of_it(self):
+		# days of the month may still be paid, and ESIC drops them once told
 		exits, _held = self.january({"A": self.left("2027-01-10")})
-		self.assertEqual(exits, {"A": "2027-01-10"})
+		self.assertEqual(exits, {})
 		self.assertEqual(self.notes.no_slip, ["A (a)"])
+		# someone who left last month is told, and nothing is said
 		self.january({"A": self.left("2026-12-20")})
 		self.assertEqual(self.notes.no_slip, [])
+
+	def test_with_a_submitted_slip_of_the_month_it_is_told(self):
+		# a slip without ESI wages, so they are not on the return: what the month pays is known
+		exits, _held = self.january({"A": self.left("2027-01-10")}, submitted={"A"})
+		self.assertEqual(exits, {"A": "2027-01-10"})
+		self.assertEqual(self.notes.no_slip, [])
+
+	def test_it_waits_under_every_record_of_the_insured_person(self):
+		# A went over to a new Employee record B, which left this month: A's earlier day is not told either
+		employees = {"A": self.left("2026-11-30"), "B": self.left("2027-01-20")}
+		for slips in (("A", "B"), ("B", "A")):
+			exits, _held = self.january(employees, slips=slips)
+			self.assertEqual(exits, {})
+			self.assertEqual(self.notes.no_slip, ["B (b)"])
+
+	def test_one_who_waited_is_told_the_month_after_from_the_slip_before(self):
+		# left in December with no slip of it, so not told on December's return: January
+		# tells it from November's slip, whether or not returns were made here before
+		exits, _held = self.january({"A": self.left("2026-12-20")}, slips=(), before=("A",))
+		self.assertEqual(exits, {"A": "2026-12-20"})
+		self.assertEqual(self.notes.no_slip, [])
+
+	def test_a_slip_of_the_month_before_tells_of_nobody_else(self):
+		# left in November: December's return told it. Leaving in January: no slip of December
+		for day in ("2026-11-25", "2027-01-10"):
+			exits, held = self.january({"A": self.left(day)}, slips=(), before=("A",))
+			self.assertEqual((exits, held, self.notes.no_slip), ({}, [], []))
+
+	def test_last_months_slip_comes_before_the_one_of_the_month_before(self):
+		# November's carried ESI, December's did not and they are not covered: not ESIC's
+		slips = {"slips": (("S2", "A"),), "before": (("S1", "A"),)}
+		exits, _held = self.january({"A": self.left()}, figures={"S1": PAID, "S2": NO_ESI}, **slips)
+		self.assertEqual(exits, {})
+
+	def test_one_who_waited_is_judged_by_the_month_of_that_slip(self):
+		# nothing paid in November, but covered in that contribution period: ESIC has them
+		left = {"A": self.left("2026-12-20")}
+		exits, _held = self.january(left, slips=(), before=("A",), figures={"A": UNPAID}, covered={"A"})
+		self.assertEqual(exits, {"A": "2026-12-20"})
+		self.assertEqual(self.covered_asked.call_args[0][1], NOVEMBER)
+		# and last month's own slip by last month
+		self.january({"A": self.left("2026-12-20")}, figures={"A": NO_ESI}, covered={"A"})
+		self.assertEqual(self.covered_asked.call_args[0][1], DECEMBER)
+
+	def test_the_ip_number_with_another_record_is_said_once(self):
+		# said on the return of the month they left in; not again when the exit is told
+		paid = [{"employee": "B", "ip_number": "11"}]
+		self.january({"A": self.left("2026-12-20")}, slips=(), before=("A",), paid=paid)
+		self.assertEqual(self.notes.same_ip, [])
 
 	def test_a_last_day_typed_late_is_still_told(self):
 		# no slip last month; an earlier return made here carried their wages
@@ -322,10 +465,93 @@ class TestWhoIsToldAsHavingLeft(unittest.TestCase):
 		self.assertEqual(exits, {"A": "2026-11-30"})
 
 	def test_two_records_of_one_insured_person_are_one_row_with_the_later_day(self):
-		employees = {"A": self.left("2026-11-30"), "B": self.left("2027-01-20")}
+		employees = {"A": self.left("2026-11-30"), "B": self.left("2026-12-20")}
 		exits, _held = self.january(employees, slips=("A", "B"))
-		self.assertEqual(exits, {"B": "2027-01-20"})
+		self.assertEqual(exits, {"B": "2026-12-20"})
 		# whichever record comes first
-		employees = {"A": self.left("2027-01-20"), "B": self.left("2026-11-30")}
+		employees = {"A": self.left("2026-12-20"), "B": self.left("2026-11-30")}
 		exits, _held = self.january(employees, slips=("A", "B"))
-		self.assertEqual(exits, {"A": "2027-01-20"})
+		self.assertEqual(exits, {"A": "2026-12-20"})
+
+
+class TestASupplementaryReturn(unittest.TestCase):
+	"""A supplementary return carries what the filed returns of the month did not:
+	the wages and shares that came since, and the days that came with them."""
+
+	def supplementary(self, now, filed=(), later=()):
+		def listed(doctype, **kwargs):
+			if doctype == "ESI Monthly Contribution":
+				return ["ESI-1"]
+			return [frappe._dict(row) for row in filed]
+
+		doc = frappe._dict(company="Company", wage_month=datetime.date(2027, 1, 1), name="ESI-2")
+		self.said = []
+		with (
+			patch.object(frappe, "get_all", side_effect=listed),
+			patch.object(esi, "_returns_made", return_value=[frappe._dict(row) for row in later]),
+		):
+			return esi._supplementary(doc, [dict(row) for row in now], self.said)
+
+	def row(self, employee, wages, days, share=0, reason="", last_day=None, month=None, ip="11"):
+		return {
+			"employee": employee,
+			"employee_name": employee.lower(),
+			"ip_number": ip,
+			"no_of_days": days,
+			"total_wages": wages,
+			"employee_contribution": share,
+			"employer_contribution": 0,
+			"reason_code_for_zero": reason,
+			"last_working_day": last_day,
+			"wage_month": month,
+		}
+
+	def figures(self, rows):
+		return [(r["employee"], r["total_wages"], r["no_of_days"]) for r in rows]
+
+	def told_since(self):
+		return [line for line in self.said if "told ESIC" in line]
+
+	def test_wages_that_grew_come_without_the_days_the_filed_return_carried(self):
+		rest = self.supplementary([self.row("A", 14000, 26)], filed=[self.row("A", 12000, 26)])
+		self.assertEqual(self.figures(rest), [("A", 2000, 0)])
+
+	def test_days_paid_since_come_with_their_wages(self):
+		# on the filed return without days (on leave, or told as having left) and paid since
+		rest = self.supplementary([self.row("A", 4000, 10)], filed=[self.row("A", 0, 0, reason=esi.ON_LEAVE)])
+		self.assertEqual(self.figures(rest), [("A", 4000, 10)])
+		rest = self.supplementary([self.row("A", 14000, 26)], filed=[self.row("A", 6000, 12)])
+		self.assertEqual(self.figures(rest), [("A", 8000, 14)])
+
+	def test_someone_not_on_the_filed_return_comes_whole(self):
+		rest = self.supplementary([self.row("A", 4000, 10)])
+		self.assertEqual(self.figures(rest), [("A", 4000, 10)])
+		self.assertEqual(self.told_since(), [])
+
+	def test_wages_for_someone_the_filed_return_told_as_gone_are_named(self):
+		# ESIC dropped them when the exit was told: the portal may not take the row
+		gone = self.row("A", 0, 0, reason=esi.LEFT, last_day=datetime.date(2027, 1, 10))
+		self.supplementary([self.row("A", 4000, 10)], filed=[gone])
+		self.assertEqual(len(self.told_since()), 1)
+		self.assertIn("A (a)", self.told_since()[0])
+
+	def test_and_for_someone_a_later_months_return_told(self):
+		told = self.row("A", 0, 0, reason=esi.LEFT, month=datetime.date(2027, 2, 1))
+		self.supplementary([self.row("A", 4000, 10)], later=[told])
+		self.assertIn("A (a)", self.told_since()[0])
+		# under another record of the insured person
+		told["employee"] = "B"
+		self.supplementary([self.row("A", 4000, 10)], later=[told])
+		self.assertIn("A (a)", self.told_since()[0])
+
+	def test_an_exit_told_before_this_month_is_not_this_one(self):
+		# told on December's return and taken on again since: January's wages are another service
+		told = self.row("A", 0, 0, reason=esi.LEFT, month=DECEMBER)
+		self.supplementary([self.row("A", 4000, 10)], later=[told])
+		self.assertEqual(self.told_since(), [])
+
+	def test_a_later_return_that_carried_wages_told_nothing(self):
+		self.supplementary(
+			[self.row("A", 4000, 10)], later=[self.row("A", 9000, 20, month=datetime.date(2027, 2, 1))]
+		)
+		self.assertEqual(self.told_since(), [])
