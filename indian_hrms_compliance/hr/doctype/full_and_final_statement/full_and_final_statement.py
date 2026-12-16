@@ -25,10 +25,41 @@ class FullandFinalStatement(Document):
 	def before_submit(self):
 		self.validate_settlement("payables")
 		self.validate_settlement("receivables")
+		self.validate_drafts()
 		self.validate_assets()
+
+	def validate_drafts(self):
+		"""A draft Gratuity or Leave Encashment has booked nothing (and taken no leave
+		off the balance): paying it from here would debit a payable never credited."""
+		drafts = [
+			get_link_to_form(d.reference_document_type, d.reference_document)
+			for d in self.payables
+			if flt(d.amount)
+			and d.reference_document
+			and d.reference_document_type in ("Gratuity", "Leave Encashment")
+			and frappe.db.get_value(d.reference_document_type, d.reference_document, "docstatus") == 0
+		]
+		if drafts:
+			frappe.throw(
+				_("Submit {0} first. A draft books nothing, so this statement cannot pay it.").format(
+					", ".join(drafts)
+				),
+				title=_("Draft Documents"),
+			)
 
 	def on_submit(self):
 		process_loan_accrual(self)
+		if not self.pays_or_recovers_anything():
+			# every line is paid through a salary slip or is nil: no payment entry will
+			# ever come to mark the statement Paid
+			self.db_set("status", "Paid")
+
+	def pays_or_recovers_anything(self) -> bool:
+		return bool(
+			any(flt(d.amount) > 0 and not d.paid_via_salary_slip for d in self.payables)
+			or any(flt(d.amount) > 0 for d in self.receivables)
+			or flt(self.total_asset_recovery_cost)
+		)
 
 	def on_cancel(self):
 		self.ignore_linked_doctypes = ("GL Entry",)
@@ -75,13 +106,10 @@ class FullandFinalStatement(Document):
 				_("Set Relieving Date for Employee: {0}").format(get_link_to_form("Employee", self.employee))
 			)
 
+		# No blank line per kind of document: a line with a type and no document cannot
+		# be saved in the form. What is open is listed when the statement is saved.
 		if not self.payables:
 			self.add_withheld_salary_slips()
-			components = self.get_payable_component()
-			self.create_component_row(components, "payables")
-		if not self.receivables:
-			components = self.get_receivable_component()
-			self.create_component_row(components, "receivables")
 		self.get_assets_statements()
 
 	def get_assets_statements(self):
@@ -135,31 +163,6 @@ class FullandFinalStatement(Document):
 				},
 			)
 
-	def create_component_row(self, components, component_type):
-		for component in components:
-			self.append(
-				component_type,
-				{
-					"status": "Unsettled",
-					"reference_document_type": component if component != "Bonus" else "Additional Salary",
-					"component": component,
-				},
-			)
-
-	def get_payable_component(self):
-		return [
-			"Gratuity",
-			"Expense Claim",
-			"Bonus",
-			"Leave Encashment",
-		]
-
-	def get_receivable_component(self):
-		receivables = ["Employee Advance"]
-		if "lending" in frappe.get_installed_apps():
-			receivables.append("Loan")
-		return receivables
-
 	def get_assets_movement(self):
 		asset_movements = frappe.get_all(
 			"Asset Movement Item",
@@ -205,7 +208,12 @@ class FullandFinalStatement(Document):
 		jv.voucher_type = "Bank Entry"
 		jv.posting_date = today()
 
-		difference = self.total_payable_amount - self.total_receivable_amount
+		# What a salary slip pays is on the statement but not in this entry, so the bank
+		# line is worked on what the entry itself pays.
+		paid_here = sum(
+			flt(d.amount) for d in self.payables if flt(d.amount) > 0 and not d.paid_via_salary_slip
+		)
+		difference = paid_here - self.total_receivable_amount
 
 		for data in self.payables:
 			if flt(data.amount) > 0 and not data.paid_via_salary_slip:
@@ -217,6 +225,10 @@ class FullandFinalStatement(Document):
 				if data.reference_document_type in ["Expense Claim", "Gratuity", "Leave Encashment"]:
 					account_dict["party_type"] = "Employee"
 					account_dict["party"] = self.employee
+				if data.reference_document_type == "Expense Claim" and data.reference_document:
+					# the claim itself is marked reimbursed when the entry is submitted
+					account_dict["reference_type"] = "Expense Claim"
+					account_dict["reference_name"] = data.reference_document
 
 				jv.append("accounts", account_dict)
 
@@ -230,6 +242,11 @@ class FullandFinalStatement(Document):
 				if data.reference_document_type == "Employee Advance":
 					account_dict["party_type"] = "Employee"
 					account_dict["party"] = self.employee
+					if data.reference_document:
+						# the advance itself is marked returned when the entry is submitted
+						account_dict["reference_type"] = "Employee Advance"
+						account_dict["reference_name"] = data.reference_document
+						account_dict["is_advance"] = "Yes"
 
 				jv.append("accounts", account_dict)
 
@@ -266,7 +283,13 @@ class FullandFinalStatement(Document):
 	def update_linked_payable_documents(self):
 		"""update payment status in linked payable documents"""
 		for payable in self.payables:
-			if payable.reference_document_type in ["Gratuity", "Leave Encashment"]:
+			# a line with no document has nothing to update, and one a salary slip pays
+			# is not paid by this statement
+			if (
+				payable.reference_document_type in ["Gratuity", "Leave Encashment"]
+				and payable.reference_document
+				and not payable.paid_via_salary_slip
+			):
 				self.update_reference_document_payment_status(payable)
 
 

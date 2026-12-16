@@ -277,6 +277,16 @@ class HRCommandCentre {
 				["annual_gross_earning", __("Gross a year"), "money"],
 				["ctc", __("Cost to company a year"), "money"],
 			],
+			"Employee Advance": [
+				["name", __("ID")],
+				["employee", __("Employee")],
+				["employee_name", __("Name")],
+				["company", __("Company")],
+				["posting_date", __("Date"), "date"],
+				["paid_amount", __("Paid"), "money"],
+				["claimed_amount", __("Claimed"), "money"],
+				["return_amount", __("Returned"), "money"],
+			],
 		}[route.doctype] || [["name", __("ID")]];
 		const money = (value) => format_currency(value || 0, frappe.boot.sysdefaults.currency, 0);
 		frappe.db

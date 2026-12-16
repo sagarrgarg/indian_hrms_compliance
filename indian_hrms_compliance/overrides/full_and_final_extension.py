@@ -1,23 +1,30 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
-"""Phase 4 doc_event additions to Full and Final Statement.
+"""What a Full and Final Statement works out by itself.
 
-Adds notice-period math, auto-creation of Gratuity / Leave Encashment
-drafts, and TDS-on-FnF computation. Kept out of the core FullandFinal
-Statement class so upstream diffs stay clean.
+On every save of a draft: the notice line, gratuity, leave encashment, the advances
+the employee still holds and the expense claims still owed, tax on the taxable
+lines, and a note of whatever HR has to look at before paying. Kept out of the
+core FullandFinalStatement class so upstream diffs stay clean.
 
 Wired in hooks.py under doc_events["Full and Final Statement"].
 """
 
 import frappe
 from frappe import _
-from frappe.utils import flt, getdate
+from frappe.utils import add_days, add_months, cint, flt, formatdate, get_first_day, getdate, strip_html
+
 from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 NOTICE_RECOVERY_COMPONENT = "Notice Period Shortfall"
 PAY_IN_LIEU_COMPONENT = "Pay in Lieu of Notice"
 TDS_COMPONENT = "TDS on Final Settlement"
+# Payable lines that are not income of the year: gratuity and leave encashment at
+# exit are exempt within their limits (s.10(10) and s.10(10AA) of the Income-tax
+# Act, 1961, carried into the 2025 Act), a claim is a refund.
+TAX_FREE_COMPONENTS = ("Gratuity", "Leave Encashment", "Expense Claim")
+WORKED = ("Present", "Work From Home", "Half Day")
 
 
 def link_exit_request(doc, method=None):
@@ -40,20 +47,25 @@ def link_exit_request(doc, method=None):
 
 
 def compute_phase4_lines(doc, method=None):
-	"""validate: link the Exit Request, then recompute the notice
-	math + ensure auto-derived rows are present. Idempotent — won't
-	duplicate component rows on re-save."""
+	"""validate: refresh every line the statement works out by itself and the note of
+	what needs attention. Idempotent: a second save changes nothing."""
+	notes = []
 	link_exit_request(doc)
-	_compute_notice_math(doc)
+	_drop_blank_lines(doc)
+	_compute_notice_math(doc, notes)
 	_apply_notice_line(doc)
-	_apply_auto_gratuity_line(doc)
-	_apply_auto_leave_encashment_lines(doc)
-	_apply_tds_line(doc)
+	_apply_auto_gratuity_line(doc, notes)
+	_apply_auto_leave_encashment_lines(doc, notes)
+	_apply_outstanding_lines(doc, notes)
+	_apply_tds_line(doc, notes)
+	_note_salary(doc, notes)
 	_sync_line_status(doc)
 	_recompute_totals(doc)
+	if doc.meta.has_field("settlement_notes"):
+		doc.settlement_notes = "\n".join(notes)
 
 
-def _compute_notice_math(doc):
+def _compute_notice_math(doc, notes):
 	"""Populate notice_served / balance / per-day / amount fields."""
 	if not doc.exit_request:
 		# Nothing to compute — clear stale auto values.
@@ -91,12 +103,20 @@ def _compute_notice_math(doc):
 
 	doc.notice_balance_days = (doc.notice_required_days or 0) - (doc.notice_served_days or 0)
 
-	# Per-day rate from last Salary Slip basic
 	doc.per_day_basic_for_recovery = _per_day_rate(doc.employee)
 
 	# Signed amount: positive = recovery, negative = pay-in-lieu owed to employee
 	balance_days = doc.notice_balance_days or 0
 	per_day = flt(doc.per_day_basic_for_recovery)
+	charged = (
+		rr.notice_disposition in ("Short Notice (recovery)", "Pay in Lieu of Notice") and balance_days > 0
+	)
+	if charged and not per_day:
+		notes.append(
+			_(
+				"Notice: {0} day(s) short, but there is no daily rate: no submitted salary slip with a Basic component."
+			).format(balance_days)
+		)
 	if rr.notice_disposition == "Short Notice (recovery)" and balance_days > 0:
 		doc.notice_balance_amount = balance_days * per_day
 	elif rr.notice_disposition == "Pay in Lieu of Notice" and balance_days > 0:
@@ -107,11 +127,12 @@ def _compute_notice_math(doc):
 
 
 def _per_day_rate(employee):
-	"""HR Settings.notice_recovery_basis decides which component(s) make up
-	the daily rate; days-in-month is HR Settings.notice_recovery_days_in_month
-	(default 30). Falls back to 0 silently when no salary slip exists."""
-	basis = _hr_setting("notice_recovery_basis", "Basic Only")
-	divisor = int(_hr_setting("notice_recovery_days_in_month", 30) or 30) or 30
+	"""The daily rate for notice recovery, pay in lieu and leave encashment: the
+	full-month rate on the last submitted salary slip, on the basis and divisor set
+	in HR Settings. 0 when there is no slip."""
+	from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
+		get_mapping_for_company,
+	)
 
 	last_slip = frappe.db.get_value(
 		"Salary Slip",
@@ -123,18 +144,35 @@ def _per_day_rate(employee):
 		return 0
 
 	slip = frappe.get_doc("Salary Slip", last_slip)
-	earnings = slip.earnings or []
+	divisor = cint(_hr_setting("notice_recovery_days_in_month", 30)) or 30
+	basis = _hr_setting("notice_recovery_basis", "Basic Only")
+	return _full_month_rate(slip, basis, get_mapping_for_company(slip.company)) / divisor
 
-	if basis == "Gross":
-		amount = flt(slip.gross_pay)
-	elif basis == "Basic + DA":
-		amount = sum(
-			flt(e.amount) for e in earnings if e.salary_component in ("Basic", "Dearness Allowance", "DA")
-		)
-	else:  # Basic Only
-		amount = sum(flt(e.amount) for e in earnings if e.salary_component == "Basic")
 
-	return flt(amount) / divisor if divisor else 0
+def _full_month_rate(slip, basis, mapping=None):
+	"""The monthly rate on a slip, not what a short month happened to pay
+	(default_amount is the amount before payment-day pro-rating). Basic and Dearness
+	Allowance are the company's own components (Statutory Component Mapping), or
+	found by name without one."""
+	from indian_hrms_compliance.overrides.salary_structure_validator import _is_pf_wage_row
+
+	def counts(row):
+		if basis == "Gross":
+			return True
+		if basis == "Basic + DA":
+			return _is_pf_wage_row(row, mapping)
+		if mapping and mapping.basic_component:
+			return row.salary_component == mapping.basic_component
+		return "basic" in (row.salary_component or "").lower()
+
+	return sum(
+		flt(row.default_amount) or flt(row.amount)
+		for row in slip.earnings or []
+		if not row.statistical_component
+		and not row.do_not_include_in_total
+		and not row.additional_salary
+		and counts(row)
+	)
 
 
 def _apply_notice_line(doc):
@@ -159,15 +197,11 @@ def _apply_notice_line(doc):
 
 	# Short Notice (recovery): line lives in receivables
 	if rr_disp == "Short Notice (recovery)" and effective_amount > 0:
-		_upsert_component_line(
-			doc, "receivables", NOTICE_RECOVERY_COMPONENT, abs(effective_amount)
-		)
+		_upsert_component_line(doc, "receivables", NOTICE_RECOVERY_COMPONENT, abs(effective_amount))
 		_remove_component_line(doc, "payables", PAY_IN_LIEU_COMPONENT)
 	# Pay in Lieu: payable to employee, lives in payables
 	elif rr_disp == "Pay in Lieu of Notice" and effective_amount < 0:
-		_upsert_component_line(
-			doc, "payables", PAY_IN_LIEU_COMPONENT, abs(effective_amount)
-		)
+		_upsert_component_line(doc, "payables", PAY_IN_LIEU_COMPONENT, abs(effective_amount))
 		_remove_component_line(doc, "receivables", NOTICE_RECOVERY_COMPONENT)
 	else:
 		# Will Serve in Full / Garden Leave — no notice line either side.
@@ -175,296 +209,633 @@ def _apply_notice_line(doc):
 		_remove_component_line(doc, "payables", PAY_IN_LIEU_COMPONENT)
 
 
-def _apply_auto_gratuity_line(doc):
-	"""If HR Settings.auto_create_gratuity_on_fnf is on, and tenure ≥ rule
-	minimum, and no Gratuity already exists for this Employee, create a
-	Gratuity draft and add the row to payables.
+# ---- lines that point at a document ----
 
-	Idempotent — won't duplicate if a Gratuity already exists OR if the
-	payables already has a Gratuity row."""
-	if not int(_hr_setting("auto_create_gratuity_on_fnf", 0) or 0):
-		return
-	if not (doc.employee and doc.relieving_date):
-		return
-	# Already has a Gratuity row in payables (HR added it)? skip.
-	if _has_component_line(doc, "payables", "Gratuity"):
-		return
-	# Already has any Gratuity for this Employee? skip.
-	existing = frappe.db.exists(
-		"Gratuity", {"employee": doc.employee, "docstatus": ("!=", 2)}
-	)
-	if existing:
-		# Reference the existing one in the row.
-		amount = frappe.db.get_value("Gratuity", existing, "amount")
-		_upsert_component_line(
-			doc, "payables", "Gratuity", amount, ref_type="Gratuity", ref_name=existing
-		)
-		return
 
-	# The Gratuity Rule in use: rules are not per company (the doctype has no company field,
-	# and filtering on one failed the whole statement), so the oldest enabled rule.
-	rule = frappe.db.get_value("Gratuity Rule", {"disable": 0}, "name", order_by="creation asc")
-	if not rule:
-		# No rule configured — skip silently. HR can add manually.
-		return
-
+def _attempt(label, step, doc, notes):
+	"""Run a step that creates a document. When it cannot, the statement still saves
+	and says why: a validation message becomes a note, anything else is logged too."""
+	shown = len(frappe.local.message_log)
 	try:
-		gratuity = frappe.get_doc(
-			{
-				"doctype": "Gratuity",
-				"employee": doc.employee,
-				"company": doc.company,
-				"posting_date": doc.relieving_date,
-				"gratuity_rule": rule,
-			}
-		)
-		gratuity.insert(ignore_permissions=True)
-		_upsert_component_line(
-			doc, "payables", "Gratuity", gratuity.amount,
-			ref_type="Gratuity", ref_name=gratuity.name,
-		)
-	except Exception:
-		# Tenure < minimum, no salary slip, no applicable components — all valid
-		# reasons Gratuity won't compute. Don't block FnF; HR can add manually.
-		frappe.log_error(
-			title=f"Auto-Gratuity failed for FnF {doc.name or '(new)'}",
-			message=frappe.get_traceback(),
-		)
-
-
-def _apply_auto_leave_encashment_lines(doc):
-	"""If HR Settings.auto_create_leave_encashment_on_fnf is on, create a
-	Leave Encashment draft per leave type with allow_encashment=1 that has
-	a positive balance for this Employee.
-
-	Adds one payables row per Encashment doc."""
-	if not int(_hr_setting("auto_create_leave_encashment_on_fnf", 0) or 0):
-		return
-	if not (doc.employee and doc.relieving_date):
-		return
-
-	leave_types = frappe.get_all("Leave Type", filters={"allow_encashment": 1}, pluck="name")
-	if not leave_types:
-		return
-
-	for lt in leave_types:
-		# Skip if already has a Leave Encashment row for this leave type.
-		if _has_component_line_with_ref(doc, "payables", "Leave Encashment", lt):
-			continue
-		# Skip if already has an Encashment for this Employee + leave type that's not cancelled.
-		existing = frappe.db.exists(
-			"Leave Encashment",
-			{"employee": doc.employee, "leave_type": lt, "docstatus": ("!=", 2)},
-		)
-		if existing:
-			amount = frappe.db.get_value("Leave Encashment", existing, "encashment_amount")
-			_upsert_component_line(
-				doc, "payables", "Leave Encashment", amount,
-				ref_type="Leave Encashment", ref_name=existing,
-			)
-			continue
-
-		# Find a Leave Allocation for this Employee + leave type whose period
-		# is current or most recent.
-		alloc = frappe.db.get_value(
-			"Leave Allocation",
-			{"employee": doc.employee, "leave_type": lt, "docstatus": 1},
-			"name",
-			order_by="to_date desc",
-		)
-		if not alloc:
-			continue
-		alloc_doc = frappe.db.get_value(
-			"Leave Allocation",
-			alloc,
-			["leave_period", "to_date"],
-			as_dict=True,
-		)
-		try:
-			le = frappe.get_doc(
-				{
-					"doctype": "Leave Encashment",
-					"employee": doc.employee,
-					"leave_type": lt,
-					"leave_period": alloc_doc.leave_period,
-					"encashment_date": doc.relieving_date,
-				}
-			)
-			le.insert(ignore_permissions=True)
-			if flt(le.encashment_amount) > 0:
-				_upsert_component_line(
-					doc, "payables", "Leave Encashment", le.encashment_amount,
-					ref_type="Leave Encashment", ref_name=le.name,
-				)
-		except Exception:
-			# Most common cause: no Salary Structure / no encashable balance.
-			# Don't block FnF.
+		frappe.db.savepoint("fnf_step")
+		return step()
+	except Exception as e:
+		frappe.db.rollback(save_point="fnf_step")
+		del frappe.local.message_log[shown:]
+		if not isinstance(e, frappe.ValidationError):
 			frappe.log_error(
-				title=f"Auto-Leave Encashment failed for FnF {doc.name or '(new)'} / {lt}",
+				title=f"{label} failed for Full and Final {doc.name or '(new)'}",
 				message=frappe.get_traceback(),
 			)
+		notes.append(f"{label}: {strip_html(str(e)).strip() or type(e).__name__}")
+		return None
 
 
-def _apply_tds_line(doc):
-	"""If HR Settings.compute_tds_on_fnf is on, compute TDS on FnF using
-	the Employee's Income Tax Slab and add to receivables.
+def _money(doc, amount):
+	return frappe.utils.fmt_money(
+		amount, currency=frappe.get_cached_value("Company", doc.company, "default_currency")
+	)
 
-	Pragmatic formula:
-	  TDS_on_FnF = projected_annual_tax − YTD_TDS_deducted
-	where projected_annual_tax applies the slab to (YTD taxable income +
-	FnF gross payables − FnF exempt components).
 
-	Skipped silently when no Income Tax Slab applies or computation fails."""
-	if not int(_hr_setting("compute_tds_on_fnf", 0) or 0):
+def _component_account(component, company):
+	if not component:
+		return None
+	return frappe.db.get_value(
+		"Salary Component Account", {"parent": component, "company": company}, "account"
+	)
+
+
+def _apply_auto_gratuity_line(doc, notes):
+	"""With HR Settings.auto_create_gratuity_on_fnf on: the employee's Gratuity, drafted
+	here when it is due and there is none yet, as one payable line."""
+	if not cint(_hr_setting("auto_create_gratuity_on_fnf", 0)):
 		return
 	if not (doc.employee and doc.relieving_date):
 		return
 
+	name = frappe.db.get_value("Gratuity", {"employee": doc.employee, "docstatus": ("!=", 2)}, "name")
+	if not name:
+		name = _attempt(_("Gratuity"), lambda: _draft_gratuity(doc), doc, notes)
+	_sync_reference_lines(doc, "payables", "Gratuity", "Gratuity", [name] if name else [], notes)
+
+
+def _draft_gratuity(doc):
+	"""A draft Gratuity paid by this statement (not through a salary slip), or None
+	when the service does not reach the rule's minimum."""
+	from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
+		get_mapping_for_company,
+	)
+
+	# Rules are not per company (the doctype has no company field), so the oldest enabled rule.
+	rule = frappe.db.get_value("Gratuity Rule", {"disable": 0}, "name", order_by="creation asc")
+	if not rule:
+		return None
+
+	mapping = get_mapping_for_company(doc.company)
+	company = frappe.get_cached_value(
+		"Company", doc.company, ["default_payroll_payable_account", "cost_center"], as_dict=True
+	)
+	gratuity = frappe.new_doc("Gratuity")
+	gratuity.update(
+		{
+			"employee": doc.employee,
+			"company": doc.company,
+			"posting_date": doc.relieving_date,
+			"gratuity_rule": rule,
+			"pay_via_salary_slip": 0,
+			"payable_account": company.default_payroll_payable_account,
+			"expense_account": _component_account(mapping and mapping.gratuity_component, doc.company),
+			"cost_center": company.cost_center,
+		}
+	)
+	years, due = gratuity.service_years()
+	if not due or not years:
+		return None
 	try:
-		tds = _compute_tds(doc)
-	except Exception:
-		frappe.log_error(
-			title=f"TDS-on-FnF computation failed for {doc.name or '(new)'}",
-			message=frappe.get_traceback(),
+		# HR completes the accounts and the mode of payment when submitting it
+		gratuity.flags.ignore_mandatory = True
+		gratuity.insert(ignore_permissions=True)
+	except frappe.ValidationError as e:
+		frappe.throw(
+			_("due for {0} year(s) of service, but not worked out. {1}").format(
+				f"{flt(years, 2):g}", strip_html(str(e)).strip()
+			)
 		)
+	return gratuity.name
+
+
+def _apply_auto_leave_encashment_lines(doc, notes):
+	"""With HR Settings.auto_create_leave_encashment_on_fnf on: one payable line for
+	each Leave Encashment of the employee that is not settled yet, after drafting one
+	for every encashable leave type that still has a balance and none open."""
+	if not cint(_hr_setting("auto_create_leave_encashment_on_fnf", 0)):
+		return
+	if not (doc.employee and doc.relieving_date):
 		return
 
-	doc.tds_on_final_settlement = flt(tds)
+	open_ones = [
+		row
+		for row in frappe.get_all(
+			"Leave Encashment",
+			filters={"employee": doc.employee, "docstatus": ("!=", 2)},
+			fields=["name", "leave_type"],
+		)
+		if _reference_state("Leave Encashment", row.name, doc.company)
+	]
+	covered = {row.leave_type for row in open_ones}
+	names = [row.name for row in open_ones]
+	for leave_type in frappe.get_all("Leave Type", filters={"allow_encashment": 1}, pluck="name"):
+		if leave_type in covered:
+			continue
+		label = _("Leave encashment ({0})").format(leave_type)
+		name = _attempt(
+			label, lambda leave_type=leave_type: _draft_leave_encashment(doc, leave_type), doc, notes
+		)
+		if name:
+			names.append(name)
+	_sync_reference_lines(doc, "payables", "Leave Encashment", "Leave Encashment", names, notes)
+
+
+def _slip_carrying(ref_type, name):
+	"""The salary slip that carries the Additional Salary a Gratuity or Leave Encashment
+	raised: a submitted one if there is one, else a draft, else None."""
+	raised = frappe.get_all(
+		"Additional Salary",
+		filters={"ref_doctype": ref_type, "ref_docname": name, "docstatus": 1},
+		pluck="name",
+	)
+	if not raised:
+		return None
+	detail = frappe.qb.DocType("Salary Detail")
+	slip = frappe.qb.DocType("Salary Slip")
+	found = (
+		frappe.qb.from_(detail)
+		.join(slip)
+		.on(slip.name == detail.parent)
+		.select(slip.name, slip.docstatus)
+		.where(detail.additional_salary.isin(raised) & (slip.docstatus < 2))
+		.orderby(slip.docstatus, order=frappe.qb.desc)
+		.limit(1)
+		.run(as_dict=True)
+	)
+	return found[0] if found else None
+
+
+def _draft_leave_encashment(doc, leave_type):
+	"""A draft Leave Encashment of the balance at the relieving date, paid by this
+	statement: it must not wait for a salary slip that may already be closed. None
+	when there is no allocation or nothing to encash."""
+	allocation = frappe.db.get_value(
+		"Leave Allocation",
+		{
+			"employee": doc.employee,
+			"leave_type": leave_type,
+			"docstatus": 1,
+			"from_date": ("<=", doc.relieving_date),
+			"to_date": (">=", doc.relieving_date),
+		},
+		["leave_period"],
+		as_dict=True,
+	)
+	if not allocation:
+		return None
+
+	company = frappe.get_cached_value(
+		"Company", doc.company, ["default_payroll_payable_account", "cost_center"], as_dict=True
+	)
+	encashment = frappe.new_doc("Leave Encashment")
+	encashment.update(
+		{
+			"employee": doc.employee,
+			"company": doc.company,
+			"leave_type": leave_type,
+			"leave_period": allocation.leave_period,
+			"encashment_date": doc.relieving_date,
+			"pay_via_payment_entry": 1,
+			"payable_account": company.default_payroll_payable_account,
+			"expense_account": _component_account(
+				frappe.db.get_value("Leave Type", leave_type, "earning_component"), doc.company
+			),
+			"cost_center": company.cost_center,
+		}
+	)
+	encashment.get_leave_details_for_encashment()
+	if flt(encashment.encashment_amount) <= 0:
+		return None
+	# HR completes the accounts when submitting it
+	encashment.flags.ignore_mandatory = True
+	encashment.insert(ignore_permissions=True)
+	return encashment.name
+
+
+def _apply_outstanding_lines(doc, notes):
+	"""What the employee still holds is recovered and what is still owed to them is
+	paid: one receivable line per advance with money outstanding, one payable line
+	per approved expense claim not yet reimbursed in full."""
+	if not doc.employee:
+		return
+	advances = frappe.get_all(
+		"Employee Advance",
+		filters={"employee": doc.employee, "docstatus": 1},
+		fields=["name", "paid_amount", "claimed_amount", "return_amount"],
+	)
+	_sync_reference_lines(
+		doc,
+		"receivables",
+		"Employee Advance",
+		"Employee Advance",
+		[a.name for a in advances if flt(a.paid_amount) - flt(a.claimed_amount) - flt(a.return_amount) > 0],
+		notes,
+	)
+	claims = frappe.get_all(
+		"Expense Claim",
+		filters={
+			"employee": doc.employee,
+			"docstatus": 1,
+			"approval_status": "Approved",
+			"status": ("in", ("Unpaid", "Partially Paid")),
+		},
+		pluck="name",
+	)
+	_sync_reference_lines(doc, "payables", "Expense Claim", "Expense Claim", claims, notes)
+
+
+def _on_draft_slips(advance):
+	"""What draft salary slips are about to recover of an advance, and the slips: a
+	recovery instalment already on a slip is deducted when that slip is submitted."""
+	detail = frappe.qb.DocType("Salary Detail")
+	slip = frappe.qb.DocType("Salary Slip")
+	instalment = frappe.qb.DocType("Additional Salary")
+	rows = (
+		frappe.qb.from_(detail)
+		.join(slip)
+		.on(slip.name == detail.parent)
+		.join(instalment)
+		.on(instalment.name == detail.additional_salary)
+		.select(slip.name, detail.amount)
+		.where(
+			(slip.docstatus == 0)
+			& (detail.parentfield == "deductions")
+			& (instalment.ref_doctype == "Employee Advance")
+			& (instalment.ref_docname == advance)
+		)
+		.run(as_dict=True)
+	)
+	return sum(flt(row.amount) for row in rows), sorted({row.name for row in rows})
+
+
+def withdraw_pending_recoveries(doc, method=None):
+	"""on_submit: the statement now recovers what is outstanding on these advances, so
+	the recovery instalments that no salary slip has picked up are cancelled. A later
+	payroll run would otherwise deduct them a second time."""
+	advances = [
+		row.reference_document
+		for row in doc.receivables or []
+		if row.reference_document_type == "Employee Advance" and row.reference_document and flt(row.amount)
+	]
+	if not advances:
+		return
+	detail = frappe.qb.DocType("Salary Detail")
+	slip = frappe.qb.DocType("Salary Slip")
+	for name in frappe.get_all(
+		"Additional Salary",
+		filters={"ref_doctype": "Employee Advance", "ref_docname": ("in", advances), "docstatus": 1},
+		pluck="name",
+	):
+		on_a_slip = (
+			frappe.qb.from_(detail)
+			.join(slip)
+			.on(slip.name == detail.parent)
+			.select(slip.name)
+			.where((detail.additional_salary == name) & (slip.docstatus < 2))
+			.limit(1)
+			.run()
+		)
+		if on_a_slip:
+			continue
+		instalment = frappe.get_doc("Additional Salary", name)
+		instalment.flags.ignore_permissions = True
+		instalment.cancel()
+
+
+def _drop_blank_lines(doc):
+	"""A line with a document type, no document and no amount says nothing, and the
+	form refuses to save it (the document is mandatory once a type is set)."""
+	for table in ("payables", "receivables"):
+		rows = doc.get(table) or []
+		keep = [
+			row
+			for row in rows
+			if not row.reference_document_type or row.reference_document or flt(row.amount)
+		]
+		if len(keep) != len(rows):
+			doc.set(table, keep)
+
+
+def _sync_reference_lines(doc, table, component, ref_type, names, notes=None):
+	"""One line for each document in ``names``, at the amount still open on it. A line
+	whose document is gone or has nothing open goes too; a line HR typed in without a
+	document is left as it is."""
+	rows = [row for row in doc.get(table) or [] if row.component == component]
+	wanted = list(dict.fromkeys(names))
+	seen, stale = set(), []
+	for row in rows:
+		if not row.reference_document:
+			continue
+		state = _reference_state(row.reference_document_type or ref_type, row.reference_document, doc.company)
+		if not state or row.reference_document in seen:
+			stale.append(row)
+			continue
+		seen.add(row.reference_document)
+		_fill_reference_line(doc, row, state, notes)
+	if stale:
+		doc.set(table, [row for row in doc.get(table) if row not in stale])
+
+	for name in wanted:
+		if name in seen:
+			continue
+		state = _reference_state(ref_type, name, doc.company)
+		if not state:
+			continue
+		row = doc.append(
+			table,
+			{
+				"component": component,
+				"status": "Unsettled",
+				"reference_document_type": ref_type,
+				"reference_document": name,
+			},
+		)
+		_fill_reference_line(doc, row, state, notes)
+
+
+def _reference_state(ref_type, name, company):
+	"""What is open on a referenced document, or None when it is gone, cancelled or
+	has nothing left to settle (already paid, by a payment or on a submitted slip)."""
+	from indian_hrms_compliance.hr.doctype.full_and_final_statement.full_and_final_statement import (
+		get_account_and_amount,
+	)
+
+	fields = ["docstatus"]
+	if ref_type == "Gratuity":
+		fields += ["status", "pay_via_salary_slip"]
+	elif ref_type == "Leave Encashment":
+		fields += ["status", "pay_via_payment_entry"]
+	found = frappe.db.get_value(ref_type, name, fields, as_dict=True)
+	if not found or found.docstatus == 2:
+		return None
+
+	via_slip, slip = False, None
+	if ref_type in ("Gratuity", "Leave Encashment"):
+		via_slip = (
+			bool(found.pay_via_salary_slip) if ref_type == "Gratuity" else not found.pay_via_payment_entry
+		)
+		if found.docstatus == 1 and via_slip:
+			slip = _slip_carrying(ref_type, name)
+			if slip and slip.docstatus == 1:
+				return None
+		elif found.docstatus == 1 and found.status == "Paid":
+			return None
+
+	account, amount = get_account_and_amount(ref_type, name, company) or (None, 0)
+	on_slips, recovering = _on_draft_slips(name) if ref_type == "Employee Advance" else (0, [])
+	amount = flt(amount) - on_slips
+	if amount <= 0:
+		return None
+	return frappe._dict(
+		doctype=ref_type,
+		name=name,
+		account=account,
+		amount=amount,
+		via_slip=via_slip,
+		slip=slip and slip.name,
+		draft=found.docstatus == 0,
+		on_slips=on_slips,
+		recovering=recovering,
+	)
+
+
+def _fill_reference_line(doc, row, state, notes):
+	row.amount = state.amount
+	row.account = state.account or row.account
+	# a line paid through a salary slip stays on the statement, and off its payment entry
+	row.paid_via_salary_slip = cint(state.via_slip)
+	if notes is None:
+		return
+	label = f"{_(state.doctype)} {state.name}"
+	if state.draft:
+		notes.append(_("{0} is a draft: check it and submit it, then submit this statement.").format(label))
+	elif state.slip:
+		notes.append(
+			_(
+				"{0} is on draft salary slip {1}: it is paid when that slip is submitted, not by this statement."
+			).format(label, state.slip)
+		)
+	elif state.via_slip:
+		notes.append(
+			_(
+				"{0} is to be paid through a salary slip, but no salary slip carries it: run payroll for it, or pay it by payment entry instead."
+			).format(label)
+		)
+	elif state.on_slips:
+		notes.append(
+			_(
+				"{0}: {1} is being recovered on draft salary slip {2}; this statement recovers the rest."
+			).format(label, _money(doc, state.on_slips), ", ".join(state.recovering))
+		)
+
+
+# ---- tax ----
+
+
+def _apply_tds_line(doc, notes):
+	"""With HR Settings.compute_tds_on_fnf on: the tax the taxable lines of this
+	statement add to the employee's tax for the year, as a receivable line."""
+	if not cint(_hr_setting("compute_tds_on_fnf", 0)):
+		return
+	if not (doc.employee and doc.relieving_date):
+		return
+
+	tds = flt(_attempt(_("Tax on the settlement"), lambda: _compute_tds(doc, notes), doc, notes), 0)
+	doc.tds_on_final_settlement = tds
 	if tds > 0:
 		_upsert_component_line(doc, "receivables", TDS_COMPONENT, tds)
 	else:
 		_remove_component_line(doc, "receivables", TDS_COMPONENT)
 
 
-def _compute_tds(doc):
-	"""Returns the TDS amount to deduct on this FnF. Returns 0 when no
-	slab applies."""
-	from erpnext.accounts.utils import FiscalYearError, get_fiscal_year
-
-	try:
-		fy = get_fiscal_year(doc.relieving_date, company=doc.company, as_dict=True)
-	except FiscalYearError:
-		return 0
-	if not fy:
-		return 0
-
-	# Sum YTD taxable from posted Salary Slips for this Employee × FY.
-	ytd = frappe.db.sql(
-		"""
-		SELECT COALESCE(SUM(gross_pay), 0), COALESCE(SUM(total_deduction), 0)
-		FROM `tabSalary Slip`
-		WHERE employee = %s AND docstatus = 1
-		  AND start_date BETWEEN %s AND %s
-		""",
-		(doc.employee, fy.year_start_date, fy.year_end_date),
-	)[0]
-	ytd_gross = flt(ytd[0])
-
-	# YTD TDS deducted via Salary Slip income_tax component.
-	ytd_tds = flt(
-		frappe.db.sql(
-			"""
-			SELECT COALESCE(SUM(sd.amount), 0)
-			FROM `tabSalary Detail` sd
-			JOIN `tabSalary Slip` ss ON ss.name = sd.parent
-			WHERE ss.employee = %s AND ss.docstatus = 1
-			  AND ss.start_date BETWEEN %s AND %s
-			  AND sd.parentfield = 'deductions'
-			  AND sd.salary_component IN ('Income Tax', 'TDS')
-			""",
-			(doc.employee, fy.year_start_date, fy.year_end_date),
-		)[0][0]
+def _taxable_lines(doc):
+	"""Payable lines taxed here: not the exempt ones, and not what a salary slip pays
+	(the slip taxes that itself)."""
+	return sum(
+		flt(row.amount)
+		for row in doc.payables or []
+		if row.component not in TAX_FREE_COMPONENTS
+		and not row.paid_via_salary_slip
+		and not (
+			row.reference_document and row.reference_document_type in ("Salary Slip", "Additional Salary")
+		)
 	)
 
-	# FnF gross payables (treat Gratuity, Leave Encashment as exempt for
-	# simplicity — strictly speaking encashment is partially exempt up to
-	# limit; HR can override via negotiated_waiver_amount if needed).
-	fnf_taxable_payables = 0
-	for row in doc.payables or []:
-		if row.component in ("Gratuity", "Leave Encashment"):
-			continue
-		fnf_taxable_payables += flt(row.amount)
 
-	projected_annual_taxable = ytd_gross + fnf_taxable_payables
-	annual_tax = _apply_slab(projected_annual_taxable, doc.employee, doc.relieving_date)
-	if annual_tax is None:
+def _compute_tds(doc, notes):
+	"""Tax on (salary of the tax year + the taxable lines) less tax on the salary
+	alone, both worked by the payroll tax engine on the employee's own slab: standard
+	deduction, rebate limit, marginal relief, surcharge and cess. The salary's own tax
+	is settled by the salary slips; this is only what the settlement adds, less
+	whatever the slips have already taken beyond the salary's own tax (slips of a
+	mid-year leaver were worked on a full year), so no rupee is charged twice."""
+	from indian_hrms_compliance.payroll.doctype.payroll_period.payroll_period import get_payroll_period
+	from indian_hrms_compliance.payroll.doctype.salary_slip.salary_slip import calculate_tax_by_tax_slab
+
+	extra = _taxable_lines(doc)
+	if extra <= 0:
 		return 0
-	tds_on_fnf = annual_tax - ytd_tds
-	return max(tds_on_fnf, 0)
 
-
-def _apply_slab(annual_taxable, employee, on_date):
-	"""Returns annual tax per applicable Income Tax Slab. None if no slab found."""
-	# Try Employee's Payroll Period override first; else fall back to any
-	# active slab on the relieving date.
-	slab_name = frappe.db.get_value(
-		"Income Tax Slab",
-		{"disabled": 0, "effective_from": ("<=", on_date)},
-		"name",
-		order_by="effective_from desc",
+	period = get_payroll_period(doc.relieving_date, doc.relieving_date, doc.company)
+	assignment = frappe.db.get_value(
+		"Salary Structure Assignment",
+		{
+			"employee": doc.employee,
+			"company": doc.company,
+			"docstatus": 1,
+			"from_date": ("<=", doc.relieving_date),
+		},
+		["name", "from_date", "income_tax_slab", "taxable_earnings_till_date", "tax_deducted_till_date"],
+		as_dict=True,
+		order_by="from_date desc",
 	)
-	if not slab_name:
-		return None
-	slab = frappe.get_doc("Income Tax Slab", slab_name)
-	tax = 0
-	for s in slab.slabs:
-		from_amt = flt(s.from_amount)
-		to_amt = flt(s.to_amount)
-		pct = flt(s.percent_deduction) / 100.0
-		if annual_taxable <= from_amt:
-			break
-		taxable_in_slab = min(annual_taxable, to_amt or annual_taxable) - from_amt
-		if to_amt == 0:
-			taxable_in_slab = annual_taxable - from_amt
-		tax += max(taxable_in_slab, 0) * pct
-		if to_amt and annual_taxable <= to_amt:
-			break
-	return tax
+	if not period or not assignment or not assignment.income_tax_slab:
+		notes.append(
+			_("Tax on the settlement: not worked out on {0} of taxable lines, as there is no {1}.").format(
+				_money(doc, extra),
+				_("Payroll Period for the relieving date")
+				if not period
+				else _("Income Tax Slab on the salary structure assignment"),
+			)
+		)
+		return 0
+
+	slab = frappe.get_cached_doc("Income Tax Slab", assignment.income_tax_slab)
+	# an unsaved slip at the relieving date lends the engine's own reading of the year
+	slip = frappe.new_doc("Salary Slip")
+	slip.update(
+		{
+			"employee": doc.employee,
+			"company": doc.company,
+			"start_date": doc.relieving_date,
+			"end_date": doc.relieving_date,
+		}
+	)
+	slip.tax_slab = slab
+	slip._salary_structure_assignment = assignment
+	slip.deduct_tax_for_unsubmitted_tax_exemption_proof = 0
+
+	salary, _exempted = slip.get_taxable_earnings_for_prev_period(
+		period.start_date, period.end_date, slab.allow_tax_exemption
+	)
+	salary += _draft_slip_amounts(doc, period, "earnings", "is_tax_applicable")
+	salary += flt(slip.get_income_form_other_sources())
+	salary -= flt(slip.get_total_exemption_amount())
+
+	context = frappe.get_cached_doc("Employee", doc.employee).as_dict()
+	with_lines, _cess = calculate_tax_by_tax_slab(
+		salary + extra, slab, slip.whitelisted_globals, dict(context)
+	)
+	alone, _cess = calculate_tax_by_tax_slab(salary, slab, slip.whitelisted_globals, dict(context))
+	deducted = (
+		slip.get_salary_slip_details(
+			period.start_date, period.end_date, parentfield="deductions", variable_based_on_taxable_salary=1
+		)
+		+ flt(slip.get_opening_for("tax_deducted_till_date", period.start_date, period.end_date))
+		+ _draft_slip_amounts(doc, period, "deductions", "variable_based_on_taxable_salary")
+	)
+	return _tax_added(with_lines, alone, deducted)
 
 
-# ---- helpers for component-line upsert ----
+def _tax_added(with_lines, alone, deducted):
+	"""What the lines add to the year's tax, less whatever has already been deducted
+	beyond the salary's own tax. A shortfall on the salary's own tax is payroll's to
+	settle, not the statement's."""
+	return max(flt(with_lines - alone - max(deducted - alone, 0), 0), 0)
 
 
-def _has_component_line(doc, table, component):
-	for row in doc.get(table) or []:
-		if row.component == component:
-			return True
-	return False
+def _draft_slip_amounts(doc, period, parentfield, flag):
+	"""Sum of the flagged rows on the employee's draft slips of the tax year (taxable
+	earnings, or tax deducted): the last month is often still open when the statement
+	is made, and it counts as soon as it is submitted."""
+	detail = frappe.qb.DocType("Salary Detail")
+	slip = frappe.qb.DocType("Salary Slip")
+	rows = (
+		frappe.qb.from_(detail)
+		.join(slip)
+		.on(slip.name == detail.parent)
+		.select(detail.amount)
+		.where(
+			(slip.employee == doc.employee)
+			& (slip.company == doc.company)
+			& (slip.docstatus == 0)
+			& (slip.start_date >= period.start_date)
+			& (slip.end_date <= period.end_date)
+			& (detail.parentfield == parentfield)
+			& (detail[flag] == 1)
+		)
+		.run()
+	)
+	return sum(flt(row[0]) for row in rows)
 
 
-def _has_component_line_with_ref(doc, table, component, ref_name):
-	"""For Leave Encashment, ref_name is the leave_type (we identify the row
-	by component+remark since reference_document may be empty before insert)."""
-	for row in doc.get(table) or []:
-		if row.component == component and (row.remark or "").endswith(ref_name):
-			return True
-		if row.component == component and row.reference_document == ref_name:
-			return True
-	return False
+# ---- what needs attention ----
 
 
-def _upsert_component_line(doc, table, component, amount, ref_type=None, ref_name=None):
-	"""Insert or update a row with this component in the given table.
-	If the row exists, refresh its amount + reference (rows are identified
-	by component name uniquely for Phase 4-managed components)."""
+def _note_salary(doc, notes):
+	"""The last salary is paid by payroll, not by the statement: say when a slip is
+	still a draft, and when days were worked that no slip covers."""
+	if not (doc.employee and doc.relieving_date):
+		return
+	for slip in frappe.get_all(
+		"Salary Slip",
+		filters={"employee": doc.employee, "docstatus": 0},
+		fields=["name", "start_date", "net_pay"],
+		order_by="start_date",
+	):
+		notes.append(
+			_(
+				"Salary slip {0} for {1} is a draft (net pay {2}): it is paid with the payroll run, not by this statement."
+			).format(
+				slip.name,
+				formatdate(slip.start_date, "MMM yyyy"),
+				_money(doc, slip.net_pay),
+			)
+		)
+
+	last_end = frappe.db.get_value(
+		"Salary Slip", {"employee": doc.employee, "docstatus": ("<", 2)}, "end_date", order_by="end_date desc"
+	)
+	# the month before the last one at most: older attendance predates payroll here
+	since = add_months(get_first_day(doc.relieving_date), -1)
+	if last_end and getdate(add_days(last_end, 1)) > getdate(since):
+		since = add_days(last_end, 1)
+	if getdate(since) > getdate(doc.relieving_date):
+		return
+	if not frappe.db.exists("Salary Structure Assignment", {"employee": doc.employee, "docstatus": 1}):
+		return  # not on payroll here
+	if frappe.db.get_single_value("Payroll Settings", "payroll_based_on") != "Attendance":
+		notes.append(
+			_("No salary slip covers {0} to {1}: run payroll for these days.").format(
+				formatdate(since), formatdate(doc.relieving_date)
+			)
+		)
+		return
+	worked = frappe.get_all(
+		"Attendance",
+		filters={
+			"employee": doc.employee,
+			"docstatus": 1,
+			"status": ("in", WORKED),
+			"attendance_date": ("between", [since, doc.relieving_date]),
+		},
+		pluck="attendance_date",
+		order_by="attendance_date",
+	)
+	if worked:
+		notes.append(
+			_("{0} day(s) worked from {1} to {2} are on no salary slip: run payroll for them.").format(
+				len(worked), formatdate(worked[0]), formatdate(worked[-1])
+			)
+		)
+
+
+# ---- helpers for the single-line components ----
+
+
+def _upsert_component_line(doc, table, component, amount):
+	"""Insert or update the one row of this component in the given table."""
 	for row in doc.get(table) or []:
 		if row.component == component:
 			row.amount = flt(amount)
-			if ref_type:
-				row.reference_document_type = ref_type
-			if ref_name:
-				row.reference_document = ref_name
 			return
-	doc.append(
-		table,
-		{
-			"component": component,
-			"amount": flt(amount),
-			"status": "Unsettled",
-			"reference_document_type": ref_type,
-			"reference_document": ref_name,
-		},
-	)
+	doc.append(table, {"component": component, "amount": flt(amount), "status": "Unsettled"})
 
 
 def _sync_line_status(doc):

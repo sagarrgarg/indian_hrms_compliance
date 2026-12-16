@@ -11,6 +11,13 @@ from erpnext.controllers.accounts_controller import AccountsController
 
 from indian_hrms_compliance.compat import agg
 
+# Exits where gratuity is due whatever the length of service: death, the end of a
+# fixed term, and disablement due to accident or disease (Code on Social Security,
+# 2020, s.53(1) second proviso). For the first two the exact service counts, pro
+# rata, and not rounded years (s.53(2) third proviso).
+PRO_RATA_EXITS = ("Death", "End of Contract")
+DISABLEMENT = "Disablement (Accident or Disease)"
+
 # Statutory ceiling on gratuity payable — ₹20,00,000 under the Payment of
 # Gratuity Act, Sec 4(3) (retained by the Code on Social Security, 2020).
 # Anything above this is ex-gratia (taxable) and must be paid outside the
@@ -166,22 +173,40 @@ class Gratuity(AccountsController):
 		return {"current_work_experience": current_work_experience, "amount": gratuity_amount}
 
 	def get_work_experience(self) -> float:
-		total_working_days = self.get_total_working_days()
-		rule = self.gratuity_settings
-		work_experience = total_working_days / (rule.total_working_days_per_year or 1)
+		work_experience, due = self.service_years()
+		if not due:
+			frappe.throw(
+				_("Employee: {0} have to complete minimum {1} years for gratuity").format(
+					bold(self.employee), self.gratuity_settings.minimum_year_for_gratuity
+				)
+			)
+		return work_experience or 0
 
-		if rule.method == "Round off Work Experience":
+	def service_years(self) -> tuple[float, bool]:
+		"""``(years, due)``: the service gratuity is worked on, and whether it is due.
+		On death, disablement and at the end of a fixed term the rule's minimum does
+		not apply; on death and at the end of a fixed term the exact service counts."""
+		rule = self.gratuity_settings
+		work_experience = self.get_total_working_days() / (rule.total_working_days_per_year or 1)
+		exit_type, reason = self.exit_details()
+		pro_rata = exit_type in PRO_RATA_EXITS
+
+		if rule.method == "Round off Work Experience" and not pro_rata:
 			work_experience = round(work_experience)
 		else:
 			work_experience = flt(work_experience, self.precision("current_work_experience"))
 
-		if work_experience < rule.minimum_year_for_gratuity:
-			frappe.throw(
-				_("Employee: {0} have to complete minimum {1} years for gratuity").format(
-					bold(self.employee), rule.minimum_year_for_gratuity
-				)
-			)
-		return work_experience or 0
+		due = pro_rata or reason == DISABLEMENT or work_experience >= flt(rule.minimum_year_for_gratuity)
+		return work_experience, due
+
+	def exit_details(self) -> tuple[str | None, str | None]:
+		"""Type and reason of the employee's latest approved exit."""
+		return frappe.db.get_value(
+			"Exit Request",
+			{"employee": self.employee, "status": ("in", ("Approved", "Completed"))},
+			["request_type", "reason_category"],
+			order_by="submission_date desc",
+		) or (None, None)
 
 	def get_total_working_days(self) -> float:
 		date_of_joining, relieving_date = frappe.db.get_value(
@@ -195,6 +220,12 @@ class Gratuity(AccountsController):
 			)
 
 		total_working_days = (get_datetime(relieving_date) - get_datetime(date_of_joining)).days
+
+		# In India absence and unpaid leave do not shorten service: it stays continuous
+		# unless an order under the standing orders treats the absence as a break
+		# (Code on Social Security, 2020, s.54).
+		if frappe.get_cached_value("Company", self.company, "country") == "India":
+			return total_working_days
 
 		payroll_based_on = frappe.db.get_single_value("Payroll Settings", "payroll_based_on") or "Leave"
 		if payroll_based_on == "Leave":
@@ -283,10 +314,27 @@ class Gratuity(AccountsController):
 		return flt(gratuity_amount, self.precision("amount"))
 
 	def get_total_component_amount(self) -> float:
+		"""The last drawn wage, at its full-month rate. A rule that lists no earning
+		components takes the company's Basic and Dearness Allowance: the wage
+		gratuity is worked on in India."""
 		applicable_earning_components = self.get_applicable_components()
 		salary_slip = get_last_salary_slip(self.employee)
 		if not salary_slip:
 			frappe.throw(_("No Salary Slip found for Employee: {0}").format(bold(self.employee)))
+
+		if not applicable_earning_components:
+			total_amount = basic_and_da(salary_slip)
+			if total_amount is None:
+				frappe.throw(
+					_(
+						"No Basic or Dearness Allowance found in the last salary slip of {0}. Set them in the Statutory Component Mapping of {1}, or list the earning components in Gratuity Rule {2}."
+					).format(
+						bold(self.employee),
+						bold(self.company),
+						bold(get_link_to_form("Gratuity Rule", self.gratuity_rule)),
+					)
+				)
+			return total_amount
 
 		total_amount = 0
 		component_found = False
@@ -305,17 +353,9 @@ class Gratuity(AccountsController):
 		return total_amount
 
 	def get_applicable_components(self) -> list[str]:
-		applicable_earning_components = frappe.get_all(
+		return frappe.get_all(
 			"Gratuity Applicable Component", filters={"parent": self.gratuity_rule}, pluck="salary_component"
 		)
-		if not applicable_earning_components:
-			frappe.throw(
-				_("No applicable Earning components found for Gratuity Rule: {0}").format(
-					bold(get_link_to_form("Gratuity Rule", self.gratuity_rule))
-				)
-			)
-
-		return applicable_earning_components
 
 	def get_gratuity_rule_slabs(self) -> list[dict]:
 		return frappe.get_all(
@@ -330,6 +370,17 @@ class Gratuity(AccountsController):
 
 	def _is_experience_beyond_slab(self, slab: dict, experience: float) -> bool:
 		return bool(slab.from_year < experience and (slab.to_year < experience and slab.to_year != 0))
+
+
+def basic_and_da(salary_slip) -> float | None:
+	"""Full-month Basic + Dearness Allowance on a slip, by the company's Statutory
+	Component Mapping or, without one, by component name. None when the slip has neither."""
+	from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
+		get_mapping_for_company,
+	)
+	from indian_hrms_compliance.overrides.salary_structure_validator import _slip_pf_wage
+
+	return _slip_pf_wage(salary_slip, get_mapping_for_company(salary_slip.company))
 
 
 def get_last_salary_slip(employee: str) -> dict | None:

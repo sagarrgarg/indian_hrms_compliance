@@ -53,7 +53,7 @@ indian_hrms_compliance.patches.v15_0.scope_hr_docs_to_company #2026-05-29
 indian_hrms_compliance.patches.v15_0.seed_hr_settings_defaults #2026-05-29
 indian_hrms_compliance.patches.v15_0.setup_resignation_request_workflow #2026-05-30
 indian_hrms_compliance.patches.v15_0.add_no_dues_to_employee_separation #2026-05-30
-indian_hrms_compliance.patches.v15_0.add_phase4_fields_to_fnf #2026-05-30
+indian_hrms_compliance.patches.v15_0.add_phase4_fields_to_fnf #2026-12-17
 indian_hrms_compliance.patches.v15_0.add_exit_letter_types #2026-05-30
 indian_hrms_compliance.patches.v15_0.seed_exit_settlement_defaults #2026-05-30
 indian_hrms_compliance.patches.v15_0.enhance_employee_grievance #2026-05-30
@@ -142,3 +142,4 @@ indian_hrms_compliance.patches.v15_0.add_default_hr_role_permissions #2026-12-16
 indian_hrms_compliance.patches.v15_0.migrate_exit_request_status #2026-12-17
 indian_hrms_compliance.patches.v15_0.remove_retired_workspaces #2026-12-16
 indian_hrms_compliance.patches.v15_0.migrate_hr_settings_alert_role_and_lost_defaults #2026-12-17
+indian_hrms_compliance.patches.v15_0.drop_blank_fnf_lines

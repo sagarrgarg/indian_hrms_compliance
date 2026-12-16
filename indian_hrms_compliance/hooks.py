@@ -402,6 +402,7 @@ doc_events = {
 		"after_insert": "indian_hrms_compliance.hr.doctype.exit_request.exit_request.sync_settlement",
 		"before_submit": "indian_hrms_compliance.hr.doctype.exit_request.exit_request.sync_settlement",
 		"on_submit": [
+			"indian_hrms_compliance.overrides.full_and_final_extension.withdraw_pending_recoveries",
 			"indian_hrms_compliance.overrides.full_and_final_extension.auto_generate_exit_letters_on_submit",
 			"indian_hrms_compliance.hr.doctype.exit_request.exit_request.sync_settlement",
 		],

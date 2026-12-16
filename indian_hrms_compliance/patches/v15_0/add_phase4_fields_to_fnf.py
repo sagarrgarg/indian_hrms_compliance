@@ -1,7 +1,6 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
-import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
 
@@ -14,14 +13,28 @@ def get_phase4_fnf_fields():
 	return {
 		"Full and Final Statement": [
 			{
+				"fieldname": "settlement_notes",
+				"fieldtype": "Small Text",
+				"label": "Needs Attention",
+				"insert_after": "amended_from",
+				"read_only": 1,
+				"hidden": 1,
+				"no_copy": 1,
+				"print_hide": 1,
+				"description": (
+					"What the statement could not settle by itself, refreshed on every save. "
+					"Shown at the top of the form."
+				),
+			},
+			{
 				"fieldname": "phase4_notice_section",
 				"fieldtype": "Section Break",
 				"label": "Notice Period & TDS",
 				"insert_after": "total_receivable_amount",
 				"collapsible": 0,
 				"description": (
-					"Auto-computed from the linked Exit Request and Employee's "
-					"last Salary Slip. Recompute via the 'Recompute Notice + TDS' button."
+					"Worked out from the linked Exit Request and the employee's last "
+					"Salary Slip on every save."
 				),
 			},
 			{
@@ -68,7 +81,7 @@ def get_phase4_fnf_fields():
 				"insert_after": "column_break_phase4_a",
 				"read_only": 1,
 				"description": (
-					"From last Salary Slip basic ÷ days-in-month divisor. The basis "
+					"Full-month rate on the last Salary Slip ÷ days-in-month divisor. The basis "
 					"(Basic / Basic+DA / Gross) and divisor are read from HR Settings."
 				),
 			},
@@ -100,9 +113,10 @@ def get_phase4_fnf_fields():
 				"insert_after": "negotiated_waiver_amount",
 				"read_only": 1,
 				"description": (
-					"Computed = projected annual tax − YTD TDS already deducted. "
-					"Added to Receivables. Requires an active Income Tax Slab for the "
-					"Employee's Payroll Period."
+					"The tax the taxable lines add to the year's tax, on the employee's own "
+					"Income Tax Slab, less any tax the salary slips took beyond the salary's "
+					"own. Added to Receivables. Gratuity, leave encashment and expense "
+					"claims are not taxed here."
 				),
 			},
 		],

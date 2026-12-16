@@ -475,6 +475,14 @@ def _actions(scope):
 		where({"docstatus": 0}),
 		age_field="transaction_date",
 	)
+	_names_action(
+		actions,
+		_("Advances still with people who left"),
+		"Employee Advance",
+		_advances_with_leavers(scope),
+		tone="red",
+		hint=_("Recover them through the full and final statement."),
+	)
 
 	# conduct
 	add(
@@ -559,6 +567,31 @@ def _left_without_settlement(scope):
 		)
 	)
 	return left - settled
+
+
+def _advances_with_leavers(scope):
+	"""Advances with money outstanding whose holder has left: nothing recovers them
+	once the last salary is paid, unless a full and final statement does."""
+	advances = frappe.get_all(
+		"Employee Advance",
+		filters=_where(
+			scope,
+			{"docstatus": 1, "status": ("in", ("Paid", "Partially Paid", "Partly Claimed and Returned"))},
+		),
+		fields=["name", "employee", "paid_amount", "claimed_amount", "return_amount"],
+	)
+	holders = {row.employee for row in advances}
+	if not holders:
+		return set()
+	left = set(
+		frappe.get_all("Employee", filters={"status": "Left", "name": ("in", list(holders))}, pluck="name")
+	)
+	return {
+		row.name
+		for row in advances
+		if row.employee in left
+		and flt(row.paid_amount) - flt(row.claimed_amount) - flt(row.return_amount) > 0
+	}
 
 
 # -------------------------------------------------------------------------------- sections

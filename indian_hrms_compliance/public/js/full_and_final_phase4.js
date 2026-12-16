@@ -6,6 +6,12 @@
 // and TDS lines are recomputed on every save.
 frappe.ui.form.on("Full and Final Statement", {
 	refresh(frm) {
+		// what the statement could not settle by itself, one point per line
+		const points = (frm.doc.settlement_notes || "").split("\n").filter(Boolean);
+		if (points.length && frm.doc.docstatus === 0) {
+			const list = points.map((point) => `<li>${frappe.utils.escape_html(point)}</li>`).join("");
+			frm.set_intro(`<b>${__("Needs attention before paying")}</b><ul class="mb-0">${list}</ul>`, "orange");
+		}
 		if (frm.is_new()) return;
 
 		if (frm.doc.docstatus === 0) {

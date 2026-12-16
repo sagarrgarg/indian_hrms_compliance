@@ -145,7 +145,7 @@
    "in_standard_filter": 1,
    "label": "Reason",
    "mandatory_depends_on": "eval:['Resignation', 'Termination'].includes(doc.request_type)",
-   "options": "\nBetter Opportunity\nHigher Studies\nRelocation\nPersonal / Family\nHealth\nWork-Life Balance\nCompensation\nManager / Team Issues\nPerformance (Termination)\nMisconduct (Termination)\nRedundancy (Termination)\nRetirement\nEnd of Contract\nAbsconding\nDeath\nOther"
+   "options": "\nBetter Opportunity\nHigher Studies\nRelocation\nPersonal / Family\nHealth\nDisablement (Accident or Disease)\nWork-Life Balance\nCompensation\nManager / Team Issues\nPerformance (Termination)\nMisconduct (Termination)\nRedundancy (Termination)\nRetirement\nEnd of Contract\nAbsconding\nDeath\nOther"
   },
   {
    "fieldname": "column_break_reason",
@@ -296,7 +296,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-17 09:00:00.000000",
+ "modified": "2026-12-17 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Exit Request",
