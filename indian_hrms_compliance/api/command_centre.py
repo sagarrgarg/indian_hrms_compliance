@@ -39,6 +39,8 @@ CACHE_SECONDS = 600
 OPEN_FILING = ("Pending", "In Progress")
 # An approval left this long turns red.
 STALE_DAYS = 7
+# An advance with money still out. Every other status is unpaid, or claimed and returned in full.
+ADVANCE_HELD = ("Paid", "Partially Paid")
 # Wages are due within two working days of an exit; exits older than this are history.
 EXIT_LOOKBACK_DAYS = 180
 NOBODY = ["__none__"]
@@ -410,8 +412,12 @@ def _actions(scope):
 		_("Draft salary slips"),
 		"Salary Slip",
 		where({"docstatus": 0}),
-		age_field="start_date",
-		hint=_("Salary is not paid, and PF, ESI and tax are not counted, until the slips are submitted."),
+		# wages of a month are due by the 7th of the next (Code on Wages, 2019, s.17)
+		age_field="end_date",
+		hint=_(
+			"Wages are due by the 7th of the next month. Salary is not paid, and PF, ESI and tax "
+			"are not counted, until the slips are submitted."
+		),
 	)
 
 	# confirmation, contract, retirement
@@ -576,7 +582,7 @@ def _advances_with_leavers(scope):
 		"Employee Advance",
 		filters=_where(
 			scope,
-			{"docstatus": 1, "status": ("in", ("Paid", "Partially Paid", "Partly Claimed and Returned"))},
+			{"docstatus": 1, "status": ("in", ADVANCE_HELD)},
 		),
 		fields=["name", "employee", "paid_amount", "claimed_amount", "return_amount"],
 	)
@@ -860,7 +866,7 @@ def _today(scope):
 def _expenses(scope):
 	where = partial(_where, scope)
 	month = [scope.month_start, scope.month_end]
-	with_employees = where({"docstatus": 1, "status": ("in", ("Paid", "Partly Claimed and Returned"))})
+	with_employees = where({"docstatus": 1, "status": ("in", ADVANCE_HELD)})
 	advances = frappe.get_all(
 		"Employee Advance",
 		filters=with_employees,
