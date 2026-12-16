@@ -25,6 +25,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import getdate, today
+from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 
 STATE_DATE_FIELD_MAP = {
@@ -34,16 +35,6 @@ STATE_DATE_FIELD_MAP = {
 	"Outcome Decided": "outcome_decided_on",
 	"Closed": "closed_on",
 }
-
-
-def _hr_setting(field, default=None):
-	"""Safe HR Settings read — returns default if the field doesn't exist
-	yet. Mirrors the pattern used by overrides/full_and_final_extension."""
-	meta = frappe.get_meta("HR Settings")
-	if not meta.get_field(field):
-		return default
-	val = frappe.db.get_single_value("HR Settings", field)
-	return default if val in (None, "") else val
 
 
 class DisciplinaryAction(Document):

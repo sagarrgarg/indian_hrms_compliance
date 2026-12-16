@@ -27,7 +27,6 @@ DEFAULTS = {
 	"compliance_calendar_upcoming_days": 7,
 	"compliance_calendar_escalation_days_after_due": 3,
 	"send_compliance_calendar_daily_digest": 1,
-	"compliance_calendar_digest_recipients_role": "HR Manager",
 	"auto_link_filings_to_calendar": 1,
 }
 

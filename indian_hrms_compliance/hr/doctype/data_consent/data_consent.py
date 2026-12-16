@@ -12,15 +12,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import add_days, getdate, today
-
-
-def _hr_setting(field, default=None):
-	"""Safe HR Settings read — returns default if field doesn't exist."""
-	meta = frappe.get_meta("HR Settings")
-	if not meta.get_field(field):
-		return default
-	val = frappe.db.get_single_value("HR Settings", field)
-	return default if val in (None, "") else val
+from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 
 class DataConsent(Document):

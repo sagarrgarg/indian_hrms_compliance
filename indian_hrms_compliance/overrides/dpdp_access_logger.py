@@ -24,6 +24,7 @@ silently no-op.
 
 import frappe
 from frappe.utils import now_datetime
+from indian_hrms_compliance.utils.settings import hr_setting
 
 
 # Registry of sensitive fields per doctype. Keep ordered by sensitivity
@@ -68,13 +69,9 @@ SENSITIVE_FIELDS_BY_DOCTYPE = {
 
 
 def _hr_setting(field, default=None):
-	"""Safe HR Settings read — returns default if field doesn't exist."""
+	"""An access log must never break the read it records."""
 	try:
-		meta = frappe.get_meta("HR Settings")
-		if not meta.get_field(field):
-			return default
-		val = frappe.db.get_single_value("HR Settings", field)
-		return default if val in (None, "") else val
+		return hr_setting(field, default)
 	except Exception:
 		return default
 

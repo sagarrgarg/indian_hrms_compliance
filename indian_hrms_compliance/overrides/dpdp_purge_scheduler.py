@@ -28,6 +28,7 @@ import os
 
 import frappe
 from frappe.utils import add_days, get_files_path, getdate, today
+from indian_hrms_compliance.utils.settings import hr_setting
 
 
 # Fields that are SAFE to anonymise — never touched unless explicitly
@@ -53,13 +54,9 @@ ANONYMIZE_DEFAULT_FIELDS = {
 
 
 def _hr_setting(field, default=None):
-	"""Safe HR Settings read — returns default if field doesn't exist."""
+	"""A setting that cannot be read must not stop the purge."""
 	try:
-		meta = frappe.get_meta("HR Settings")
-		if not meta.get_field(field):
-			return default
-		val = frappe.db.get_single_value("HR Settings", field)
-		return default if val in (None, "") else val
+		return hr_setting(field, default)
 	except Exception:
 		return default
 

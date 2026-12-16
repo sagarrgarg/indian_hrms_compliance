@@ -34,24 +34,6 @@ from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_com
 from indian_hrms_compliance.overrides._state_resolver import resolve_employee_state
 
 
-HR_SETTINGS_DEFAULTS = {
-}
-
-
-def _hr_setting(field, default=None):
-	meta = frappe.get_meta("HR Settings")
-	if not meta.get_field(field):
-		if default is not None:
-			return default
-		return HR_SETTINGS_DEFAULTS.get(field)
-	val = frappe.db.get_single_value("HR Settings", field)
-	if val in (None, ""):
-		if default is not None:
-			return default
-		return HR_SETTINGS_DEFAULTS.get(field)
-	return val
-
-
 # ---------------------------------------------------------------------------
 # Salary Slip aggregation
 # ---------------------------------------------------------------------------

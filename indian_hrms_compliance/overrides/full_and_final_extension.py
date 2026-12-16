@@ -13,20 +13,11 @@ Wired in hooks.py under doc_events["Full and Final Statement"].
 import frappe
 from frappe import _
 from frappe.utils import flt, getdate
+from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 NOTICE_RECOVERY_COMPONENT = "Notice Period Shortfall"
 PAY_IN_LIEU_COMPONENT = "Pay in Lieu of Notice"
 TDS_COMPONENT = "TDS on Final Settlement"
-
-
-def _hr_setting(field, default=None):
-	"""Safe HR Settings read — returns default if the field doesn't exist
-	yet. Lets Stage 4 ship cleanly before Stage 7 wires the toggles."""
-	meta = frappe.get_meta("HR Settings")
-	if not meta.get_field(field):
-		return default
-	val = frappe.db.get_single_value("HR Settings", field)
-	return default if val in (None, "") else val
 
 
 def link_exit_request(doc, method=None):

@@ -59,26 +59,6 @@ from indian_hrms_compliance.payroll.doctype.tds_return_form_24q.tds_return_form_
 FIELD_SEP = "^"
 LINE_SEP = "\n"
 
-# Filing window default (days after quarter end) — used by the scheduler.
-HR_SETTINGS_DEFAULTS = {
-}
-
-
-def _hr_setting(field, default=None):
-	"""Safe HR Settings read — returns default if the field doesn't exist
-	yet (e.g., before the patches that add the fields have run)."""
-	meta = frappe.get_meta("HR Settings")
-	if not meta.get_field(field):
-		if default is not None:
-			return default
-		return HR_SETTINGS_DEFAULTS.get(field)
-	val = frappe.db.get_single_value("HR Settings", field)
-	if val in (None, ""):
-		if default is not None:
-			return default
-		return HR_SETTINGS_DEFAULTS.get(field)
-	return val
-
 
 # ---------------------------------------------------------------------------
 # Salary Slip + employee aggregations

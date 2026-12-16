@@ -15,7 +15,6 @@ DEFAULTS = {
 	"enable_org_integrity_check": 1,
 	"org_integrity_stranded_sla_days": 3,
 	"org_integrity_overdue_sla_days": 7,
-	"org_integrity_escalation_role": "HR Manager",
 }
 
 

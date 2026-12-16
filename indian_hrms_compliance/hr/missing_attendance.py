@@ -15,6 +15,7 @@ from frappe import _
 from frappe.utils import add_days, escape_html, formatdate, getdate, today
 
 from indian_hrms_compliance.hr.day_counts import get_employee_holidays, is_employed_on
+from indian_hrms_compliance.utils.settings import hr_alerts_role
 
 
 def send_missing_attendance_alerts(on_date=None):
@@ -39,8 +40,8 @@ def send_missing_attendance_alerts(on_date=None):
 		notify_employees(missing)
 	if settings.notify_reporting_manager:
 		notify_reporting_managers(missing, start, end)
-	if settings.digest_role:
-		send_company_digests(missing, start, end, settings.digest_role)
+	if settings.notify_hr:
+		send_company_digests(missing, start, end, hr_alerts_role())
 
 
 def get_settings():
@@ -53,7 +54,8 @@ def get_settings():
 			"mode": values.get("missing_attendance_alerts"),
 			"notify_employee": frappe.utils.cint(values.get("missing_attendance_notify_employee")),
 			"notify_reporting_manager": frappe.utils.cint(values.get("missing_attendance_notify_reporting_manager")),
-			"digest_role": values.get("missing_attendance_digest_role"),
+			# no row yet (code ahead of its migrate) means the default: on
+			"notify_hr": frappe.utils.cint(values.get("missing_attendance_notify_hr", 1)),
 		}
 	)
 

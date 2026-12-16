@@ -28,6 +28,9 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import add_to_date, getdate, now_datetime, today
 
+from indian_hrms_compliance.utils.settings import hr_alerts_role
+from indian_hrms_compliance.utils.settings import hr_setting as _setting
+
 DOCTYPE = "Org Integrity Finding"
 
 # check_type -> severity. Kept here so the map is one place, not sprinkled.
@@ -48,18 +51,8 @@ class OrgIntegrityFinding(Document):
 	pass
 
 
-# --------------------------------------------------------------------------- #
-# Config (HR Settings) — read defensively; a Single's field may not exist yet.
-# --------------------------------------------------------------------------- #
-def _setting(fieldname: str, default):
-	if not frappe.get_meta("HR Settings").has_field(fieldname):
-		return default
-	val = frappe.db.get_single_value("HR Settings", fieldname)
-	return default if val in (None, "") else val
-
-
 def _escalation_role() -> str:
-	return _setting("org_integrity_escalation_role", "HR Manager") or "HR Manager"
+	return hr_alerts_role()
 
 
 # --------------------------------------------------------------------------- #

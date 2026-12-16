@@ -14,14 +14,7 @@ Consumed by:
 
 import frappe
 from frappe import _
-
-
-def _hr_setting(field, default=None):
-	meta = frappe.get_meta("HR Settings")
-	if not meta.get_field(field):
-		return default
-	val = frappe.db.get_single_value("HR Settings", field)
-	return default if val in (None, "") else val
+from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 
 def _worker_count(company):

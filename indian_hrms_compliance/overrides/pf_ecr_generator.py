@@ -65,6 +65,7 @@ from frappe.utils import (
 from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
 	get_mapping_for_company,
 )
+from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 
 # Pension (EPS) contributions stop once a member turns 58.
@@ -81,17 +82,16 @@ PF_WAGE_CEILINGS = (
 # Administrative charge for a month in which no member contributed.
 PF_ADMIN_MIN_NO_MEMBER = 75
 
-# Defaults mirror the verified 2026 PF rates (matches
-# overrides/salary_structure_validator.HR_SETTINGS_DEFAULTS).
-HR_SETTINGS_DEFAULTS = {
-	"pf_employee_rate_pct": 12.0,
-	"pf_employer_rate_pct": 12.0,
-	"pf_eps_rate_pct": 8.33,
-	"pf_edli_rate_pct": 0.50,
-	"pf_admin_charges_pct": 0.50,
-	"pf_admin_charges_min": 500,
-	"pf_ecr_exclude_employees_with_no_uan": 1,
-}
+# The PF rates and filing switches the ECR reads from HR Settings.
+PF_SETTINGS = (
+	"pf_employee_rate_pct",
+	"pf_employer_rate_pct",
+	"pf_eps_rate_pct",
+	"pf_edli_rate_pct",
+	"pf_admin_charges_pct",
+	"pf_admin_charges_min",
+	"pf_ecr_exclude_employees_with_no_uan",
+)
 
 # EPFO ECR field separator — pipe wrapped in '#~#' per spec.
 ECR_FIELD_SEP = "#~#"
@@ -100,30 +100,9 @@ ECR_FIELD_SEP = "#~#"
 ECR_LINE_SEP = "\n"
 
 
-# ---------------------------------------------------------------------------
-# HR Settings safe helper (mirrors validator pattern)
-# ---------------------------------------------------------------------------
-
-
-def _hr_setting(field, default=None):
-	"""Safe HR Settings read — returns default if the field doesn't exist
-	yet (e.g., before the patches that add the fields have run)."""
-	meta = frappe.get_meta("HR Settings")
-	if not meta.get_field(field):
-		if default is not None:
-			return default
-		return HR_SETTINGS_DEFAULTS.get(field)
-	val = frappe.db.get_single_value("HR Settings", field)
-	if val in (None, ""):
-		if default is not None:
-			return default
-		return HR_SETTINGS_DEFAULTS.get(field)
-	return val
-
-
 def pf_settings():
 	"""PF rates and filing switches from HR Settings, as one dict."""
-	return {k: _hr_setting(k) for k in HR_SETTINGS_DEFAULTS}
+	return {k: _hr_setting(k) for k in PF_SETTINGS}
 
 
 # ---------------------------------------------------------------------------

@@ -17,7 +17,6 @@ DPDP_HR_SETTINGS_DEFAULTS = {
 	"dpdp_enable_access_logging": 1,
 	"dpdp_access_log_throttle_seconds": 3600,
 	"dpdp_purge_max_per_run": 50,
-	"dpdp_breach_notification_recipients_role": "HR Manager",
 }
 
 

@@ -134,6 +134,7 @@ jinja = {
 # before_install = "indian_hrms_compliance.install.before_install"
 after_install = "indian_hrms_compliance.install.after_install"
 after_migrate = [
+	"indian_hrms_compliance.utils.settings.seed_missing_defaults",
 	"indian_hrms_compliance.setup.sync_custom_fields",
 	"indian_hrms_compliance.setup.sync_india_compliance_fields",
 	"indian_hrms_compliance.setup.seed_letter_templates",

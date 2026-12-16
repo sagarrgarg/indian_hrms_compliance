@@ -40,28 +40,9 @@ from frappe.utils import (
 from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
 	get_mapping_for_company,
 )
+from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
-HR_SETTINGS_DEFAULTS = {
-	"esi_wage_ceiling": 21000,
-	"esi_wage_ceiling_disabled": 25000,
-	"esi_employee_rate_pct": 0.75,
-	"esi_employer_rate_pct": 3.25,
-}
-
-
-def _hr_setting(field, default=None):
-	"""Safe HR Settings read — mirrors the validator pattern."""
-	meta = frappe.get_meta("HR Settings")
-	if not meta.get_field(field):
-		if default is not None:
-			return default
-		return HR_SETTINGS_DEFAULTS.get(field)
-	val = frappe.db.get_single_value("HR Settings", field)
-	if val in (None, ""):
-		if default is not None:
-			return default
-		return HR_SETTINGS_DEFAULTS.get(field)
-	return val
+ESI_SETTINGS = ("esi_wage_ceiling", "esi_wage_ceiling_disabled", "esi_employee_rate_pct", "esi_employer_rate_pct")
 
 
 # ---------------------------------------------------------------------------
@@ -84,7 +65,7 @@ def _esi_contribution_period(wage_month):
 
 
 def esi_settings():
-	return {k: _hr_setting(k) for k in HR_SETTINGS_DEFAULTS}
+	return {k: _hr_setting(k) for k in ESI_SETTINGS}
 
 
 def round_up(amount):

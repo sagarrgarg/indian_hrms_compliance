@@ -318,10 +318,10 @@ def send_overdue_policy_ack_reminders():
 	# (b) Digest email to HR — gated by HR Settings
 	if not int(frappe.db.get_single_value("HR Settings", "send_overdue_policy_hr_digest") or 0):
 		return
-	recipients_role = (
-		frappe.db.get_single_value("HR Settings", "policy_overdue_recipients_role") or "HR Manager"
-	)
 	from indian_hrms_compliance.hr.utils import get_users_with_roles
+	from indian_hrms_compliance.utils.settings import hr_alerts_role
+
+	recipients_role = hr_alerts_role()
 
 	hr_users = get_users_with_roles(recipients_role)
 

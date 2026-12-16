@@ -11,7 +11,6 @@ FIELDS = {
 		"create_payment_entry_on_approval",
 		"missing_attendance_notify_employee",
 		"missing_attendance_notify_reporting_manager",
-		"missing_attendance_digest_role",
 	),
 	"Payroll Settings": ("arrear_payout_validity",),
 }

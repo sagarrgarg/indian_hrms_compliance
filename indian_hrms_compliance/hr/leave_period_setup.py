@@ -16,14 +16,7 @@ Wired in hooks.py:
 
 import frappe
 from frappe.utils import cint, getdate
-
-
-def _hr_setting(field, default=None):
-	"""Defensive HR Settings read — never raises if the field isn't there yet."""
-	if not frappe.get_meta("HR Settings").has_field(field):
-		return default
-	val = frappe.db.get_single_value("HR Settings", field)
-	return default if val is None else val
+from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 
 def ensure_leave_period_for_fiscal_year(fiscal_year):

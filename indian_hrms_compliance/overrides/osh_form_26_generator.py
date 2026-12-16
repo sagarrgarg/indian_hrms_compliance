@@ -22,14 +22,7 @@ from frappe import _
 from frappe.utils import now_datetime
 from frappe.utils.file_manager import save_file
 from frappe.utils.pdf import get_pdf
-
-
-def _hr_setting(field, default=None):
-	meta = frappe.get_meta("HR Settings")
-	if not meta.get_field(field):
-		return default
-	val = frappe.db.get_single_value("HR Settings", field)
-	return default if val in (None, "") else val
+from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 
 def _compute_avg_daily_workers(company, fy_name):

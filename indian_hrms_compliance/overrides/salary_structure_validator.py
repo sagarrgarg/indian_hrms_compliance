@@ -40,46 +40,7 @@ from indian_hrms_compliance.hr.doctype.minimum_wage_notification.minimum_wage_no
 from indian_hrms_compliance.hr.doctype.salary_structure_validation_log.salary_structure_validation_log import (
 	record_issue,
 )
-
-
-# Defaults mirror the verified 2026 statutory facts from Phase 6A brief.
-HR_SETTINGS_DEFAULTS = {
-	"wage_code_enforcement": "HARD",
-	"wage_code_basic_da_min_pct": 50.0,
-	"pf_employee_rate_pct": 12.0,
-	"pf_employer_rate_pct": 12.0,
-	"pf_eps_rate_pct": 8.33,
-	"pf_edli_rate_pct": 0.50,
-	"pf_admin_charges_pct": 0.50,
-	"pf_admin_charges_min": 500,
-	"pf_minimum_headcount_for_applicability": 20,
-	"esi_wage_ceiling": 21000,
-	"esi_wage_ceiling_disabled": 25000,
-	"esi_employee_rate_pct": 0.75,
-	"esi_employer_rate_pct": 3.25,
-	"pan_mandatory_annual_income": 700000,
-	"enforce_minimum_wage_validation": 1,
-	"dpdp_aadhaar_consent_required": 1,
-	"dpdp_data_retention_years": 8,
-}
-
-
-def _hr_setting(field, default=None):
-	"""Safe HR Settings read — returns default if the field doesn't exist
-	yet. Same pattern as overrides/full_and_final_extension and
-	overrides/grievance_workflow. Falls back to HR_SETTINGS_DEFAULTS when
-	the field is missing AND no default is passed."""
-	meta = frappe.get_meta("HR Settings")
-	if not meta.get_field(field):
-		if default is not None:
-			return default
-		return HR_SETTINGS_DEFAULTS.get(field)
-	val = frappe.db.get_single_value("HR Settings", field)
-	if val in (None, ""):
-		if default is not None:
-			return default
-		return HR_SETTINGS_DEFAULTS.get(field)
-	return val
+from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 
 # ---------------------------------------------------------------------------

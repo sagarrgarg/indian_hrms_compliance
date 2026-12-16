@@ -12,13 +12,8 @@ COMPLIANCE_DEFAULTS = {
 	"grievance_sla_days_low": 30,
 	# Grievance Digest
 	"send_overdue_grievance_hr_digest": 1,
-	"grievance_overdue_recipients_role": "HR Manager",
 	# POSH
-	"posh_statutory_sla_days": 90,
-	"posh_ic_alert_role": "HR Manager",
-	"posh_annual_report_alert_days": 30,
 	# Disciplinary
-	"default_disciplinary_inquiry_days": 30,
 	"auto_trigger_resignation_on_termination_outcome": 1,
 	"auto_trigger_warning_letter": 1,
 	"auto_trigger_salary_withholding_on_suspension": 1,

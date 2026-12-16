@@ -9,15 +9,7 @@ Wired into Employee.validate (additive) in hooks.py.
 import frappe
 from frappe import _
 from frappe.utils import date_diff, getdate, today
-
-
-def _hr_setting(field, default=None):
-	"""Safe HR Settings reader — tolerant of missing fields."""
-	meta = frappe.get_meta("HR Settings")
-	if not meta.get_field(field):
-		return default
-	val = frappe.db.get_single_value("HR Settings", field)
-	return default if val in (None, "") else val
+from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 
 def validate_uan_aadhaar_linking(doc, method=None):

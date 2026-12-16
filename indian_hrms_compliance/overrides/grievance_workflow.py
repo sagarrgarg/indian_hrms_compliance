@@ -18,6 +18,8 @@ from collections import defaultdict
 import frappe
 from frappe import _
 from frappe.utils import add_days, getdate, today
+from indian_hrms_compliance.utils.settings import hr_alerts_role
+from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 
 GRIEVANCE_WORKFLOW = "Grievance Resolution"
@@ -235,7 +237,7 @@ def send_overdue_grievance_reminders():
 	# (b) HR digest email (gated by HR Settings — same pattern as Phase 3/4).
 	if not int(_hr_setting("send_overdue_grievance_hr_digest", 1) or 0):
 		return
-	recipients_role = _hr_setting("grievance_overdue_recipients_role", "HR Manager") or "HR Manager"
+	recipients_role = hr_alerts_role()
 	from indian_hrms_compliance.hr.utils import get_users_with_roles
 
 	hr_users = get_users_with_roles(recipients_role)
@@ -347,16 +349,7 @@ def setup_grievance_workflow():
 	).insert(ignore_permissions=True)
 
 
-# ---- helpers (mirrors of Phase 4 _hr_setting / _safe_pwa_notification) ----
-
-
-def _hr_setting(field, default=None):
-	"""Safe HR Settings read — returns default if the field doesn't exist."""
-	meta = frappe.get_meta("HR Settings")
-	if not meta.get_field(field):
-		return default
-	val = frappe.db.get_single_value("HR Settings", field)
-	return default if val in (None, "") else val
+# ---- helpers ----
 
 
 def _safe_pwa_notification(to_user, message, ref_type, ref_name):

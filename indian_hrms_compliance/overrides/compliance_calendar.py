@@ -47,15 +47,8 @@ from frappe.utils import (
 	now,
 	today,
 )
-
-HR_SETTINGS_DEFAULTS = {
-	"compliance_calendar_upcoming_days": 7,
-	"compliance_calendar_escalation_days_after_due": 3,
-	"send_compliance_calendar_daily_digest": 1,
-	"compliance_calendar_digest_recipients_role": "HR Manager",
-	"auto_link_filings_to_calendar": 1,
-}
-
+from indian_hrms_compliance.utils.settings import hr_alerts_role
+from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 # Maps Compliance Filing.return_type -> (filing doctype, period field
 # name) on the underlying filing doctype. The period field is the
@@ -99,26 +92,6 @@ BACKFILL_DAYS = 30
 SUPPLEMENTARY_LOOKBACK_MONTHS = 12
 OPEN_STATUSES = ("Pending", "In Progress")
 FILED_STATUSES = ("Filed", "Late Filed")
-
-
-# ---------------------------------------------------------------------------
-# HR Settings safe helper
-# ---------------------------------------------------------------------------
-
-
-def _hr_setting(field, default=None):
-	"""Returns default if the field doesn't exist (patches not yet run)."""
-	meta = frappe.get_meta("HR Settings")
-	if not meta.get_field(field):
-		if default is not None:
-			return default
-		return HR_SETTINGS_DEFAULTS.get(field)
-	val = frappe.db.get_single_value("HR Settings", field)
-	if val in (None, ""):
-		if default is not None:
-			return default
-		return HR_SETTINGS_DEFAULTS.get(field)
-	return val
 
 
 # ---------------------------------------------------------------------------
@@ -1538,7 +1511,7 @@ def send_compliance_calendar_reminders():
 
 
 def _hr_role_users():
-	role = _hr_setting("compliance_calendar_digest_recipients_role", "HR Manager") or "HR Manager"
+	role = hr_alerts_role()
 	users = frappe.get_all("Has Role", filters={"role": role, "parenttype": "User"}, pluck="parent", distinct=True)
 	enabled = set(frappe.get_all("User", filters={"enabled": 1, "name": ("in", users or [""])}, pluck="name"))
 	return [u for u in users if u in enabled and u not in ("Administrator", "Guest")]

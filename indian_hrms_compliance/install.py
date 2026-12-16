@@ -4,6 +4,7 @@ import frappe
 from indian_hrms_compliance import compat
 from indian_hrms_compliance.setup import after_install as setup
 from indian_hrms_compliance.setup import sync_india_compliance_fields
+from indian_hrms_compliance.utils.settings import seed_missing_defaults
 
 APP = "indian_hrms_compliance"
 
@@ -23,6 +24,7 @@ def after_install():
 		print("Setting up Frappe HR...")
 		setup()
 		run_setup_patches()
+		seed_missing_defaults()
 		sync_india_compliance_fields()
 		compat.hide_half_day_holidays()
 		compat.prune_missing_workspace_links()

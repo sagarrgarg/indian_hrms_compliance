@@ -966,10 +966,10 @@ def send_overdue_task_reminders():
 	# (b) HR digest email grouped by Company + KRA — gated by HR Settings
 	if not int(frappe.db.get_single_value("HR Settings", "send_overdue_task_hr_digest") or 0):
 		return
-	recipients_role = (
-		frappe.db.get_single_value("HR Settings", "task_overdue_recipients_role") or "HR Manager"
-	)
 	from indian_hrms_compliance.hr.utils import get_users_with_roles
+	from indian_hrms_compliance.utils.settings import hr_alerts_role
+
+	recipients_role = hr_alerts_role()
 
 	hr_users = get_users_with_roles(recipients_role)
 	if not hr_users:

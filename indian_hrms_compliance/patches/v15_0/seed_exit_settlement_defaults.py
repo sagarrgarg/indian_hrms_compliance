@@ -12,7 +12,6 @@ EXIT_SETTLEMENT_DEFAULTS = {
 	"auto_create_leave_encashment_on_fnf": 1,
 	"compute_tds_on_fnf": 1,
 	"auto_generate_exit_letters_on_fnf_submit": 0,
-	"form_16_issuance_deadline_alert_days": 15,
 	# Letter Head + Signatory Designation left empty by default — HR fills.
 }
 

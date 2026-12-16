@@ -22,6 +22,7 @@
   "column_break_hyec",
   "sender",
   "sender_email",
+  "hr_alerts_role",
   "leave_and_expense_claim_settings",
   "send_leave_notification",
   "leave_approval_notification_template",
@@ -62,7 +63,7 @@
   "missing_attendance_notify_employee",
   "missing_attendance_notify_reporting_manager",
   "missing_attendance_column_break",
-  "missing_attendance_digest_role",
+  "missing_attendance_notify_hr",
   "overtime_section",
   "ot_lunch_break_minutes",
   "ot_daily_threshold_hours",
@@ -80,7 +81,6 @@
   "column_break_perf_1",
   "show_overdue_task_popup_on_login",
   "send_overdue_task_hr_digest",
-  "task_overdue_recipients_role",
   "task_compliance_thresholds_section",
   "task_compliance_warning_threshold_pct",
   "column_break_perf_2",
@@ -91,7 +91,6 @@
   "enable_org_integrity_check",
   "org_integrity_stranded_sla_days",
   "org_integrity_overdue_sla_days",
-  "org_integrity_escalation_role",
   "policies_tab",
   "policy_acknowledgement_section",
   "default_policy_ack_due_days",
@@ -99,7 +98,6 @@
   "notify_employee_policy_email",
   "column_break_pol_1",
   "send_overdue_policy_hr_digest",
-  "policy_overdue_recipients_role",
   "probation_tab",
   "probation_defaults_section",
   "default_probation_period_days",
@@ -118,12 +116,7 @@
   "auto_create_leave_encashment_on_fnf",
   "column_break_exit_2",
   "compute_tds_on_fnf",
-  "exit_letters_section",
   "auto_generate_exit_letters_on_fnf_submit",
-  "default_exit_letter_letterhead",
-  "column_break_exit_3",
-  "form_16_default_signatory_designation",
-  "form_16_issuance_deadline_alert_days",
   "compliance_tab",
   "grievance_sla_section",
   "grievance_sla_days_critical",
@@ -131,16 +124,9 @@
   "column_break_grievance_1",
   "grievance_sla_days_medium",
   "grievance_sla_days_low",
-  "grievance_digest_section",
+  "column_break_grievance_2",
   "send_overdue_grievance_hr_digest",
-  "grievance_overdue_recipients_role",
-  "posh_section",
-  "posh_statutory_sla_days",
-  "posh_ic_alert_role",
-  "column_break_posh_1",
-  "posh_annual_report_alert_days",
   "disciplinary_section",
-  "default_disciplinary_inquiry_days",
   "auto_trigger_resignation_on_termination_outcome",
   "column_break_disc_1",
   "auto_trigger_warning_letter",
@@ -166,13 +152,11 @@
   "column_break_esi_1",
   "esi_employee_rate_pct",
   "esi_employer_rate_pct",
-  "responsible_person_default_designation",
   "compliance_calendar_section_break",
   "compliance_calendar_upcoming_days",
   "compliance_calendar_escalation_days_after_due",
   "compliance_calendar_col_break",
   "send_compliance_calendar_daily_digest",
-  "compliance_calendar_digest_recipients_role",
   "auto_link_filings_to_calendar",
   "labour_code_section_break",
   "standing_orders_threshold_workers",
@@ -198,7 +182,6 @@
   "dpdp_enable_access_logging",
   "dpdp_access_log_throttle_seconds",
   "dpdp_purge_max_per_run",
-  "dpdp_breach_notification_recipients_role",
   "compliance_assistant_tab",
   "statutory_defaults_section",
   "statutory_defaults_help",
@@ -216,14 +199,14 @@
  ],
  "fields": [
   {
+   "fieldname": "general_tab",
+   "fieldtype": "Tab Break",
+   "label": "General"
+  },
+  {
    "fieldname": "employee_settings",
    "fieldtype": "Section Break",
    "label": "Employee Settings"
-  },
-  {
-   "fieldname": "retirement_age",
-   "fieldtype": "Data",
-   "label": "Retirement Age (In Years)"
   },
   {
    "default": "Naming Series",
@@ -242,47 +225,90 @@
    "options": "Manual\nHybrid\nAuto (Compulsory)"
   },
   {
-   "fieldname": "column_break_4",
+   "fieldname": "standard_working_hours",
+   "fieldtype": "Float",
+   "label": "Standard Working Hours a Day",
+   "description": "Hours in one working day, such as 8 or 9, not a weekly total. The timesheet utilisation and project profitability reports multiply it by the working days."
+  },
+  {
+   "fieldname": "column_break_9",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "retirement_age",
+   "fieldtype": "Int",
+   "label": "Retirement Age (In Years)",
+   "description": "Used for the retirement date on the employee and in the appointment letter. Blank means 60."
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "reminders_section",
+   "fieldtype": "Section Break",
+   "label": "Reminders and Alerts"
+  },
+  {
+   "fieldname": "column_break_11",
    "fieldtype": "Column Break"
   },
   {
    "default": "1",
-   "fieldname": "expense_approver_mandatory_in_expense_claim",
+   "fieldname": "send_work_anniversary_reminders",
    "fieldtype": "Check",
-   "label": "Expense Approver Mandatory In Expense Claim"
+   "label": "Work Anniversaries "
   },
   {
    "default": "1",
-   "description": "When an approved Expense Claim or Employee Advance is submitted, create a draft Payment Entry against it (a Journal Entry if Accounts Settings pays through journal entries), so accounts only checks and submits it.",
-   "fieldname": "create_payment_entry_on_approval",
+   "fieldname": "send_birthday_reminders",
    "fieldtype": "Check",
-   "label": "Create Draft Payment Entry on Approval"
+   "label": "Birthdays"
   },
   {
    "default": "1",
-   "fieldname": "leave_approver_mandatory_in_leave_application",
+   "fieldname": "send_holiday_reminders",
    "fieldtype": "Check",
-   "label": "Leave Approver Mandatory In Leave Application"
+   "label": "Holidays"
   },
   {
-   "default": "0",
-   "fieldname": "show_leaves_of_all_department_members_in_calendar",
-   "fieldtype": "Check",
-   "label": "Show Leaves Of All Department Members In Calendar"
+   "default": "Weekly",
+   "depends_on": "eval:doc.send_holiday_reminders",
+   "fieldname": "frequency",
+   "fieldtype": "Select",
+   "label": "Set the frequency for holiday reminders",
+   "mandatory_depends_on": "send_holiday_reminders",
+   "options": "Weekly\nMonthly"
   },
   {
-   "default": "0",
-   "fieldname": "auto_leave_encashment",
-   "fieldtype": "Check",
-   "label": "Auto Leave Encashment"
+   "fieldname": "column_break_hyec",
+   "fieldtype": "Column Break"
   },
   {
-   "depends_on": "eval:doc.restrict_backdated_leave_application == 1",
-   "fieldname": "role_allowed_to_create_backdated_leave_application",
+   "fieldname": "sender",
    "fieldtype": "Link",
-   "label": "Role Allowed to Create Backdated Leave Application",
-   "mandatory_depends_on": "eval:doc.restrict_backdated_leave_application == 1",
+   "label": "Sender",
+   "options": "Email Account"
+  },
+  {
+   "depends_on": "eval:doc.sender",
+   "fetch_from": "sender.email_id",
+   "fetch_if_empty": 1,
+   "fieldname": "sender_email",
+   "fieldtype": "Data",
+   "label": "Sender Email",
+   "read_only": 1
+  },
+  {
+   "default": "HR Manager",
+   "description": "Users with this role get the HR digests and escalations: overdue tasks, policies and grievances, missing attendance, organisation checks and statutory due dates.",
+   "fieldname": "hr_alerts_role",
+   "fieldtype": "Link",
+   "label": "Send HR Alerts To",
    "options": "Role"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "leave_and_expense_claim_settings",
+   "fieldtype": "Section Break",
+   "label": "Leave and Expense Claim Settings"
   },
   {
    "default": "1",
@@ -307,101 +333,83 @@
    "options": "Email Template"
   },
   {
-   "fieldname": "standard_working_hours",
-   "fieldtype": "Float",
-   "label": "Standard Working Hours"
-  },
-  {
-   "collapsible": 1,
-   "fieldname": "leave_and_expense_claim_settings",
-   "fieldtype": "Section Break",
-   "label": "Leave and Expense Claim Settings"
-  },
-  {
-   "default": "00:15:00",
-   "depends_on": "send_interview_reminder",
-   "fieldname": "remind_before",
-   "fieldtype": "Time",
-   "label": "Remind Before"
-  },
-  {
-   "collapsible": 1,
-   "fieldname": "reminders_section",
-   "fieldtype": "Section Break",
-   "label": "Reminders"
-  },
-  {
    "default": "1",
-   "fieldname": "send_holiday_reminders",
+   "fieldname": "leave_approver_mandatory_in_leave_application",
    "fieldtype": "Check",
-   "label": "Holidays"
-  },
-  {
-   "default": "1",
-   "fieldname": "send_work_anniversary_reminders",
-   "fieldtype": "Check",
-   "label": "Work Anniversaries "
-  },
-  {
-   "default": "Weekly",
-   "depends_on": "eval:doc.send_holiday_reminders",
-   "fieldname": "frequency",
-   "fieldtype": "Select",
-   "label": "Set the frequency for holiday reminders",
-   "mandatory_depends_on": "send_holiday_reminders",
-   "options": "Weekly\nMonthly"
-  },
-  {
-   "default": "1",
-   "fieldname": "send_birthday_reminders",
-   "fieldtype": "Check",
-   "label": "Birthdays"
-  },
-  {
-   "fieldname": "column_break_9",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "column_break_11",
-   "fieldtype": "Column Break"
-  },
-  {
-   "default": "0",
-   "fieldname": "send_interview_reminder",
-   "fieldtype": "Check",
-   "label": "Send Interview Reminder"
-  },
-  {
-   "default": "0",
-   "fieldname": "send_interview_feedback_reminder",
-   "fieldtype": "Check",
-   "label": "Send Interview Feedback Reminder"
-  },
-  {
-   "fieldname": "column_break_29",
-   "fieldtype": "Column Break"
-  },
-  {
-   "depends_on": "send_interview_feedback_reminder",
-   "fieldname": "feedback_reminder_notification_template",
-   "fieldtype": "Link",
-   "label": "Feedback Reminder Notification Template",
-   "mandatory_depends_on": "send_interview_feedback_reminder",
-   "options": "Email Template"
-  },
-  {
-   "depends_on": "send_interview_reminder",
-   "fieldname": "interview_reminder_template",
-   "fieldtype": "Link",
-   "label": "Interview Reminder Notification Template",
-   "mandatory_depends_on": "send_interview_reminder",
-   "options": "Email Template"
+   "label": "Leave Approver Mandatory In Leave Application"
   },
   {
    "default": "0",
    "fieldname": "restrict_backdated_leave_application",
    "fieldtype": "Check",
    "label": "Restrict Backdated Leave Application"
+  },
+  {
+   "default": "0",
+   "fieldname": "prevent_self_leave_approval",
+   "fieldtype": "Check",
+   "label": "Prevent self approval for leaves even if user has permissions"
+  },
+  {
+   "default": "0",
+   "description": "When ON, activating an employee auto-creates a Leave Policy Assignment from the company's Default Leave Policy / Leave Period (which cascades into Leave Allocations). Idempotent and opt-in.",
+   "fieldname": "auto_assign_leave_policy_on_activation",
+   "fieldtype": "Check",
+   "label": "Auto-assign Leave Policy on Employee Activation"
+  },
+  {
+   "default": "0",
+   "fieldname": "prevent_self_expense_approval",
+   "fieldtype": "Check",
+   "label": "Prevent self approval for expense claims even if user has permissions"
+  },
+  {
+   "depends_on": "eval:doc.restrict_backdated_leave_application == 1",
+   "fieldname": "role_allowed_to_create_backdated_leave_application",
+   "fieldtype": "Link",
+   "label": "Role Allowed to Create Backdated Leave Application",
+   "mandatory_depends_on": "eval:doc.restrict_backdated_leave_application == 1",
+   "options": "Role"
+  },
+  {
+   "fieldname": "column_break_29",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1",
+   "fieldname": "expense_approver_mandatory_in_expense_claim",
+   "fieldtype": "Check",
+   "label": "Expense Approver Mandatory In Expense Claim"
+  },
+  {
+   "default": "1",
+   "description": "When an approved Expense Claim or Employee Advance is submitted, create a draft Payment Entry against it (a Journal Entry if Accounts Settings pays through journal entries), so accounts only checks and submits it.",
+   "fieldname": "create_payment_entry_on_approval",
+   "fieldtype": "Check",
+   "label": "Create Draft Payment Entry on Approval"
+  },
+  {
+   "default": "0",
+   "fieldname": "show_leaves_of_all_department_members_in_calendar",
+   "fieldtype": "Check",
+   "label": "Show Leaves Of All Department Members In Calendar"
+  },
+  {
+   "default": "0",
+   "fieldname": "auto_leave_encashment",
+   "fieldtype": "Check",
+   "label": "Auto Leave Encashment"
+  },
+  {
+   "fieldname": "shift_settings_section",
+   "fieldtype": "Section Break",
+   "label": "Shift Settings"
+  },
+  {
+   "default": "0",
+   "fieldname": "allow_multiple_shift_assignments",
+   "fieldtype": "Check",
+   "label": "Allow Multiple Shift Assignments for Same Date"
   },
   {
    "fieldname": "hiring_settings_section",
@@ -415,43 +423,42 @@
    "label": "Check Vacancies On Job Offer Creation"
   },
   {
-   "fieldname": "employee_exit_section",
-   "fieldtype": "Section Break",
-   "label": "Employee Exit Settings"
+   "default": "0",
+   "fieldname": "send_interview_reminder",
+   "fieldtype": "Check",
+   "label": "Send Interview Reminder"
   },
   {
-   "fieldname": "exit_questionnaire_web_form",
+   "depends_on": "send_interview_reminder",
+   "fieldname": "interview_reminder_template",
    "fieldtype": "Link",
-   "label": "Exit Questionnaire Web Form",
-   "options": "Web Form"
-  },
-  {
-   "fieldname": "exit_questionnaire_notification_template",
-   "fieldtype": "Link",
-   "label": "Exit Questionnaire Notification Template",
+   "label": "Interview Reminder Notification Template",
+   "mandatory_depends_on": "send_interview_reminder",
    "options": "Email Template"
   },
   {
-   "fieldname": "column_break_34",
-   "fieldtype": "Column Break"
+   "default": "00:15:00",
+   "depends_on": "send_interview_reminder",
+   "fieldname": "remind_before",
+   "fieldtype": "Time",
+   "label": "Remind Before"
   },
   {
-   "fieldname": "sender",
+   "default": "0",
+   "fieldname": "send_interview_feedback_reminder",
+   "fieldtype": "Check",
+   "label": "Send Interview Feedback Reminder"
+  },
+  {
+   "depends_on": "send_interview_feedback_reminder",
+   "fieldname": "feedback_reminder_notification_template",
    "fieldtype": "Link",
-   "label": "Sender",
-   "options": "Email Account"
+   "label": "Feedback Reminder Notification Template",
+   "mandatory_depends_on": "send_interview_feedback_reminder",
+   "options": "Email Template"
   },
   {
-   "depends_on": "eval:doc.sender",
-   "fetch_from": "sender.email_id",
-   "fetch_if_empty": 1,
-   "fieldname": "sender_email",
-   "fieldtype": "Data",
-   "label": "Sender Email",
-   "read_only": 1
-  },
-  {
-   "fieldname": "column_break_hyec",
+   "fieldname": "column_break_4",
    "fieldtype": "Column Break"
   },
   {
@@ -470,15 +477,30 @@
    "read_only": 1
   },
   {
-   "default": "0",
-   "fieldname": "allow_multiple_shift_assignments",
-   "fieldtype": "Check",
-   "label": "Allow Multiple Shift Assignments for Same Date"
+   "fieldname": "employee_exit_section",
+   "fieldtype": "Section Break",
+   "label": "Employee Exit Settings"
   },
   {
-   "fieldname": "shift_settings_section",
+   "fieldname": "exit_questionnaire_web_form",
+   "fieldtype": "Link",
+   "label": "Exit Questionnaire Web Form",
+   "options": "Web Form"
+  },
+  {
+   "fieldname": "column_break_34",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "exit_questionnaire_notification_template",
+   "fieldtype": "Link",
+   "label": "Exit Questionnaire Notification Template",
+   "options": "Email Template"
+  },
+  {
+   "fieldname": "attendance_settings_section",
    "fieldtype": "Section Break",
-   "label": "Shift Settings"
+   "label": "Attendance Settings"
   },
   {
    "default": "0",
@@ -536,18 +558,68 @@
    "fieldtype": "Column Break"
   },
   {
-   "default": "HR Manager",
+   "default": "1",
    "depends_on": "missing_attendance_alerts",
-   "description": "Users with this role get one email per company listing every missing day. Leave blank to skip the digest.",
-   "fieldname": "missing_attendance_digest_role",
-   "fieldtype": "Link",
-   "label": "Send the Company Digest To",
-   "options": "Role"
+   "description": "One email per company listing every missing day, to the role under Reminders and Alerts.",
+   "fieldname": "missing_attendance_notify_hr",
+   "fieldtype": "Check",
+   "label": "Send HR a Digest for each Company"
   },
   {
-   "fieldname": "attendance_settings_section",
+   "fieldname": "overtime_section",
    "fieldtype": "Section Break",
-   "label": "Attendance Settings"
+   "label": "Overtime (OT)"
+  },
+  {
+   "fieldname": "ot_lunch_break_minutes",
+   "fieldtype": "Int",
+   "label": "Lunch / Break Minutes (excluded from work hours)",
+   "default": "60",
+   "description": "Minutes deducted from each day's presence to get net working hours. E.g. 10-7 with a 1-hour break = 8 net hours."
+  },
+  {
+   "fieldname": "ot_daily_threshold_hours",
+   "fieldtype": "Float",
+   "label": "Daily OT After (net hours)",
+   "default": "9",
+   "description": "Overtime starts once net hours in a day exceed this. The OSH Code sets 8 hours a day (states may allow a longer spread-over)."
+  },
+  {
+   "fieldname": "ot_weekly_threshold_hours",
+   "fieldtype": "Float",
+   "label": "Weekly OT After (net hours)",
+   "default": "48",
+   "description": "Overtime starts once net hours in a week exceed this. Statutory cap is 48. Per-week OT = the greater of the daily and weekly excess (no double counting)."
+  },
+  {
+   "fieldname": "ot_rate_multiplier",
+   "fieldtype": "Float",
+   "label": "OT Rate Multiplier",
+   "default": "2",
+   "description": "Overtime pay multiplier on the ordinary (Basic+DA) hourly rate. Statutory default is 2x."
+  },
+  {
+   "fieldname": "ot_wage_divisor_days",
+   "fieldtype": "Int",
+   "label": "OT Hourly Rate: Days per Month",
+   "default": "26",
+   "non_negative": 1,
+   "description": "Hourly rate = monthly (Basic + DA) ÷ (these days × the hours below). 26 × 8 is the common basis."
+  },
+  {
+   "fieldname": "ot_wage_divisor_hours",
+   "fieldtype": "Float",
+   "label": "OT Hourly Rate: Hours per Day",
+   "default": "8",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "ot_quarterly_limit_hours",
+   "fieldtype": "Float",
+   "label": "OT Limit per Quarter (hours)",
+   "default": "144",
+   "non_negative": 1,
+   "description": "Overtime beyond this in a calendar quarter is flagged when creating overtime pay (OSH Central Rules 2026: 144). It is still paid."
   },
   {
    "fieldname": "unlink_payment_section",
@@ -559,30 +631,6 @@
    "fieldname": "unlink_payment_on_cancellation_of_employee_advance",
    "fieldtype": "Check",
    "label": " Unlink Payment on Cancellation of Employee Advance"
-  },
-  {
-   "default": "0",
-   "fieldname": "prevent_self_leave_approval",
-   "fieldtype": "Check",
-   "label": "Prevent self approval for leaves even if user has permissions"
-  },
-  {
-   "default": "0",
-   "fieldname": "prevent_self_expense_approval",
-   "fieldtype": "Check",
-   "label": "Prevent self approval for expense claims even if user has permissions"
-  },
-  {
-   "default": "0",
-   "description": "When ON, activating an employee auto-creates a Leave Policy Assignment from the company's Default Leave Policy / Leave Period (which cascades into Leave Allocations). Idempotent and opt-in.",
-   "fieldname": "auto_assign_leave_policy_on_activation",
-   "fieldtype": "Check",
-   "label": "Auto-assign Leave Policy on Employee Activation"
-  },
-  {
-   "fieldname": "general_tab",
-   "fieldtype": "Tab Break",
-   "label": "General"
   },
   {
    "fieldname": "performance_tab",
@@ -627,16 +675,7 @@
    "fieldname": "send_overdue_task_hr_digest",
    "fieldtype": "Check",
    "label": "Send Overdue Task HR Digest (daily)",
-   "description": "When enabled, the daily overdue-task scheduler emails a per-Company digest to users holding the role below."
-  },
-  {
-   "default": "HR Manager",
-   "depends_on": "send_overdue_task_hr_digest",
-   "fieldname": "task_overdue_recipients_role",
-   "fieldtype": "Link",
-   "label": "Task Overdue Digest Recipients Role",
-   "options": "Role",
-   "description": "Users holding this role receive the daily overdue-task digest. Default: HR Manager."
+   "description": "A daily email of overdue tasks, to the role under General > Reminders and Alerts."
   },
   {
    "fieldname": "task_compliance_thresholds_section",
@@ -673,6 +712,37 @@
    "fieldtype": "Check",
    "label": "Auto-populate KRA Performance on Appraisal Save",
    "description": "When enabled, the Appraisal form's KRA Performance HTML is recomputed on validate from the Employee's Task Instance accumulation for the Appraisal Cycle window. Disable for appraisal cycles where you want manual override only."
+  },
+  {
+   "fieldname": "org_integrity_section",
+   "fieldtype": "Section Break",
+   "label": "Org Integrity Check (nightly)",
+   "description": "A daily sweep that flags governance drift Step 1 can only warn about on save — an Active KRA/task whose accountable owner (DRI) has left, an approval stuck with no one able to act, or a Critical task that is unroutable or badly overdue — and escalates each to the DRI's/employee's reporting manager, or HR."
+  },
+  {
+   "default": "1",
+   "fieldname": "enable_org_integrity_check",
+   "fieldtype": "Check",
+   "label": "Enable Nightly Org Integrity Check",
+   "description": "Findings nobody owns are escalated to the role under General > Reminders and Alerts."
+  },
+  {
+   "default": "3",
+   "fieldname": "org_integrity_stranded_sla_days",
+   "fieldtype": "Int",
+   "non_negative": 1,
+   "depends_on": "enable_org_integrity_check",
+   "label": "Stranded Approval SLA (days)",
+   "description": "A submitted task instance that no one can approve is flagged once it has sat this many days. Default: 3."
+  },
+  {
+   "default": "7",
+   "fieldname": "org_integrity_overdue_sla_days",
+   "fieldtype": "Int",
+   "non_negative": 1,
+   "depends_on": "enable_org_integrity_check",
+   "label": "Critical Overdue SLA (days)",
+   "description": "A Critical task instance overdue by more than this many days is escalated to the employee's reporting manager. Default: 7."
   },
   {
    "fieldname": "policies_tab",
@@ -716,16 +786,7 @@
    "fieldname": "send_overdue_policy_hr_digest",
    "fieldtype": "Check",
    "label": "Send Overdue Policy HR Digest (daily)",
-   "description": "When enabled, the daily overdue-policy scheduler emails a per-Company digest to users holding the role below."
-  },
-  {
-   "default": "HR Manager",
-   "depends_on": "send_overdue_policy_hr_digest",
-   "fieldname": "policy_overdue_recipients_role",
-   "fieldtype": "Link",
-   "label": "Policy Overdue Digest Recipients Role",
-   "options": "Role",
-   "description": "Users holding this role receive the daily overdue-policy digest. Default: HR Manager."
+   "description": "A daily email of overdue acknowledgements, to the role under General > Reminders and Alerts."
   },
   {
    "fieldname": "probation_tab",
@@ -753,6 +814,25 @@
    "label": "Probation Review Reminder Window (days)",
    "non_negative": 1,
    "description": "Daily scheduler creates Probation Review reminder ToDos for Employees whose Scheduled Confirmation Date falls within this many days from today. Default 30."
+  },
+  {
+   "fieldname": "onboarding_settings_section",
+   "label": "Employee Onboarding",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "onboarding_invite_validity_days",
+   "label": "Onboarding: Invite Link Validity (Days)",
+   "fieldtype": "Int",
+   "default": "30",
+   "description": "How many days an Employee Onboarding invite link stays valid once generated. Tokens are HMAC-signed with this expiry baked in so a leaked link self-disables. Default 30."
+  },
+  {
+   "fieldname": "onboarding_min_employment_age",
+   "label": "Onboarding: Minimum Employment Age",
+   "fieldtype": "Int",
+   "default": "14",
+   "description": "Hard lock on the Employee Onboarding Application: candidates with a DOB implying age below this number are blocked. Default 14 (Child Labour (Prohibition and Regulation) Act, 1986). Set to 18 to enforce 'adults only' onboarding."
   },
   {
    "fieldname": "exit_settlement_tab",
@@ -795,7 +875,7 @@
   {
    "fieldname": "fnf_auto_section",
    "fieldtype": "Section Break",
-   "label": "F&F Auto-payables and TDS",
+   "label": "Full and Final: Auto-payables, TDS and Letters",
    "description": "When on, FnF.validate auto-creates the relevant downstream documents and adds the corresponding lines to FnF."
   },
   {
@@ -824,42 +904,11 @@
    "description": "FnF.validate computes projected_annual_tax via Income Tax Slab applied to (YTD gross + FnF taxable payables) − YTD TDS deducted. Adds a 'TDS on Final Settlement' line to receivables. Skipped silently when no slab applies."
   },
   {
-   "fieldname": "exit_letters_section",
-   "fieldtype": "Section Break",
-   "label": "Exit Letters & Form 16"
-  },
-  {
    "default": "0",
    "fieldname": "auto_generate_exit_letters_on_fnf_submit",
    "fieldtype": "Check",
    "label": "Auto-generate Exit Letters on FnF Submit",
    "description": "When on, submitting an FnF automatically creates Relieving / Experience / Service Certificate drafts. When off, HR clicks the 'Generate Exit Letters' button manually."
-  },
-  {
-   "fieldname": "default_exit_letter_letterhead",
-   "fieldtype": "Link",
-   "label": "Default Exit Letter Letter Head",
-   "options": "Letter Head",
-   "description": "Default Letter Head applied to exit letter PDFs."
-  },
-  {
-   "fieldname": "column_break_exit_3",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "form_16_default_signatory_designation",
-   "fieldtype": "Link",
-   "label": "Form 16 Signatory Designation",
-   "options": "Designation",
-   "description": "Designation printed as the authorised signatory on bulk-generated Form 16 PDFs."
-  },
-  {
-   "default": "15",
-   "fieldname": "form_16_issuance_deadline_alert_days",
-   "fieldtype": "Int",
-   "label": "Form 16 Deadline Alert (days before Jun 15)",
-   "non_negative": 1,
-   "description": "Daily scheduler alerts HR when within this many days of the Form 16 issuance deadline (June 15 each year)."
   },
   {
    "fieldname": "compliance_tab",
@@ -869,7 +918,7 @@
   {
    "fieldname": "grievance_sla_section",
    "fieldtype": "Section Break",
-   "label": "Grievance SLA (by Severity)",
+   "label": "Grievance SLA (by Severity) and Digest",
    "description": "Default SLA days per severity, used when the Grievance Type doesn't specify default_sla_days. Days are computed from raised_date."
   },
   {
@@ -905,71 +954,21 @@
    "non_negative": 1
   },
   {
-   "fieldname": "grievance_digest_section",
-   "fieldtype": "Section Break",
-   "label": "Grievance Overdue Digest"
+   "fieldname": "column_break_grievance_2",
+   "fieldtype": "Column Break"
   },
   {
    "default": "1",
    "fieldname": "send_overdue_grievance_hr_digest",
    "fieldtype": "Check",
-   "label": "Send Overdue Grievance HR Digest (daily)"
-  },
-  {
-   "default": "HR Manager",
-   "depends_on": "send_overdue_grievance_hr_digest",
-   "fieldname": "grievance_overdue_recipients_role",
-   "fieldtype": "Link",
-   "options": "Role",
-   "label": "Grievance Digest Recipients Role"
-  },
-  {
-   "fieldname": "posh_section",
-   "fieldtype": "Section Break",
-   "label": "POSH",
-   "description": "POSH complaint detail visibility is enforced by permission_query_conditions and is NOT controlled by HR Settings. These knobs only affect SLA + alerts."
-  },
-  {
-   "default": "90",
-   "fieldname": "posh_statutory_sla_days",
-   "fieldtype": "Int",
-   "label": "Statutory SLA (days)",
-   "non_negative": 1,
-   "description": "Sec 11 of POSH Act 2013 mandates 90 days. Editable for jurisdictions that adopt different timelines — change with legal advice."
-  },
-  {
-   "default": "HR Manager",
-   "fieldname": "posh_ic_alert_role",
-   "fieldtype": "Link",
-   "options": "Role",
-   "label": "POSH IC Alert Role",
-   "description": "Role notified when the IC for a Company is missing or has fewer than 4 active members (informational — not enforced)."
-  },
-  {
-   "fieldname": "column_break_posh_1",
-   "fieldtype": "Column Break"
-  },
-  {
-   "default": "30",
-   "fieldname": "posh_annual_report_alert_days",
-   "fieldtype": "Int",
-   "label": "Annual Report Alert (days before FY end)",
-   "non_negative": 1,
-   "description": "HR is reminded to file the POSH Annual Report (Sec 21) this many days before fiscal year end."
+   "label": "Send Overdue Grievance HR Digest (daily)",
+   "description": "A daily email of grievances past their SLA, to the role under General > Reminders and Alerts."
   },
   {
    "fieldname": "disciplinary_section",
    "fieldtype": "Section Break",
    "label": "Disciplinary Action Triggers",
    "description": "Each downstream document trigger can be disabled here — useful for staged rollouts or when HR wants to keep manual control."
-  },
-  {
-   "default": "30",
-   "fieldname": "default_disciplinary_inquiry_days",
-   "fieldtype": "Int",
-   "label": "Default Inquiry Duration (days)",
-   "non_negative": 1,
-   "description": "Informational default for inquiry duration; surfaced on the Disciplinary Action form for HR reference."
   },
   {
    "default": "1",
@@ -1074,6 +1073,13 @@
    "description": "Per-establishment per-month minimum (₹500 in 2026)."
   },
   {
+   "fieldname": "pf_ecr_exclude_employees_with_no_uan",
+   "label": "PF ECR: Skip Employees Missing UAN",
+   "fieldtype": "Check",
+   "default": "1",
+   "description": "When ON, employees without a UAN are skipped (logged in Exceptions). When OFF, ECR generation throws — useful in strict environments where missing UAN must be fixed before filing."
+  },
+  {
    "default": "20",
    "fieldname": "pf_minimum_headcount_for_applicability",
    "fieldtype": "Int",
@@ -1113,6 +1119,103 @@
    "fieldname": "esi_employer_rate_pct",
    "fieldtype": "Percent",
    "label": "ESI Employer Rate %"
+  },
+  {
+   "fieldname": "compliance_calendar_section_break",
+   "label": "Compliance Calendar",
+   "fieldtype": "Section Break",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "compliance_calendar_upcoming_days",
+   "label": "Compliance Calendar Upcoming Days",
+   "fieldtype": "Int",
+   "default": "7",
+   "description": "Days ahead of the due date to start nagging the responsible person about an upcoming compliance filing."
+  },
+  {
+   "fieldname": "compliance_calendar_escalation_days_after_due",
+   "label": "Compliance Calendar Escalation Days After Due",
+   "fieldtype": "Int",
+   "default": "3",
+   "description": "Number of days past the due date after which to escalate to HR Manager."
+  },
+  {
+   "fieldname": "compliance_calendar_col_break",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "send_compliance_calendar_daily_digest",
+   "label": "Send Compliance Calendar Daily Digest",
+   "fieldtype": "Check",
+   "default": "1",
+   "description": "On a day a reminder goes out, one email of everything still open, to the role under General > Reminders and Alerts."
+  },
+  {
+   "fieldname": "auto_link_filings_to_calendar",
+   "label": "Auto-link Filings to Calendar",
+   "fieldtype": "Check",
+   "default": "1",
+   "description": "When a PF ECR / ESI / 24Q / PT / LWF / Form 16 / POSH Annual Report saves, automatically find + back-link its Compliance Filing row."
+  },
+  {
+   "fieldname": "labour_code_section_break",
+   "label": "Labour Code 2025",
+   "fieldtype": "Section Break",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "standing_orders_threshold_workers",
+   "label": "Standing Orders Threshold (Workers)",
+   "fieldtype": "Int",
+   "default": "300",
+   "description": "IR Code §28 — Standing Orders mandatory at this worker count."
+  },
+  {
+   "fieldname": "works_committee_threshold_workers",
+   "label": "Works Committee Threshold (Workers)",
+   "fieldtype": "Int",
+   "default": "100",
+   "description": "IR Code §3 — Works Committee mandatory at this worker count."
+  },
+  {
+   "fieldname": "grc_threshold_workers",
+   "label": "GRC Threshold (Workers)",
+   "fieldtype": "Int",
+   "default": "20",
+   "description": "IR Code §4 — Grievance Redressal Committee mandatory at this worker count."
+  },
+  {
+   "fieldname": "labour_code_col_break",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "safety_committee_threshold_workers",
+   "label": "Safety Committee Threshold (Workers)",
+   "fieldtype": "Int",
+   "default": "250",
+   "description": "OSH&WC §96 — Safety Committee mandatory at this worker count."
+  },
+  {
+   "fieldname": "posh_ic_threshold_workers",
+   "label": "POSH IC Threshold (Workers)",
+   "fieldtype": "Int",
+   "default": "10",
+   "description": "POSH Act §4 — Internal Committee mandatory at this worker count."
+  },
+  {
+   "fieldname": "enable_uan_aadhaar_validation",
+   "label": "Enable UAN Aadhaar Validation",
+   "fieldtype": "Check",
+   "default": "1",
+   "description": "Warn on Employee.validate when UAN is set but not seeded with Aadhaar (SS Code §142)."
+  },
+  {
+   "fieldname": "enable_monthly_labour_code_compliance_check",
+   "label": "Enable Monthly Labour Code Compliance Check",
+   "fieldtype": "Check",
+   "default": "1",
+   "description": "Monthly scheduler — compare worker count vs thresholds; notify HR Manager on gaps."
   },
   {
    "fieldname": "tds_section",
@@ -1164,6 +1267,19 @@
    "description": "When ticked, the validator emits an INFO when an Employee has a full Aadhaar number stored without a consent record."
   },
   {
+   "fieldname": "self_editable_employee_fields",
+   "label": "Self-Editable Employee Fields",
+   "fieldtype": "Long Text",
+   "description": "One Employee fieldname per line. Employees can request changes to these fields via the PWA. Blank lines and lines starting with '#' are ignored. Leave blank to use the built-in defaults."
+  },
+  {
+   "fieldname": "employee_consent_text_version",
+   "label": "Employee Consent Text Version",
+   "fieldtype": "Data",
+   "default": "1.0",
+   "description": "Snapshotted on every Onboarding Application and Profile Change Request at submission time. Bump when the consent wording materially changes; existing records remain pinned to the version under which they were captured."
+  },
+  {
    "fieldname": "column_break_dpdp_1",
    "fieldtype": "Column Break"
   },
@@ -1173,6 +1289,27 @@
    "fieldtype": "Int",
    "label": "Data Retention (years)",
    "description": "Default retention period for ex-employee personal data after relieving (typical 7-8 years for IT Act and Companies Act compliance)."
+  },
+  {
+   "fieldname": "dpdp_enable_access_logging",
+   "label": "DPDP: Enable Access Logging",
+   "fieldtype": "Check",
+   "default": "1",
+   "description": "Master kill-switch for the DPDP Access Logger. When OFF, sensitive-field-access logging is bypassed entirely. Useful for disabling during bulk operations or load tests."
+  },
+  {
+   "fieldname": "dpdp_access_log_throttle_seconds",
+   "label": "DPDP: Access Log Throttle (Seconds)",
+   "fieldtype": "Int",
+   "default": "3600",
+   "description": "Minimum seconds between identical access log entries for (user × doctype × record × field). Prevents log floods on repeated form refreshes. Default 3600 (1 hour)."
+  },
+  {
+   "fieldname": "dpdp_purge_max_per_run",
+   "label": "DPDP: Purge Max Records Per Run",
+   "fieldtype": "Int",
+   "default": "50",
+   "description": "Hard cap on records the weekly retention purge scheduler processes in one run. Safety bound against runaway purges from a misconfigured Data Retention Rule. Default 50."
   },
   {
    "fieldname": "compliance_assistant_tab",
@@ -1247,289 +1384,13 @@
    "fieldtype": "Markdown Editor",
    "label": "AI Remarks",
    "read_only": 1
-  },
-  {
-   "fieldname": "dpdp_enable_access_logging",
-   "label": "DPDP: Enable Access Logging",
-   "fieldtype": "Check",
-   "default": "1",
-   "description": "Master kill-switch for the DPDP Access Logger. When OFF, sensitive-field-access logging is bypassed entirely. Useful for disabling during bulk operations or load tests."
-  },
-  {
-   "fieldname": "dpdp_access_log_throttle_seconds",
-   "label": "DPDP: Access Log Throttle (Seconds)",
-   "fieldtype": "Int",
-   "default": "3600",
-   "description": "Minimum seconds between identical access log entries for (user × doctype × record × field). Prevents log floods on repeated form refreshes. Default 3600 (1 hour)."
-  },
-  {
-   "fieldname": "dpdp_purge_max_per_run",
-   "label": "DPDP: Purge Max Records Per Run",
-   "fieldtype": "Int",
-   "default": "50",
-   "description": "Hard cap on records the weekly retention purge scheduler processes in one run. Safety bound against runaway purges from a misconfigured Data Retention Rule. Default 50."
-  },
-  {
-   "fieldname": "dpdp_breach_notification_recipients_role",
-   "label": "DPDP: Breach Notification Role",
-   "fieldtype": "Link",
-   "options": "Role",
-   "default": "HR Manager",
-   "description": "Role whose holders receive PWA breach-notification alerts. The DPB (Data Protection Board) notification is separate."
-  },
-  {
-   "fieldname": "employee_consent_text_version",
-   "label": "Employee Consent Text Version",
-   "fieldtype": "Data",
-   "default": "1.0",
-   "description": "Snapshotted on every Onboarding Application and Profile Change Request at submission time. Bump when the consent wording materially changes; existing records remain pinned to the version under which they were captured."
-  },
-  {
-   "fieldname": "self_editable_employee_fields",
-   "label": "Self-Editable Employee Fields",
-   "fieldtype": "Long Text",
-   "description": "One Employee fieldname per line. Employees can request changes to these fields via the PWA. Blank lines and lines starting with '#' are ignored. Leave blank to use the built-in defaults."
-  },
-  {
-   "fieldname": "onboarding_settings_section",
-   "label": "Employee Onboarding",
-   "fieldtype": "Section Break"
-  },
-  {
-   "fieldname": "onboarding_invite_validity_days",
-   "label": "Onboarding: Invite Link Validity (Days)",
-   "fieldtype": "Int",
-   "default": "30",
-   "description": "How many days an Employee Onboarding invite link stays valid once generated. Tokens are HMAC-signed with this expiry baked in so a leaked link self-disables. Default 30."
-  },
-  {
-   "fieldname": "onboarding_min_employment_age",
-   "label": "Onboarding: Minimum Employment Age",
-   "fieldtype": "Int",
-   "default": "14",
-   "description": "Hard lock on the Employee Onboarding Application: candidates with a DOB implying age below this number are blocked. Default 14 (Child Labour (Prohibition and Regulation) Act, 1986). Set to 18 to enforce 'adults only' onboarding."
-  },
-  {
-   "fieldname": "pf_ecr_exclude_employees_with_no_uan",
-   "label": "PF ECR: Skip Employees Missing UAN",
-   "fieldtype": "Check",
-   "default": "1",
-   "description": "When ON, employees without a UAN are skipped (logged in Exceptions). When OFF, ECR generation throws — useful in strict environments where missing UAN must be fixed before filing."
-  },
-  {
-   "fieldname": "responsible_person_default_designation",
-   "label": "Default Responsible-Person Designation (Form 24Q)",
-   "fieldtype": "Link",
-   "options": "Designation",
-   "description": "Pre-fills the 'Person Responsible for Deduction' designation on new TDS Return Form 24Q docs (e.g., 'Director - Finance' or 'CFO'). HR can override per return."
-  },
-  {
-   "fieldname": "compliance_calendar_section_break",
-   "label": "Compliance Calendar",
-   "fieldtype": "Section Break",
-   "collapsible": 1
-  },
-  {
-   "fieldname": "compliance_calendar_upcoming_days",
-   "label": "Compliance Calendar Upcoming Days",
-   "fieldtype": "Int",
-   "default": "7",
-   "description": "Days ahead of the due date to start nagging the responsible person about an upcoming compliance filing."
-  },
-  {
-   "fieldname": "compliance_calendar_escalation_days_after_due",
-   "label": "Compliance Calendar Escalation Days After Due",
-   "fieldtype": "Int",
-   "default": "3",
-   "description": "Number of days past the due date after which to escalate to HR Manager."
-  },
-  {
-   "fieldname": "compliance_calendar_col_break",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "send_compliance_calendar_daily_digest",
-   "label": "Send Compliance Calendar Daily Digest",
-   "fieldtype": "Check",
-   "default": "1",
-   "description": "Send a per-Company HTML digest email of upcoming + overdue filings to the HR Manager role each day."
-  },
-  {
-   "fieldname": "compliance_calendar_digest_recipients_role",
-   "label": "Compliance Calendar Digest Recipients Role",
-   "fieldtype": "Link",
-   "options": "Role",
-   "default": "HR Manager",
-   "description": "Role whose users receive the digest + escalation alerts."
-  },
-  {
-   "fieldname": "auto_link_filings_to_calendar",
-   "label": "Auto-link Filings to Calendar",
-   "fieldtype": "Check",
-   "default": "1",
-   "description": "When a PF ECR / ESI / 24Q / PT / LWF / Form 16 / POSH Annual Report saves, automatically find + back-link its Compliance Filing row."
-  },
-  {
-   "fieldname": "labour_code_section_break",
-   "label": "Labour Code 2025",
-   "fieldtype": "Section Break",
-   "collapsible": 1
-  },
-  {
-   "fieldname": "standing_orders_threshold_workers",
-   "label": "Standing Orders Threshold (Workers)",
-   "fieldtype": "Int",
-   "default": "300",
-   "description": "IR Code §28 — Standing Orders mandatory at this worker count."
-  },
-  {
-   "fieldname": "works_committee_threshold_workers",
-   "label": "Works Committee Threshold (Workers)",
-   "fieldtype": "Int",
-   "default": "100",
-   "description": "IR Code §3 — Works Committee mandatory at this worker count."
-  },
-  {
-   "fieldname": "grc_threshold_workers",
-   "label": "GRC Threshold (Workers)",
-   "fieldtype": "Int",
-   "default": "20",
-   "description": "IR Code §4 — Grievance Redressal Committee mandatory at this worker count."
-  },
-  {
-   "fieldname": "labour_code_col_break",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "safety_committee_threshold_workers",
-   "label": "Safety Committee Threshold (Workers)",
-   "fieldtype": "Int",
-   "default": "250",
-   "description": "OSH&WC §96 — Safety Committee mandatory at this worker count."
-  },
-  {
-   "fieldname": "posh_ic_threshold_workers",
-   "label": "POSH IC Threshold (Workers)",
-   "fieldtype": "Int",
-   "default": "10",
-   "description": "POSH Act §4 — Internal Committee mandatory at this worker count."
-  },
-  {
-   "fieldname": "enable_uan_aadhaar_validation",
-   "label": "Enable UAN Aadhaar Validation",
-   "fieldtype": "Check",
-   "default": "1",
-   "description": "Warn on Employee.validate when UAN is set but not seeded with Aadhaar (SS Code §142)."
-  },
-  {
-   "fieldname": "enable_monthly_labour_code_compliance_check",
-   "label": "Enable Monthly Labour Code Compliance Check",
-   "fieldtype": "Check",
-   "default": "1",
-   "description": "Monthly scheduler — compare worker count vs thresholds; notify HR Manager on gaps."
-  },
-  {
-   "fieldname": "org_integrity_section",
-   "fieldtype": "Section Break",
-   "label": "Org Integrity Check (nightly)",
-   "description": "A daily sweep that flags governance drift Step 1 can only warn about on save — an Active KRA/task whose accountable owner (DRI) has left, an approval stuck with no one able to act, or a Critical task that is unroutable or badly overdue — and escalates each to the DRI's/employee's reporting manager, or HR."
-  },
-  {
-   "default": "1",
-   "fieldname": "enable_org_integrity_check",
-   "fieldtype": "Check",
-   "label": "Enable Nightly Org Integrity Check",
-   "description": "When enabled, the daily scheduler records governance findings and escalates them once to the responsible person."
-  },
-  {
-   "default": "3",
-   "fieldname": "org_integrity_stranded_sla_days",
-   "fieldtype": "Int",
-   "non_negative": 1,
-   "depends_on": "enable_org_integrity_check",
-   "label": "Stranded Approval SLA (days)",
-   "description": "A submitted task instance that no one can approve is flagged once it has sat this many days. Default: 3."
-  },
-  {
-   "default": "7",
-   "fieldname": "org_integrity_overdue_sla_days",
-   "fieldtype": "Int",
-   "non_negative": 1,
-   "depends_on": "enable_org_integrity_check",
-   "label": "Critical Overdue SLA (days)",
-   "description": "A Critical task instance overdue by more than this many days is escalated to the employee's reporting manager. Default: 7."
-  },
-  {
-   "default": "HR Manager",
-   "fieldname": "org_integrity_escalation_role",
-   "fieldtype": "Link",
-   "options": "Role",
-   "depends_on": "enable_org_integrity_check",
-   "label": "Org Integrity Escalation Role",
-   "description": "Findings with no specific manager (or with no manager on record) escalate to holders of this role, scoped to the finding's Company. Default: HR Manager."
-  },
-  {
-   "fieldname": "overtime_section",
-   "fieldtype": "Section Break",
-   "label": "Overtime (OT)"
-  },
-  {
-   "fieldname": "ot_lunch_break_minutes",
-   "fieldtype": "Int",
-   "label": "Lunch / Break Minutes (excluded from work hours)",
-   "default": "60",
-   "description": "Minutes deducted from each day's presence to get net working hours. E.g. 10-7 with a 1-hour break = 8 net hours."
-  },
-  {
-   "fieldname": "ot_daily_threshold_hours",
-   "fieldtype": "Float",
-   "label": "Daily OT After (net hours)",
-   "default": "9",
-   "description": "Overtime starts once net hours in a day exceed this. The OSH Code sets 8 hours a day (states may allow a longer spread-over)."
-  },
-  {
-   "fieldname": "ot_weekly_threshold_hours",
-   "fieldtype": "Float",
-   "label": "Weekly OT After (net hours)",
-   "default": "48",
-   "description": "Overtime starts once net hours in a week exceed this. Statutory cap is 48. Per-week OT = the greater of the daily and weekly excess (no double counting)."
-  },
-  {
-   "fieldname": "ot_rate_multiplier",
-   "fieldtype": "Float",
-   "label": "OT Rate Multiplier",
-   "default": "2",
-   "description": "Overtime pay multiplier on the ordinary (Basic+DA) hourly rate. Statutory default is 2x."
-  },
-  {
-   "fieldname": "ot_wage_divisor_days",
-   "fieldtype": "Int",
-   "label": "OT Hourly Rate: Days per Month",
-   "default": "26",
-   "non_negative": 1,
-   "description": "Hourly rate = monthly (Basic + DA) ÷ (these days × the hours below). 26 × 8 is the common basis."
-  },
-  {
-   "fieldname": "ot_wage_divisor_hours",
-   "fieldtype": "Float",
-   "label": "OT Hourly Rate: Hours per Day",
-   "default": "8",
-   "non_negative": 1
-  },
-  {
-   "fieldname": "ot_quarterly_limit_hours",
-   "fieldtype": "Float",
-   "label": "OT Limit per Quarter (hours)",
-   "default": "144",
-   "non_negative": 1,
-   "description": "Overtime beyond this in a calendar quarter is flagged when creating overtime pay (OSH Central Rules 2026: 144). It is still paid."
   }
  ],
  "icon": "fa fa-cog",
  "idx": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-17 14:30:00.000000",
+ "modified": "2026-12-17 16:30:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HR Settings",

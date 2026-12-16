@@ -9,6 +9,7 @@ from frappe.model.naming import make_autoname, set_name_by_naming_series
 from frappe.utils import add_years, cint, get_link_to_form, getdate
 
 from erpnext.setup.doctype.employee.employee import Employee
+from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 PAN_RE = re.compile(r"^[A-Z]{5}[0-9]{4}[A-Z]$")
 UAN_RE = re.compile(r"^[0-9]{12}$")
@@ -606,21 +607,6 @@ def backfill_primary_employer(dry_run=1):
 	*would* do; pass dry_run=0 to actually write."""
 	frappe.only_for(("HR Manager", "HR User", "System Manager"))
 	return _backfill_primary_employer(dry_run=cint(dry_run))
-
-
-def _hr_setting(fieldname):
-	"""Read an HR Settings value, returning None if that field hasn't been
-	created on this site yet.
-
-	Several HR Settings fields are app custom fields added by patches. On a site
-	where those patches haven't migrated, frappe.db.get_single_value throws
-	"Field ... does not exist on HR Settings" and blocks whatever save triggered
-	the read. Treating a missing field as unset keeps the feature dormant instead
-	of hard-failing core Employee saves.
-	"""
-	if not frappe.get_meta("HR Settings").get_field(fieldname):
-		return None
-	return frappe.db.get_single_value("HR Settings", fieldname)
 
 
 # ---------------------------------------------------------------------------
