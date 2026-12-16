@@ -92,6 +92,9 @@ def backfill(*args, **kwargs):
 #   * deductions -> "<Component> Payable" (the account ERPNext credits).
 #   * statistical employer components -> Dr "Salary Expenses",
 #     Cr "<Component> Payable" (see Payroll Entry provisioning).
+#   * the employer's welfare fund component a company's Statutory Component
+#     Mapping names -> the same, statistical or not: its row on the slip is the
+#     employer's cost, never pay, and is booked only against a payable account.
 # Only empty fields are filled — user-set accounts are never overwritten.
 
 _SHARED_EXPENSE = "Salary Expenses"
@@ -131,11 +134,23 @@ def _ensure_account(company, account_name, parent_group, root_type):
 	return acc.name
 
 
-def ensure_default_accounts(company=None):
+def ensure_default_accounts(company=None, component=None):
 	"""Fill empty Account / Payable Account on Salary Component Account rows,
 	creating '<Component> Payable' liabilities and a shared 'Salary Expenses'
-	as needed. Scope to one company when given. Idempotent."""
-	comps = frappe.get_all("Salary Component", fields=["name", "type", "statistical_component"])
+	as needed. Scope to one company, or one component, when given. Idempotent."""
+	comps = frappe.get_all(
+		"Salary Component",
+		filters={"name": component} if component else None,
+		fields=["name", "type", "statistical_component"],
+	)
+	employer_welfare = {
+		(row.company, row.lwf_employer_component)
+		for row in frappe.get_all(
+			"Statutory Component Mapping",
+			filters={"lwf_employer_component": ("is", "set")},
+			fields=["company", "lwf_employer_component"],
+		)
+	}
 	for comp in comps:
 		filters = {"parent": comp.name}
 		if company:
@@ -152,7 +167,7 @@ def ensure_default_accounts(company=None):
 					acc = _ensure_account(co, payable_name, "Current Liabilities", "Liability")
 					if acc:
 						frappe.db.set_value("Salary Component Account", row.name, "account", acc)
-			elif comp.statistical_component:
+			elif comp.statistical_component or (co, comp.name) in employer_welfare:
 				if not row.account:
 					exp = _ensure_account(co, _SHARED_EXPENSE, "Indirect Expenses", "Expense")
 					if exp:

@@ -51,6 +51,15 @@ class StatutoryComponentMapping(Document):
 				alert=True,
 			)
 
+	def on_update(self):
+		"""The employer's welfare fund share is booked as the employer's cost against a
+		payable account. A component named here gets one now, statistical or not: left
+		to the next migrate, the salary slips until then would not book the share."""
+		if self.lwf_employer_component:
+			from indian_hrms_compliance.payroll.salary_component_accounts import ensure_default_accounts
+
+			ensure_default_accounts(company=self.company, component=self.lwf_employer_component)
+
 
 def get_mapping_for_company(company):
 	"""Return the Statutory Component Mapping doc for a Company, or None."""
