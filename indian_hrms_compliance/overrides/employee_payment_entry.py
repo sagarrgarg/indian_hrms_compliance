@@ -2,6 +2,7 @@
 # License: GNU General Public License v3. See license.txt
 
 import frappe
+from frappe.query_builder.functions import Sum
 from frappe.utils import flt, nowdate
 
 import erpnext
@@ -69,6 +70,40 @@ class EmployeePaymentEntry(PaymentEntry):
 							d.db_set(field, value)
 						else:
 							d.set(field, value)
+
+
+PAID_BY_PAYMENT_ENTRY = ("Gratuity", "Leave Encashment")
+
+
+def paid_by_payment_entries(doctype, name):
+	"""What submitted payment entries have allocated to a Gratuity or Leave Encashment.
+
+	ERPNext keeps this in the advance ledger, which it writes only for an account of
+	type Payable. The standard Payroll Payable account has no type: paid there, the
+	document would stay Unpaid and could be paid again."""
+	reference = frappe.qb.DocType("Payment Entry Reference")
+	paid = (
+		frappe.qb.from_(reference)
+		.select(Sum(reference.allocated_amount))
+		.where(
+			(reference.reference_doctype == doctype)
+			& (reference.reference_name == name)
+			& (reference.docstatus == 1)
+		)
+	).run()
+	return flt(paid[0][0]) if paid else 0
+
+
+def update_paid_amounts(doc, method=None):
+	"""on_submit and on_cancel of a Payment Entry: the Gratuity or Leave Encashment it
+	pays is marked paid, or unpaid again."""
+	paid = dict.fromkeys(
+		(row.reference_doctype, row.reference_name)
+		for row in doc.get("references") or []
+		if row.reference_doctype in PAID_BY_PAYMENT_ENTRY and row.reference_name
+	)
+	for doctype, name in paid:
+		frappe.get_doc(doctype, name).set_total_advance_paid()
 
 
 @frappe.whitelist()

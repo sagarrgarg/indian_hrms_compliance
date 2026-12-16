@@ -143,6 +143,8 @@ class Gratuity(AccountsController):
 			additional_salary.submit()
 
 	def set_total_advance_paid(self):
+		from indian_hrms_compliance.overrides.employee_payment_entry import paid_by_payment_entries
+
 		aple = frappe.qb.DocType("Advance Payment Ledger Entry")
 		paid_amount = (
 			frappe.qb.from_(aple)
@@ -153,7 +155,7 @@ class Gratuity(AccountsController):
 				& (aple.against_voucher_no == self.name)
 				& (aple.delinked == 0)
 			)
-		).run(as_dict=True)[0].paid_amount or 0
+		).run(as_dict=True)[0].paid_amount or paid_by_payment_entries(self.doctype, self.name)
 
 		if flt(paid_amount) > self.amount:
 			frappe.throw(_("Row {0}# Paid Amount cannot be greater than Total amount"))

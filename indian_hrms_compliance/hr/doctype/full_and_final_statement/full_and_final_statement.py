@@ -208,12 +208,7 @@ class FullandFinalStatement(Document):
 		jv.voucher_type = "Bank Entry"
 		jv.posting_date = today()
 
-		# What a salary slip pays is on the statement but not in this entry, so the bank
-		# line is worked on what the entry itself pays.
-		paid_here = sum(
-			flt(d.amount) for d in self.payables if flt(d.amount) > 0 and not d.paid_via_salary_slip
-		)
-		difference = paid_here - self.total_receivable_amount
+		difference = self.net_payable()
 
 		for data in self.payables:
 			if flt(data.amount) > 0 and not data.paid_via_salary_slip:
@@ -266,19 +261,55 @@ class FullandFinalStatement(Document):
 		jv.append(
 			"accounts",
 			{
+				"account": frappe.get_cached_value("Company", self.company, "default_bank_account"),
 				"credit_in_account_currency": difference if difference > 0 else 0,
 				"debit_in_account_currency": -(difference) if difference < 0 else 0,
 				"reference_type": self.doctype,
 				"reference_name": self.name,
 			},
 		)
+		# Left empty, the form fills in the cost centre of the user's own default company,
+		# and an entry of any other company is then refused.
+		cost_center = self.cost_center()
+		for row in jv.accounts:
+			row.cost_center = cost_center
 		return jv
 
+	def net_payable(self):
+		"""What the statement's own entry pays the employee, or takes when negative. What a
+		salary slip pays is on the statement but not in that entry."""
+		paid_here = sum(
+			flt(d.amount) for d in self.payables if flt(d.amount) > 0 and not d.paid_via_salary_slip
+		)
+		return paid_here - flt(self.total_receivable_amount)
+
+	def money_moved_by(self, entry):
+		"""Above zero when a journal entry moves the statement's money the way its payment
+		does, below zero when it moves it back: a reversal."""
+		moved = sum(
+			flt(row.credit_in_account_currency) - flt(row.debit_in_account_currency)
+			for row in entry.accounts
+			if row.reference_type == self.doctype and row.reference_name == self.name
+		)
+		return moved * self.net_payable()
+
+	def cost_center(self):
+		"""The employee's payroll cost centre when it is one of this company, else the company's."""
+		own = frappe.db.get_value("Employee", self.employee, "payroll_cost_center")
+		if own and frappe.db.get_value("Cost Center", own, "company") == self.company:
+			return own
+		return frappe.get_cached_value("Company", self.company, "cost_center")
+
 	def update_reference_document_payment_status(self, payable):
-		doc = frappe.get_cached_doc(payable.reference_document_type, payable.reference_document)
-		amount = payable.amount if self.docstatus == 1 and self.status == "Paid" else 0
-		doc.db_set("paid_amount", amount)
-		doc.set_status(update=True)
+		doc = frappe.get_doc(payable.reference_document_type, payable.reference_document)
+		if self.docstatus == 1 and self.status == "Paid":
+			# the line is what was still open on the document, so it is now paid in full
+			total = doc.amount if doc.doctype == "Gratuity" else doc.encashment_amount
+			doc.db_set("paid_amount", total)
+			doc.set_status(update=True)
+		else:
+			# back to what its own payment entries paid, usually nothing
+			doc.set_total_advance_paid()
 
 	def update_linked_payable_documents(self):
 		"""update payment status in linked payable documents"""
@@ -311,8 +342,11 @@ def get_account_and_amount(ref_doctype, ref_document, company):
 		return [payable_account, amount]
 
 	if ref_doctype == "Gratuity":
-		payable_account, amount = frappe.db.get_value("Gratuity", ref_document, ["payable_account", "amount"])
-		return [payable_account, amount]
+		payable_account, amount, paid = frappe.db.get_value(
+			"Gratuity", ref_document, ["payable_account", "amount", "paid_amount"]
+		)
+		# less what its own payment entries have paid already
+		return [payable_account, flt(amount) - flt(paid)]
 
 	if ref_doctype == "Expense Claim":
 		details = frappe.db.get_value(
@@ -345,18 +379,35 @@ def get_account_and_amount(ref_doctype, ref_document, company):
 		return [payment_account, amount]
 
 	if ref_doctype == "Leave Encashment":
-		amount = frappe.db.get_value("Leave Encashment", ref_document, "encashment_amount")
-		payable_account = frappe.get_cached_value("Company", company, "default_payroll_payable_account")
-		return [payable_account, amount]
+		amount, paid, payable_account = frappe.db.get_value(
+			"Leave Encashment", ref_document, ["encashment_amount", "paid_amount", "payable_account"]
+		)
+		# the account the encashment itself was booked to, so that paying it clears it
+		payable_account = payable_account or frappe.get_cached_value(
+			"Company", company, "default_payroll_payable_account"
+		)
+		return [payable_account, flt(amount) - flt(paid)]
 
 
 def update_full_and_final_statement_status(doc, method=None):
 	"""Updates FnF status on Journal Entry Submission/Cancellation"""
-	status = "Paid" if doc.docstatus == 1 else "Unpaid"
-
-	for entry in doc.accounts:
-		if entry.reference_type == "Full and Final Statement":
-			fnf = frappe.get_doc("Full and Final Statement", entry.reference_name)
-			fnf.db_set("status", status)
-			fnf.notify_update()
-			fnf.update_linked_payable_documents()
+	statements = dict.fromkeys(
+		entry.reference_name
+		for entry in doc.accounts
+		if entry.reference_type == "Full and Final Statement" and entry.reference_name
+	)
+	for name in statements:
+		fnf = frappe.get_doc("Full and Final Statement", name)
+		moved = fnf.money_moved_by(doc)
+		if doc.docstatus == 1 and moved > 0 and fnf.status == "Paid":
+			frappe.throw(
+				_(
+					"Full and Final Statement {0} is already paid: this entry would pay it a second time."
+				).format(name),
+				title=_("Already Paid"),
+			)
+		# a reversal takes the payment back, and cancelling the reversal restores it
+		paid = (doc.docstatus == 1) != (moved < 0)
+		fnf.db_set("status", "Paid" if paid else "Unpaid")
+		fnf.notify_update()
+		fnf.update_linked_payable_documents()

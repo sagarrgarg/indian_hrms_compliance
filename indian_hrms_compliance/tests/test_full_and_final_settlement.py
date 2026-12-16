@@ -12,6 +12,7 @@ are income and that no salary slip pays.
 """
 
 import unittest
+import unittest.mock
 from unittest.mock import patch
 
 import frappe
@@ -351,6 +352,33 @@ class TestPaymentEntry(unittest.TestCase):
 		# the employee owes the balance: the bank line is a receipt
 		self.assertEqual(rows[("Full and Final Statement", "FNF-X")].debit_in_account_currency, 9500)
 
+	def entry_rows(self, own_cost_center_of):
+		doc = self.statement()
+		doc.append("payables", {"component": "Gratuity", "amount": 100000, "account": "Payable - X"})
+		doc.append("receivables", {"component": "Notice Period Shortfall", "amount": 20000})
+		doc.total_payable_amount, doc.total_receivable_amount = 100000, 20000
+		looked_up = {"Employee": "Own - X", "Cost Center": own_cost_center_of}
+		company = {"cost_center": "Main - X", "default_bank_account": "Bank - X"}
+		with (
+			patch.object(
+				frappe.db, "get_value", side_effect=lambda doctype, *args, **kwargs: looked_up[doctype]
+			),
+			patch.object(frappe, "get_cached_value", side_effect=lambda doctype, name, field: company[field]),
+		):
+			return doc.create_journal_entry().accounts
+
+	def test_every_line_carries_a_cost_centre_of_the_company(self):
+		# left empty, the form puts in the cost centre of the user's own default company
+		rows = self.entry_rows(own_cost_center_of="_Test Company")
+		self.assertEqual({r.cost_center for r in rows}, {"Own - X"})
+		rows = self.entry_rows(own_cost_center_of="Another Company")
+		self.assertEqual({r.cost_center for r in rows}, {"Main - X"})
+
+	def test_the_bank_line_starts_on_the_company_bank_account(self):
+		rows = self.entry_rows(own_cost_center_of="_Test Company")
+		bank = next(r for r in rows if r.reference_type == "Full and Final Statement")
+		self.assertEqual(bank.account, "Bank - X")
+
 	def test_paying_a_statement_with_blank_lines_does_not_fail(self):
 		doc = self.statement()
 		doc.append("payables", {"component": "Gratuity", "reference_document_type": "Gratuity"})
@@ -394,3 +422,200 @@ class TestPaymentEntry(unittest.TestCase):
 		self.assertFalse(doc.pays_or_recovers_anything())
 		doc.append("receivables", {"component": "Employee Advance", "amount": 100})
 		self.assertTrue(doc.pays_or_recovers_anything())
+
+
+class TestPaidOnce(unittest.TestCase):
+	"""Every line is paid once: by the statement's journal entry, or from the
+	document's own form before the statement is submitted."""
+
+	def statement(self):
+		doc = frappe.new_doc("Full and Final Statement")
+		doc.update({"company": "_Test Company", "employee": "EMP-X", "name": "FNF-X"})
+		return doc
+
+	def payment(self, *references):
+		return frappe._dict(
+			references=[frappe._dict(reference_doctype=d, reference_name=n) for d, n in references]
+		)
+
+	def test_a_document_on_a_submitted_statement_is_not_paid_from_its_own_form(self):
+		with patch(f"{MODULE}._statement_paying", return_value="FNF-1"):
+			with self.assertRaises(frappe.ValidationError) as refused:
+				ext.refuse_payment_outside_statement(self.payment(("Gratuity", "GRA-1")))
+		self.assertIn("FNF-1", str(refused.exception))
+
+	def test_other_payments_are_not_looked_at(self):
+		with patch(f"{MODULE}._statement_paying", side_effect=AssertionError("not asked")):
+			ext.refuse_payment_outside_statement(self.payment(("Expense Claim", "EXP-1")))
+
+	def test_a_document_on_no_statement_is_paid_from_its_own_form(self):
+		with patch(f"{MODULE}._statement_paying", return_value=None):
+			ext.refuse_payment_outside_statement(self.payment(("Leave Encashment", "ENC-1")))
+
+	def entry(self, docstatus, *statements):
+		return frappe._dict(
+			docstatus=docstatus,
+			accounts=[
+				frappe._dict(reference_type="Full and Final Statement", reference_name=name)
+				for name in statements
+			]
+			+ [frappe._dict(reference_type="Expense Claim", reference_name="EXP-1")],
+		)
+
+	def statement_marked(self, entry, status, moved=1):
+		from indian_hrms_compliance.hr.doctype.full_and_final_statement import full_and_final_statement
+
+		fnf = unittest.mock.MagicMock()
+		fnf.status = status
+		fnf.money_moved_by.return_value = moved
+		with patch.object(frappe, "get_doc", return_value=fnf) as fetched:
+			full_and_final_statement.update_full_and_final_statement_status(entry)
+		return fnf, fetched
+
+	def test_a_second_entry_of_a_paid_statement_is_refused(self):
+		with self.assertRaises(frappe.ValidationError):
+			self.statement_marked(self.entry(1, "FNF-1"), "Paid")
+
+	def test_a_reversal_takes_the_payment_back(self):
+		fnf, _fetched = self.statement_marked(self.entry(1, "FNF-1"), "Paid", moved=-1)
+		fnf.db_set.assert_called_once_with("status", "Unpaid")
+
+	def test_cancelling_the_reversal_restores_the_payment(self):
+		fnf, _fetched = self.statement_marked(self.entry(2, "FNF-1"), "Unpaid", moved=-1)
+		fnf.db_set.assert_called_once_with("status", "Paid")
+
+	def test_an_entry_that_moves_nothing_marks_it_paid_as_before(self):
+		fnf, _fetched = self.statement_marked(self.entry(1, "FNF-1"), "Unpaid", moved=0)
+		fnf.db_set.assert_called_once_with("status", "Paid")
+
+	def test_which_way_an_entry_moves_the_statements_money(self):
+		doc = self.statement()
+		doc.append("payables", {"component": "Gratuity", "amount": 100000})
+		doc.append("payables", {"component": "Leave Encashment", "amount": 5000, "paid_via_salary_slip": 1})
+		doc.total_receivable_amount = 20000
+
+		def entry(debit, credit, name="FNF-X"):
+			row = frappe._dict(
+				reference_type="Full and Final Statement",
+				reference_name=name,
+				debit_in_account_currency=debit,
+				credit_in_account_currency=credit,
+			)
+			return frappe._dict(accounts=[row])
+
+		self.assertEqual(doc.net_payable(), 80000)
+		self.assertGreater(doc.money_moved_by(entry(0, 80000)), 0)
+		self.assertLess(doc.money_moved_by(entry(80000, 0)), 0)
+		self.assertEqual(doc.money_moved_by(entry(0, 80000, name="FNF-OTHER")), 0)
+		# the employee owes the balance: the receipt is a debit to the bank
+		doc.total_receivable_amount = 130000
+		self.assertGreater(doc.money_moved_by(entry(30000, 0)), 0)
+		self.assertLess(doc.money_moved_by(entry(0, 30000)), 0)
+
+	def test_two_lines_of_one_entry_pay_the_statement_once(self):
+		fnf, fetched = self.statement_marked(self.entry(1, "FNF-1", "FNF-1"), "Unpaid")
+		self.assertEqual(fetched.call_count, 1)
+		fnf.db_set.assert_called_once_with("status", "Paid")
+
+	def test_cancelling_the_entry_reopens_the_statement(self):
+		fnf, _fetched = self.statement_marked(self.entry(2, "FNF-1"), "Paid")
+		fnf.db_set.assert_called_once_with("status", "Unpaid")
+
+	def test_a_payment_entry_updates_each_document_once(self):
+		from indian_hrms_compliance.overrides import employee_payment_entry
+
+		paid = unittest.mock.MagicMock()
+		entry = self.payment(("Gratuity", "GRA-1"), ("Gratuity", "GRA-1"), ("Expense Claim", "EXP-1"))
+		with patch.object(frappe, "get_doc", return_value=paid) as fetched:
+			employee_payment_entry.update_paid_amounts(entry)
+		fetched.assert_called_once_with("Gratuity", "GRA-1")
+		paid.set_total_advance_paid.assert_called_once_with()
+
+	def test_the_encashment_is_cleared_on_the_account_it_was_booked_to(self):
+		from indian_hrms_compliance.hr.doctype.full_and_final_statement import full_and_final_statement
+
+		with patch.object(frappe.db, "get_value", return_value=(12000, 0, "Leave Payable - X")):
+			found = full_and_final_statement.get_account_and_amount("Leave Encashment", "ENC-1", "X")
+		self.assertEqual(found, ["Leave Payable - X", 12000])
+		with (
+			patch.object(frappe.db, "get_value", return_value=(12000, None, None)),
+			patch.object(frappe, "get_cached_value", return_value="Payroll Payable - X"),
+		):
+			found = full_and_final_statement.get_account_and_amount("Leave Encashment", "ENC-1", "X")
+		self.assertEqual(found, ["Payroll Payable - X", 12000])
+
+	def test_a_part_paid_document_is_on_the_statement_for_the_rest(self):
+		from indian_hrms_compliance.hr.doctype.full_and_final_statement import full_and_final_statement
+
+		with patch.object(frappe.db, "get_value", return_value=("Payable - X", 100000, 30000)):
+			found = full_and_final_statement.get_account_and_amount("Gratuity", "GRA-1", "X")
+		self.assertEqual(found, ["Payable - X", 70000])
+		with patch.object(frappe.db, "get_value", return_value=(12000, 2000, "Payable - X")):
+			found = full_and_final_statement.get_account_and_amount("Leave Encashment", "ENC-1", "X")
+		self.assertEqual(found, ["Payable - X", 10000])
+
+	def linked(self, statement_status, doctype="Gratuity"):
+		doc = self.statement()
+		doc.docstatus, doc.status = 1, statement_status
+		paid = unittest.mock.MagicMock()
+		paid.doctype, paid.amount, paid.encashment_amount = doctype, 100000, 12000
+		line = frappe._dict(reference_document_type=doctype, reference_document="DOC-1", amount=70000)
+		with patch.object(frappe, "get_doc", return_value=paid):
+			doc.update_reference_document_payment_status(line)
+		return paid
+
+	def test_paying_the_statement_marks_the_document_paid_in_full(self):
+		paid = self.linked("Paid")
+		paid.db_set.assert_called_once_with("paid_amount", 100000)
+		self.assertEqual(
+			self.linked("Paid", "Leave Encashment").db_set.call_args.args, ("paid_amount", 12000)
+		)
+
+	def test_cancelling_the_payment_leaves_what_its_own_entries_paid(self):
+		paid = self.linked("Unpaid")
+		paid.db_set.assert_not_called()
+		paid.set_total_advance_paid.assert_called_once_with()
+
+
+class TestStatementFollowsItsDocuments(unittest.TestCase):
+	def refresh(self, docstatus, save=None):
+		statement = unittest.mock.MagicMock()
+		if save:
+			statement.save.side_effect = save
+		with (
+			patch.object(frappe, "get_all", return_value=["FNF-1", "FNF-1"]),
+			patch.object(frappe.db, "get_value", return_value=docstatus),
+			patch.object(frappe.db, "savepoint"),
+			patch.object(frappe.db, "rollback") as rolled_back,
+			patch.object(frappe, "get_doc", return_value=statement) as fetched,
+			patch.object(frappe, "log_error") as logged,
+		):
+			ext.refresh_statements(frappe._dict(doctype="Gratuity", name="GRA-1"))
+		return statement, fetched, rolled_back, logged
+
+	def test_a_draft_statement_is_worked_out_again_once(self):
+		statement, fetched, _rolled_back, _logged = self.refresh(0)
+		self.assertEqual(fetched.call_count, 1)
+		statement.save.assert_called_once_with()
+
+	def test_a_submitted_statement_is_left_alone(self):
+		statement, fetched, _rolled_back, _logged = self.refresh(1)
+		fetched.assert_not_called()
+		statement.save.assert_not_called()
+
+	def test_a_statement_that_cannot_be_saved_does_not_stop_the_document(self):
+		_statement, _fetched, rolled_back, logged = self.refresh(0, save=frappe.ValidationError("no"))
+		rolled_back.assert_called_once_with(save_point="fnf_refresh")
+		logged.assert_called_once()
+
+	def test_the_mode_of_payment_is_one_in_use(self):
+		with (
+			patch.object(frappe.db, "get_value", return_value="Bank"),
+			patch.object(frappe.db, "exists", return_value=True),
+		):
+			self.assertEqual(ext._salary_mode("EMP-1"), "Bank")
+		with (
+			patch.object(frappe.db, "get_value", return_value="By hand"),
+			patch.object(frappe.db, "exists", return_value=False),
+		):
+			self.assertIsNone(ext._salary_mode("EMP-1"))

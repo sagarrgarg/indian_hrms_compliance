@@ -286,13 +286,14 @@ def _draft_gratuity(doc):
 			"payable_account": company.default_payroll_payable_account,
 			"expense_account": _component_account(mapping and mapping.gratuity_component, doc.company),
 			"cost_center": company.cost_center,
+			"mode_of_payment": _salary_mode(doc.employee),
 		}
 	)
 	years, due = gratuity.service_years()
 	if not due or not years:
 		return None
 	try:
-		# HR completes the accounts and the mode of payment when submitting it
+		# what the masters do not give, HR completes when submitting it
 		gratuity.flags.ignore_mandatory = True
 		gratuity.insert(ignore_permissions=True)
 	except frappe.ValidationError as e:
@@ -302,6 +303,15 @@ def _draft_gratuity(doc):
 			)
 		)
 	return gratuity.name
+
+
+def _salary_mode(employee):
+	"""The way the employee's salary is paid, when a Mode of Payment by that name is in
+	use: the Gratuity form asks for one, and this is the likely answer."""
+	mode = frappe.db.get_value("Employee", employee, "salary_mode")
+	if mode and frappe.db.exists("Mode of Payment", {"name": mode, "enabled": 1}):
+		return mode
+	return None
 
 
 def _apply_auto_leave_encashment_lines(doc, notes):
@@ -462,6 +472,75 @@ def _on_draft_slips(advance):
 		.run(as_dict=True)
 	)
 	return sum(flt(row.amount) for row in rows), sorted({row.name for row in rows})
+
+
+def refresh_statements(doc, method=None):
+	"""on_submit of a Gratuity or Leave Encashment: the draft statements that list it are
+	worked out again, so they stop saying it is a draft."""
+	listed = frappe.get_all(
+		"Full and Final Outstanding Statement",
+		filters={
+			"parenttype": "Full and Final Statement",
+			"reference_document_type": doc.doctype,
+			"reference_document": doc.name,
+		},
+		pluck="parent",
+	)
+	for name in set(listed):
+		if frappe.db.get_value("Full and Final Statement", name, "docstatus") != 0:
+			continue
+		try:
+			frappe.db.savepoint("fnf_refresh")
+			statement = frappe.get_doc("Full and Final Statement", name)
+			statement.flags.ignore_permissions = True
+			statement.save()
+		except Exception:
+			# the document itself is fine; the statement follows at its own next save
+			frappe.db.rollback(save_point="fnf_refresh")
+			frappe.log_error(
+				title=f"Full and Final {name}: not refreshed after {doc.doctype} {doc.name}",
+				message=frappe.get_traceback(),
+			)
+
+
+def refuse_payment_outside_statement(doc, method=None):
+	"""validate of a Payment Entry: a Gratuity or Leave Encashment on a submitted, unpaid
+	statement is paid by that statement's journal entry. Paid from its own form as well,
+	it would be paid twice."""
+	for row in doc.get("references") or []:
+		if row.reference_doctype not in ("Gratuity", "Leave Encashment"):
+			continue
+		statement = _statement_paying(row.reference_doctype, row.reference_name)
+		if statement:
+			frappe.throw(
+				_(
+					"{0} {1} is on Full and Final Statement {2}: it is paid by the journal entry of that statement."
+				).format(_(row.reference_doctype), row.reference_name, statement),
+				title=_("Paid by the Statement"),
+			)
+
+
+def _statement_paying(ref_type, name):
+	"""The submitted, unpaid statement whose journal entry pays this document."""
+	line = frappe.qb.DocType("Full and Final Outstanding Statement")
+	statement = frappe.qb.DocType("Full and Final Statement")
+	found = (
+		frappe.qb.from_(line)
+		.join(statement)
+		.on(statement.name == line.parent)
+		.select(statement.name)
+		.where(
+			(line.reference_document_type == ref_type)
+			& (line.reference_document == name)
+			& (line.paid_via_salary_slip == 0)
+			& (line.amount > 0)
+			& (statement.docstatus == 1)
+			& (statement.status != "Paid")
+		)
+		.limit(1)
+		.run()
+	)
+	return found[0][0] if found else None
 
 
 def withdraw_pending_recoveries(doc, method=None):

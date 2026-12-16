@@ -267,8 +267,15 @@ doc_events = {
 	},
 	"Timesheet": {"validate": "indian_hrms_compliance.hr.utils.validate_active_employee"},
 	"Payment Entry": {
-		"on_submit": "indian_hrms_compliance.hr.doctype.expense_claim.expense_claim.update_payment_for_expense_claim",
-		"on_cancel": "indian_hrms_compliance.hr.doctype.expense_claim.expense_claim.update_payment_for_expense_claim",
+		"validate": "indian_hrms_compliance.overrides.full_and_final_extension.refuse_payment_outside_statement",
+		"on_submit": [
+			"indian_hrms_compliance.hr.doctype.expense_claim.expense_claim.update_payment_for_expense_claim",
+			"indian_hrms_compliance.overrides.employee_payment_entry.update_paid_amounts",
+		],
+		"on_cancel": [
+			"indian_hrms_compliance.hr.doctype.expense_claim.expense_claim.update_payment_for_expense_claim",
+			"indian_hrms_compliance.overrides.employee_payment_entry.update_paid_amounts",
+		],
 		"on_update_after_submit": "indian_hrms_compliance.hr.doctype.expense_claim.expense_claim.update_payment_for_expense_claim",
 	},
 	"Unreconcile Payment": {
@@ -408,6 +415,12 @@ doc_events = {
 		],
 		"on_cancel": "indian_hrms_compliance.hr.doctype.exit_request.exit_request.sync_settlement",
 		"on_trash": "indian_hrms_compliance.hr.doctype.exit_request.exit_request.sync_settlement",
+	},
+	"Gratuity": {
+		"on_submit": "indian_hrms_compliance.overrides.full_and_final_extension.refresh_statements",
+	},
+	"Leave Encashment": {
+		"on_submit": "indian_hrms_compliance.overrides.full_and_final_extension.refresh_statements",
 	},
 	"Employee Grievance": {
 		"validate": "indian_hrms_compliance.overrides.grievance_workflow.compute_sla_due_date",
