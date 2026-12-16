@@ -228,6 +228,22 @@ class TestWhoIsToldAsHavingLeft(unittest.TestCase):
 		for made in ([by_reason], [by_day], [under_another_record]):
 			self.assertEqual(self.january({"A": self.left()}, made=made), ({}, []))
 
+	def test_an_exit_before_they_were_taken_on_again_is_not_this_one(self):
+		# told on August's return, taken on again under the same record, left in December
+		earlier = self.carried(
+			"A", datetime.date(2026, 8, 1), wages=0, reason=esi.LEFT, last_day=datetime.date(2026, 7, 20)
+		)
+		exits, _held = self.january({"A": self.left("2026-12-20")}, made=[earlier])
+		self.assertEqual(exits, {"A": "2026-12-20"})
+		# the same under another record of the insured person
+		earlier["employee"] = "B"
+		exits, _held = self.january({"A": self.left("2026-12-20")}, made=[earlier])
+		self.assertEqual(exits, {"A": "2026-12-20"})
+		# a return of the month they left in, or of a later one, has told it
+		for month in (DECEMBER, datetime.date(2027, 2, 1)):
+			told = self.carried("A", month, wages=0, reason=esi.LEFT)
+			self.assertEqual(self.january({"A": self.left("2026-12-20")}, made=[told]), ({}, []))
+
 	def test_a_slip_still_in_draft_holds_it_back(self):
 		self.assertEqual(self.january({"A": self.left()}, drafts={"A"}), ({}, ["A (a)"]))
 

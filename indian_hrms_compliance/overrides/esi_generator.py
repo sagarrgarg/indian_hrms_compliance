@@ -409,7 +409,9 @@ def _exits_to_say(company, month_start, month_end, paid, mapping):
 
 	Not told: someone on this month's return; an insured person (the IP number) still
 	in service or paid this month under another Employee record (a transfer to a new
-	Employee ID, someone taken on again); someone a return made here has told already.
+	Employee ID, someone taken on again); someone a return made here has told already,
+	which is a return of the month they left in or a later one (an earlier one told an
+	exit before they were taken on again).
 	Held back, and named: someone with a Salary Slip still in draft, as ESIC drops an
 	insured person once told, and their wages are not on a return yet.
 
@@ -418,12 +420,14 @@ def _exits_to_say(company, month_start, month_end, paid, mapping):
 	paid_ips = {row["ip_number"] for row in paid if row["ip_number"]}
 	last_month = add_months(month_start, -1)
 	made = _returns_made(company, month_start, month_end)
-	told = {r.employee for r in made if r.last_working_day or r.reason_code_for_zero in EXIT_REASONS}
-	told_ips = {
-		r.ip_number
-		for r in made
-		if r.ip_number and (r.last_working_day or r.reason_code_for_zero in EXIT_REASONS)
-	}
+	# the latest wage month whose return told an exit, by Employee and by IP number
+	told, told_ips = {}, {}
+	for r in made:
+		if r.last_working_day or r.reason_code_for_zero in EXIT_REASONS:
+			month = getdate(r.wage_month)
+			told[r.employee] = max(told.get(r.employee, month), month)
+			if r.ip_number:
+				told_ips[r.ip_number] = max(told_ips.get(r.ip_number, month), month)
 	made_last_month = any(last_month <= getdate(r.wage_month) < month_start for r in made)
 
 	# who may have left: on a slip of last month, or carried with wages by a return made here
@@ -446,7 +450,7 @@ def _exits_to_say(company, month_start, month_end, paid, mapping):
 	in_service = None
 	covered, exits, held = None, {}, []
 	for employee, seen in candidates.items():
-		if employee in already or employee in told:
+		if employee in already:
 			continue
 		emp = (
 			frappe.db.get_value("Employee", employee, ["esic_ip_number", "relieving_date"], as_dict=True)
@@ -455,7 +459,10 @@ def _exits_to_say(company, month_start, month_end, paid, mapping):
 		if not emp.get("relieving_date") or getdate(emp.relieving_date) > month_end:
 			continue
 		ip, relieved = emp.get("esic_ip_number"), getdate(emp.relieving_date)
-		if ip and (ip in paid_ips or ip in told_ips):
+		if ip and ip in paid_ips:
+			continue
+		said = max(filter(None, (told.get(employee), told_ips.get(ip))), default=None)
+		if said and said >= get_first_day(relieved):
 			continue
 		if seen.slip:
 			figures = _slip_esi(_load_slip(seen.slip), mapping)
@@ -610,6 +617,12 @@ def build_esi_rows(company, wage_month, settings=None, mapping=None):
 
 	exits, held = _exits_to_say(company, month_start, month_end, rows, mapping)
 	rows += exits
+
+	from indian_hrms_compliance.overrides.statutory_dues import drafts_note
+
+	drafts = drafts_note(company, month_start, month_end)
+	if drafts:
+		exceptions.insert(0, drafts)
 	if held:
 		exceptions.append(
 			"- Left, but a Salary Slip of theirs is still a draft, so neither those wages nor the exit "
