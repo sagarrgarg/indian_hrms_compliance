@@ -144,3 +144,4 @@ indian_hrms_compliance.patches.v15_0.remove_retired_workspaces #2026-12-16
 indian_hrms_compliance.patches.v15_0.migrate_hr_settings_alert_role_and_lost_defaults #2026-12-17
 indian_hrms_compliance.patches.v15_0.drop_blank_fnf_lines
 indian_hrms_compliance.patches.v15_0.set_new_regime_marginal_relief
+indian_hrms_compliance.patches.v15_0.grant_hr_manager_exit_rights
