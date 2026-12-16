@@ -352,17 +352,21 @@ class TestPaymentEntry(unittest.TestCase):
 		# the employee owes the balance: the bank line is a receipt
 		self.assertEqual(rows[("Full and Final Statement", "FNF-X")].debit_in_account_currency, 9500)
 
-	def entry_rows(self, own_cost_center_of):
+	def entry_rows(self, own_cost_center_of="_Test Company", mode_account="HDFC - X"):
 		doc = self.statement()
 		doc.append("payables", {"component": "Gratuity", "amount": 100000, "account": "Payable - X"})
 		doc.append("receivables", {"component": "Notice Period Shortfall", "amount": 20000})
 		doc.total_payable_amount, doc.total_receivable_amount = 100000, 20000
-		looked_up = {"Employee": "Own - X", "Cost Center": own_cost_center_of}
+		employee = {"payroll_cost_center": "Own - X", "salary_mode": "Bank"}
 		company = {"cost_center": "Main - X", "default_bank_account": "Bank - X"}
+
+		def looked_up(doctype, name, field, *args, **kwargs):
+			if doctype == "Employee":
+				return employee[field]
+			return own_cost_center_of if doctype == "Cost Center" else mode_account
+
 		with (
-			patch.object(
-				frappe.db, "get_value", side_effect=lambda doctype, *args, **kwargs: looked_up[doctype]
-			),
+			patch.object(frappe.db, "get_value", side_effect=looked_up),
 			patch.object(frappe, "get_cached_value", side_effect=lambda doctype, name, field: company[field]),
 		):
 			return doc.create_journal_entry().accounts
@@ -374,10 +378,13 @@ class TestPaymentEntry(unittest.TestCase):
 		rows = self.entry_rows(own_cost_center_of="Another Company")
 		self.assertEqual({r.cost_center for r in rows}, {"Main - X"})
 
-	def test_the_bank_line_starts_on_the_company_bank_account(self):
-		rows = self.entry_rows(own_cost_center_of="_Test Company")
-		bank = next(r for r in rows if r.reference_type == "Full and Final Statement")
-		self.assertEqual(bank.account, "Bank - X")
+	def test_the_bank_line_starts_on_the_account_the_salary_is_paid_from(self):
+		def bank(rows):
+			return next(r for r in rows if r.reference_type == "Full and Final Statement").account
+
+		self.assertEqual(bank(self.entry_rows()), "HDFC - X")
+		# the mode has no account for this company: the company's own bank account
+		self.assertEqual(bank(self.entry_rows(mode_account=None)), "Bank - X")
 
 	def test_paying_a_statement_with_blank_lines_does_not_fail(self):
 		doc = self.statement()

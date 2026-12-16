@@ -261,7 +261,7 @@ class FullandFinalStatement(Document):
 		jv.append(
 			"accounts",
 			{
-				"account": frappe.get_cached_value("Company", self.company, "default_bank_account"),
+				"account": self.bank_account(),
 				"credit_in_account_currency": difference if difference > 0 else 0,
 				"debit_in_account_currency": -(difference) if difference < 0 else 0,
 				"reference_type": self.doctype,
@@ -292,6 +292,15 @@ class FullandFinalStatement(Document):
 			if row.reference_type == self.doctype and row.reference_name == self.name
 		)
 		return moved * self.net_payable()
+
+	def bank_account(self):
+		"""Where the settlement is likely paid from: the account of the mode the salary is
+		paid by, else the company's bank account. HR can change it on the entry."""
+		mode = frappe.db.get_value("Employee", self.employee, "salary_mode")
+		account = mode and frappe.db.get_value(
+			"Mode of Payment Account", {"parent": mode, "company": self.company}, "default_account"
+		)
+		return account or frappe.get_cached_value("Company", self.company, "default_bank_account")
 
 	def cost_center(self):
 		"""The employee's payroll cost centre when it is one of this company, else the company's."""
