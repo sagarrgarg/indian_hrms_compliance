@@ -9,13 +9,25 @@ slips can never disagree.
 Rules (Code on Social Security 2020 and its Central Rules 2026):
   Rates    employer 3.25% and employee 0.75% of the wages, each rounded to the
            next higher rupee (rule 19).
-  Ceiling  wages up to 21,000 a month; 25,000 for a person with disability
-           (S.O. of 21 November 2025).
+  Ceiling  wages up to 21,000 a month; 25,000 for a person with disability,
+           marked on the Employee (S.O. 6339(E) of 20 November 2026; rule 50 of
+           the 1950 Rules before).
+  Exempt   no employee's share on an average daily wage up to 176; the employer's
+           share stays payable (S.O. 6338(E) of 20 November 2026, by reference
+           to rule 52 of the 1950 Rules). A monthly rate is divided by 26
+           (rule 2(1)(h)).
+  Relief   no employer's share for a person with disability for three years from
+           the start of the contribution period; the Central Government pays
+           the Corporation (rule 19(2) and (3)). The rule does not say which
+           period: the one the employee joined in is taken.
   Periods  contribution periods run 1 April - 30 September and 1 October -
            31 March (ESI Regulations 2026, reg. 5). An employee whose wages go
            over the ceiling after a period has begun stays covered until it ends
            (S.O. 2351(E), 8 May 2026): see ``stays_covered``, which the Salary
            Slip uses so the deduction does not stop with the raise.
+
+The Salary Slip asks ``share_not_due`` before it works out an ESI component, so
+the two shares that are not payable are neither deducted nor booked.
 
 Whitelisted entry point: ``generate_esi_monthly(esi_monthly_name)``.
 Due-date reminders come from the Compliance Calendar.
@@ -29,6 +41,8 @@ from datetime import date
 import frappe
 from frappe import _
 from frappe.utils import (
+	add_days,
+	add_years,
 	flt,
 	get_first_day,
 	get_last_day,
@@ -43,6 +57,12 @@ from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_com
 from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 ESI_SETTINGS = ("esi_wage_ceiling", "esi_wage_ceiling_disabled", "esi_employee_rate_pct", "esi_employer_rate_pct")
+# no employee's share on an average daily wage up to this (S.O. 6338(E), rule 52)
+ESI_EXEMPT_DAILY_WAGE = 176
+# a monthly rate is this many days' wages (Central Rules 2026, rule 2(1)(h))
+ESI_DAYS_IN_A_MONTH = 26
+# a person with disability: years without an employer's share (rule 19(2))
+ESI_DISABILITY_RELIEF_YEARS = 3
 
 
 # ---------------------------------------------------------------------------
@@ -128,7 +148,8 @@ def stays_covered(slip, salary_component):
 	"""For the Salary Slip: True when ``salary_component`` is the company's ESI
 	employee or employer component and the employee had ESI deducted earlier in
 	this contribution period. The structure's condition (wages within the ceiling)
-	no longer decides: the contribution is due until the period ends."""
+	no longer decides: the contribution is due until the period ends. Nor does it
+	decide for a person with disability, whose ceiling is the higher one."""
 	mapping = get_mapping_for_company(slip.company)
 	if not mapping or not slip.get("start_date") or not slip.get("employee"):
 		return False
@@ -140,8 +161,64 @@ def stays_covered(slip, salary_component):
 	if getattr(slip, "_esi_stays_covered", None) is None:
 		slip._esi_stays_covered = bool(
 			covered_earlier_in_period(slip.company, slip.start_date, mapping, employee=slip.employee)
-		)
+		) or _within_disability_ceiling(slip, mapping)
 	return slip._esi_stays_covered
+
+
+def _within_disability_ceiling(slip, mapping):
+	"""A person with disability is covered on wages up to the higher ceiling, which a
+	structure's condition, written for everyone, does not know."""
+	if not _with_disability(slip.employee):
+		return False
+	ceiling = flt(_hr_setting("esi_wage_ceiling_disabled"))
+	return 0 < _slip_esi(slip, mapping)["basic_da_rate"] <= ceiling
+
+
+def employee_share_exempt(monthly_wages) -> bool:
+	"""No employee's share is taken when the average daily wage is within the exempt
+	amount. ``monthly_wages`` is the rate for a full month, not what a short month
+	paid. Wages not known decide nothing."""
+	return 0 < flt(monthly_wages) <= ESI_EXEMPT_DAILY_WAGE * ESI_DAYS_IN_A_MONTH
+
+
+def employer_share_relieved_until(employee):
+	"""The day from which the employer's share is payable again for a person with
+	disability: three years after the start of the contribution period they joined
+	in. None for anyone else."""
+	if not _with_disability(employee):
+		return None
+	joined = frappe.db.get_value("Employee", employee, "date_of_joining")
+	if not joined:
+		return None
+	_label, period_start, _period_end = _esi_contribution_period(joined)
+	return getdate(add_years(period_start, ESI_DISABILITY_RELIEF_YEARS))
+
+
+def employer_share_relieved(employee, wage_month) -> bool:
+	until = employer_share_relieved_until(employee)
+	return bool(until and getdate(wage_month) < until)
+
+
+def share_not_due(slip, salary_component):
+	"""For the Salary Slip: True when ``salary_component`` is the company's ESI
+	employee component and the wages are within the exempt amount, or its ESI
+	employer component and the employee is a person with disability still within
+	the three years of relief."""
+	if not slip.get("start_date") or not slip.get("employee"):
+		return False
+	# asked for every component of the slip: the company's ESI components are read once
+	mapping = getattr(slip, "_esi_mapping", None)
+	if mapping is None:
+		mapping = slip._esi_mapping = get_mapping_for_company(slip.company) or {}
+	if not mapping or not salary_component:
+		return False
+	if salary_component == mapping.get("esi_employee_component"):
+		return employee_share_exempt(_slip_esi(slip, mapping)["basic_da_rate"])
+	if salary_component == mapping.get("esi_employer_component"):
+		if getattr(slip, "_esi_employer_relieved", None) is None:
+			slip._esi_employer_relieved = employer_share_relieved(slip.employee, slip.start_date)
+		return slip._esi_employer_relieved
+	return False
 
 
 # ---------------------------------------------------------------------------
@@ -236,10 +313,12 @@ def build_esi_rows(company, wage_month, settings=None, mapping=None):
 	Contribution Register and the Compliance Calendar, so they cannot diverge.
 	Returns ``(rows, exceptions, stats)``. Pure read: never writes.
 
-	An employee is in the return when ESI was deducted on a slip of the month, or
-	when they were covered earlier in the contribution period (then they are still
-	covered: with no pay as a zero row, with pay but no deduction as a row the
-	employer has to bear, and both are raised as points to check).
+	An employee is in the return when ESI was deducted on a slip of the month, when
+	the slip carries the employer's share alone (wages within the exempt amount: no
+	employee's share is due), or when they were covered earlier in the contribution
+	period (then they are still covered: with no pay as a zero row, with pay but no
+	deduction as a row the employer has to bear, and both are raised as points to
+	check).
 	"""
 	if mapping is None:
 		mapping = get_mapping_for_company(company)
@@ -267,10 +346,10 @@ def build_esi_rows(company, wage_month, settings=None, mapping=None):
 
 	rows, exceptions, excluded = [], [], 0
 	not_deducted, wrongly_deducted, unmatched, no_ip, employer_differs = [], [], [], [], []
-	with_disability, left_out = [], []
+	no_employer_share, left_out, exempt, exempt_deducted, employer_alone = [], [], [], [], []
 	for employee, agg in by_employee.items():
 		continues = employee in earlier
-		if not agg["employee"] and not continues:
+		if not agg["employee"] and not agg["employer"] and not continues:
 			excluded += 1
 			if 0 < agg["basic_da_rate"] <= _wage_ceiling(employee, settings):
 				left_out.append(
@@ -292,20 +371,33 @@ def build_esi_rows(company, wage_month, settings=None, mapping=None):
 			ceiling = _wage_ceiling(employee, settings)
 			if agg["basic_da_rate"] > ceiling and not continues:
 				wrongly_deducted.append(f"{label}: monthly wages {agg['basic_da_rate']:,.0f}")
+			if employee_share_exempt(agg["basic_da_rate"]):
+				exempt_deducted.append(f"{label}: {employee_share:,.0f}")
 		else:
-			# covered for the rest of the period, nothing deducted this month
+			# covered, and nothing deducted this month
 			wages = agg["basic_da"] or agg["gross"]
-			employee_share = round_up(wages * employee_rate)
-			if wages:
-				not_deducted.append(f"{label}: wages {wages:,.0f}, employee share {employee_share:,.0f}")
+			if agg["employer"]:
+				base, matched = esi_wages(agg["employer"], agg, employer_rate)
+				wages = base if matched else wages
+			if employee_share_exempt(agg["basic_da_rate"]):
+				employee_share = 0
+				exempt.append(label)
+			else:
+				employee_share = round_up(wages * employee_rate)
+				if wages:
+					(not_deducted if continues else employer_alone).append(
+						f"{label}: wages {wages:,.0f}, employee share {employee_share:,.0f}"
+					)
 		# what the portal charges on these wages; the slip's own row is bookkeeping
 		employer_share = round_up(wages * employer_rate)
+		until = employer_share_relieved_until(employee)
+		if until and month_start < until:
+			employer_share = 0
+			no_employer_share.append(f"{label}: until {add_days(until, -1).strftime('%d %b %Y')}")
 		if agg["employer"] and abs(agg["employer"] - employer_share) > 1:
 			employer_differs.append(f"{label}: booked {agg['employer']:,.0f}, payable {employer_share:,.0f}")
 		if not emp.get("esic_ip_number"):
 			no_ip.append(label)
-		if _with_disability(employee):
-			with_disability.append(label)
 		relieved = getdate(emp.get("relieving_date")) if emp.get("relieving_date") else None
 		rows.append(
 			{
@@ -328,6 +420,22 @@ def build_esi_rows(company, wage_month, settings=None, mapping=None):
 			"contribution period) but nothing was deducted this month, so the employer bears both "
 			"shares: " + _name_list(not_deducted)
 		)
+	if employer_alone:
+		exceptions.append(
+			"- The slip carries the employer's ESI share but no employee's share was deducted, and "
+			"the wages are above the exempt amount, so the employer bears both shares. Check the "
+			"structure's ESI formula: " + _name_list(employer_alone)
+		)
+	if exempt:
+		exceptions.append(
+			f"- Average daily wage within {ESI_EXEMPT_DAILY_WAGE}: no employee's share is due, the "
+			"employer's share is (S.O. 6338(E) of 20 November 2026): " + _name_list(exempt)
+		)
+	if exempt_deducted:
+		exceptions.append(
+			f"- ESI deducted although the average daily wage is within {ESI_EXEMPT_DAILY_WAGE}, where "
+			"no employee's share is due. Refund it: " + _name_list(exempt_deducted)
+		)
 	if left_out and rows:
 		exceptions.append(
 			"- No ESI deducted although the monthly wages are within the ceiling (21,000; 25,000 for a "
@@ -347,14 +455,15 @@ def build_esi_rows(company, wage_month, settings=None, mapping=None):
 		)
 	if employer_differs:
 		exceptions.append(
-			"- The employer's share payroll booked differs from 3.25% of the wages in the return: "
-			+ _name_list(employer_differs)
+			"- The employer's share payroll booked differs from what is payable on the wages in the "
+			"return: " + _name_list(employer_differs)
 		)
-	if with_disability:
+	if no_employer_share:
 		exceptions.append(
-			"- Person with disability: the employer's share is not payable for up to three years "
-			"(Central Rules 2026, rule 19(2)). The return shows it in full; claim the relief on the "
-			"portal: " + _name_list(with_disability)
+			"- Person with disability: no employer's share is payable for three years from the start "
+			"of the contribution period they joined in (Central Rules 2026, rule 19(2)), so none is "
+			"shown. The ESIC portal leaves it out only for an insured person registered there as a "
+			"person with disability. Check: " + _name_list(no_employer_share)
 		)
 	if no_ip:
 		exceptions.append(

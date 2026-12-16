@@ -964,11 +964,26 @@ def get_custom_fields():
 				"description": _("Dispensary (or IMP) and ESIC branch office the employee is attached to - printed on ESIC Form 1."),
 			},
 			{
+				# read by the ESI rules: the higher wage ceiling, and the three years
+				# without an employer's share (Central Rules 2026, rule 19(2))
+				"fieldname": "differently_abled",
+				"label": _("Person with Disability"),
+				"fieldtype": "Check",
+				"insert_after": "esic_dispensary",
+				"description": _(
+					"Under the Rights of Persons with Disabilities Act, 2016 or the National Trust Act, 1999. "
+					"ESI then covers wages up to 25,000 a month, and no employer's share is payable for "
+					"three years from the start of the contribution period the employee joined in."
+				),
+			},
+			{
 				"fieldname": "aadhaar_number",
 				"label": _("Aadhaar Number"),
 				"fieldtype": "Data",
 				"length": 12,
-				"insert_after": "esic_ip_number",
+				# one field after another: two fields after the same one, and the second
+				# drops to the end of the tab, inside the collapsed Form 11 section
+				"insert_after": "differently_abled",
 				"print_hide": 1,
 				"no_copy": 1,
 				"translatable": 0,

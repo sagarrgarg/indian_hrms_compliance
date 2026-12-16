@@ -67,13 +67,13 @@
    "fieldname": "employee_contribution",
    "fieldtype": "Currency",
    "label": "Employee Contribution",
-   "description": "0.75% of wages (waived if daily wage ≤ ₹176)."
+   "description": "0.75% of wages; nil when the average daily wage is ₹176 or less."
   },
   {
    "fieldname": "employer_contribution",
    "fieldtype": "Currency",
    "label": "Employer Contribution",
-   "description": "3.25% of wages."
+   "description": "3.25% of wages; nil for a person with disability during the three years of relief."
   },
   {
    "fieldname": "reason_code_for_zero",
@@ -91,7 +91,7 @@
  ],
  "istable": 1,
  "links": [],
- "modified": "2026-05-30 16:00:00.000000",
+ "modified": "2026-12-17 17:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "ESI Monthly Row",

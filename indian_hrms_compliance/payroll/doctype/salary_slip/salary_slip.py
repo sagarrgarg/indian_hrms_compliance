@@ -2261,6 +2261,14 @@ class SalarySlip(AccountsController):
 
 		return stays_covered(self, struct_row.salary_component)
 
+	def esi_share_not_due(self, struct_row) -> bool:
+		"""No employee's ESI share on an average daily wage within the exempt amount,
+		and no employer's share for a person with disability during the three years
+		of relief (S.O. 6338(E) of 20 November 2026; Central Rules 2026, rule 19(2))."""
+		from indian_hrms_compliance.overrides.esi_generator import share_not_due
+
+		return share_not_due(self, struct_row.salary_component)
+
 	def eval_condition_and_formula(self, struct_row, data, condition_data=None):
 		# Eligibility CONDITIONS are judged against the monthly (unprorated)
 		# component values (`condition_data`), so a threshold like PF's "monthly
@@ -2272,6 +2280,8 @@ class SalarySlip(AccountsController):
 		condition_data = condition_data if condition_data is not None else data
 		try:
 			condition, formula, amount = struct_row.condition, struct_row.formula, struct_row.amount
+			if self.esi_share_not_due(struct_row):
+				return None
 			if (
 				condition
 				and not _safe_eval(condition, self.whitelisted_globals, condition_data)
