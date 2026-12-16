@@ -111,6 +111,17 @@ def _ensure_account(company, account_name, parent_group, root_type):
 		"Account", {"company": company, "account_name": parent_group, "is_group": 1}, "name"
 	)
 	if not parent:
+		# A chart without the group: no account is made, and an employer's share
+		# without accounts is not booked. Said once for the company and the group.
+		said = frappe.flags.setdefault("payroll_account_groups_missing", set())
+		if (company, parent_group) not in said:
+			said.add((company, parent_group))
+			frappe.log_error(
+				title=f"Payroll accounts not created: no '{parent_group}' group",
+				message=f"{company} has no account group named '{parent_group}', so the accounts of its "
+				"Salary Components were not made. Set Account and Payable Account on the Salary "
+				"Components by hand: an employer's share without both is not booked.",
+			)
 		return None
 	acc = frappe.get_doc(
 		{

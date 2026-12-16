@@ -34,8 +34,18 @@ RECOMMENDED_COMPONENTS = (
 )
 
 
+# Where the state's rules write each of these components on a salary slip, and so
+# the kind of Salary Component it has to be.
+WRITTEN_AMONG = (
+	("pt_component", "Deduction"),
+	("lwf_employee_component", "Deduction"),
+	("lwf_employer_component", "Earning"),
+)
+
+
 class StatutoryComponentMapping(Document):
 	def validate(self):
+		self.validate_where_the_states_rows_go()
 		missing = [
 			self.meta.get_field(f).label
 			for f in RECOMMENDED_COMPONENTS
@@ -50,6 +60,20 @@ class StatutoryComponentMapping(Document):
 				indicator="orange",
 				alert=True,
 			)
+
+	def validate_where_the_states_rows_go(self):
+		"""Professional tax and the employee's welfare fund share are written among a
+		slip's deductions, the employer's share among its earnings, where it is booked
+		as the employer's cost. A component of the other kind would be on the slip
+		and wrong, or missing, in the books."""
+		for field, kind in WRITTEN_AMONG:
+			component = self.get(field)
+			if component and frappe.db.get_value("Salary Component", component, "type") != kind:
+				frappe.throw(
+					_("{0}: {1} has to be a Salary Component of type {2}.").format(
+						_(self.meta.get_label(field)), frappe.bold(component), _(kind)
+					)
+				)
 
 	def on_update(self):
 		"""The employer's welfare fund share is booked as the employer's cost against a
