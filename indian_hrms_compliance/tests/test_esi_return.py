@@ -151,6 +151,7 @@ class TestTheFile(unittest.TestCase):
 
 PAID = {"employee": 90, "employer": 390, "basic_da": 12000, "gross": 12000}
 UNPAID = {"employee": 0, "employer": 0, "basic_da": 0, "gross": 0}
+NO_ESI = {"employee": 0, "employer": 0, "basic_da": 30000, "gross": 30000}
 JANUARY = (datetime.date(2027, 1, 1), datetime.date(2027, 1, 31))
 NOVEMBER, DECEMBER = datetime.date(2026, 11, 1), datetime.date(2026, 12, 1)
 
@@ -174,20 +175,35 @@ class TestWhoIsToldAsHavingLeft(unittest.TestCase):
 			patch.object(
 				frappe,
 				"get_all",
-				return_value=[frappe._dict(name=e, employee=e, employee_name=e.lower()) for e in slips],
+				# a slip is named like its employee, or given as (slip, employee)
+				return_value=[
+					frappe._dict(name=slip, employee=employee, employee_name=employee.lower())
+					for slip, employee in (e if isinstance(e, tuple) else (e, e) for e in slips)
+				],
 			),
 			patch.object(
 				frappe.db, "get_value", side_effect=lambda dt, name, *a, **k: frappe._dict(employees[name])
 			),
-			patch.object(frappe.db, "exists", side_effect=lambda dt, filters: filters["employee"] in drafts),
+			patch.object(
+				frappe.db,
+				"exists",
+				side_effect=lambda dt, filters: any(e in drafts for e in filters["employee"][1]),
+			),
+			patch.object(
+				esi,
+				"_records_of_ip",
+				side_effect=lambda company, ip: [
+					n for n, e in employees.items() if e["esic_ip_number"] == ip
+				],
+			),
 			patch.object(esi, "_load_slip", side_effect=lambda name: name),
 			patch.object(esi, "_slip_esi", side_effect=on_slip),
 			patch.object(esi, "covered_earlier_in_period", return_value=set(covered)),
 			patch.object(esi, "_ips_in_service", return_value=in_service or {}),
 			patch.object(esi, "_how_they_left", return_value=(None, None)),
 		):
-			exits, held = esi._exits_to_say("Company", *JANUARY, list(paid), None)
-		return {row["employee"]: str(row["last_working_day"]) for row in exits}, held
+			exits, self.notes = esi._exits_to_say("Company", *JANUARY, list(paid), None)
+		return {row["employee"]: str(row["last_working_day"]) for row in exits}, self.notes.held
 
 	def carried(self, employee, month, wages=12000, ip="11", reason="", last_day=None):
 		return {
@@ -246,6 +262,47 @@ class TestWhoIsToldAsHavingLeft(unittest.TestCase):
 
 	def test_a_slip_still_in_draft_holds_it_back(self):
 		self.assertEqual(self.january({"A": self.left()}, drafts={"A"}), ({}, ["A (a)"]))
+
+	def test_a_draft_under_any_record_of_the_insured_person_holds_them_all(self):
+		# A went over to a new Employee record B, which has left too; B's last slip is a draft
+		employees = {"A": self.left("2026-11-30"), "B": self.left("2027-01-20")}
+		exits, held = self.january(employees, slips=("B",), made=[self.carried("A", NOVEMBER)], drafts={"B"})
+		self.assertEqual(exits, {})
+		self.assertEqual(sorted(held), ["A (a)", "B (b)"])
+
+	def test_every_slip_of_last_month_counts(self):
+		# two slips for parts of the month: the one read first carries no ESI
+		slips = (("S1", "A"), ("S2", "A"))
+		exits, _held = self.january({"A": self.left()}, slips=slips, figures={"S1": NO_ESI, "S2": PAID})
+		self.assertEqual(exits, {"A": "2026-12-20"})
+		exits, _held = self.january({"A": self.left()}, slips=slips, figures={"S1": NO_ESI, "S2": NO_ESI})
+		self.assertEqual(exits, {})
+
+	def test_a_return_that_carried_them_is_enough_whatever_last_months_slip_says(self):
+		# out of the scheme's reach this period, but ESIC has them: a return made here carried their wages
+		exits, _held = self.january(
+			{"A": self.left()}, figures={"A": NO_ESI}, made=[self.carried("A", datetime.date(2026, 9, 1))]
+		)
+		self.assertEqual(exits, {"A": "2026-12-20"})
+
+	def test_an_exit_left_out_for_its_ip_number_is_named(self):
+		# right for one person under two records; for two people, one IP number is wrong
+		paid = [{"employee": "B", "ip_number": "11"}]
+		self.assertEqual(self.january({"A": self.left()}, paid=paid), ({}, []))
+		self.assertEqual(self.notes.same_ip, ["A (a): IP 11 is with B"])
+		self.january({"A": self.left()}, in_service={"11": {"B"}})
+		self.assertEqual(self.notes.same_ip, ["A (a): IP 11 is with B"])
+		# said in the month after they left, not for the six months their wages are looked back
+		self.january({"A": self.left("2026-11-30")}, slips=(), made=[self.carried("A", NOVEMBER)], paid=paid)
+		self.assertEqual(self.notes.same_ip, [])
+
+	def test_told_in_the_month_they_left_without_a_slip_of_it_is_said(self):
+		# if days of the month are still to be paid, the exit is told too early
+		exits, _held = self.january({"A": self.left("2027-01-10")})
+		self.assertEqual(exits, {"A": "2027-01-10"})
+		self.assertEqual(self.notes.no_slip, ["A (a)"])
+		self.january({"A": self.left("2026-12-20")})
+		self.assertEqual(self.notes.no_slip, [])
 
 	def test_a_last_day_typed_late_is_still_told(self):
 		# no slip last month; an earlier return made here carried their wages
