@@ -135,7 +135,8 @@ class TestReferenceLines(unittest.TestCase):
 		self.doc.company = "_Test Company"
 		self.open = {}
 		patcher = patch(
-			f"{MODULE}._reference_state", side_effect=lambda ref_type, name, company: self.open.get(name)
+			f"{MODULE}._reference_state",
+			side_effect=lambda ref_type, name, company, on_date=None: self.open.get(name),
 		)
 		patcher.start()
 		self.addCleanup(patcher.stop)
@@ -241,6 +242,324 @@ class TestReferenceLines(unittest.TestCase):
 		self.assertIn("ENC-1 is on draft salary slip SLIP-NOV", notes[0])
 		self.assertIn("ENC-2 is to be paid through a salary slip, but no salary slip carries it", notes[1])
 		self.assertIn("ENC-3 is a draft", notes[2])
+
+
+LOANS = "indian_hrms_compliance.hr.doctype.full_and_final_statement.full_and_final_statement_loan_utils"
+
+
+class TestLoans(unittest.TestCase):
+	"""A loan still open is settled on the statement, by someone who may post loan
+	repayments. (With the real Lending app: the end-to-end loan check.)"""
+
+	def setUp(self):
+		self.doc = frappe.new_doc("Full and Final Statement")
+		self.doc.update({"company": "_Test Company", "employee": "EMP-X", "transaction_date": "2026-12-16"})
+		self.open, self.allowed, self.brought, self.asked_for = ["LOAN-1"], True, [], []
+
+		def state(ref_type, name, company, on_date=None):
+			self.asked_for.append((name, on_date))
+			if name not in self.open:
+				return None
+			return frappe._dict(
+				doctype="Loan",
+				name=name,
+				account="Loan Receipts - X",
+				amount=125082.47,
+				via_slip=False,
+				slip=None,
+				draft=False,
+				on_slips=0,
+				recovering=[],
+			)
+
+		for target, replacement in (
+			("open_loans", lambda employee, company: list(self.open)),
+			("may_settle_loans", lambda: self.allowed),
+			("bring_up_to_date", lambda loans, on_date: self.brought.append((list(loans), on_date))),
+			("_reference_state", state),
+		):
+			patcher = patch(f"{MODULE}.{target}", side_effect=replacement)
+			patcher.start()
+			self.addCleanup(patcher.stop)
+
+	def lines(self):
+		return [(r.component, r.reference_document, r.amount, r.account) for r in self.doc.receivables]
+
+	def test_an_open_loan_is_a_receivable_at_what_closes_it_on_the_statements_day(self):
+		notes = []
+		with account_types({}):
+			ext._apply_loan_lines(self.doc, notes)
+		self.assertEqual(self.lines(), [("Loan", "LOAN-1", 125082.47, "Loan Receipts - X")])
+		self.assertEqual(self.brought, [(["LOAN-1"], "2026-12-16")])
+		self.assertEqual(self.asked_for, [("LOAN-1", "2026-12-16")])
+		self.assertEqual(len(notes), 1)
+		for part in ("LOAN-1", "125,082.47", "repaid when this statement is submitted", "Loan Receipts - X"):
+			self.assertIn(part, notes[0])
+
+	def test_a_second_save_changes_nothing(self):
+		ext._apply_loan_lines(self.doc, [])
+		notes = []
+		ext._apply_loan_lines(self.doc, notes)
+		self.assertEqual(len(self.lines()), 1)
+		self.assertEqual(len(notes), 1)
+
+	def test_a_loan_repaid_meanwhile_leaves_the_statement(self):
+		ext._apply_loan_lines(self.doc, [])
+		self.open = []
+		notes = []
+		ext._apply_loan_lines(self.doc, notes)
+		self.assertEqual((self.lines(), notes), ([], []))
+
+	def test_without_the_right_to_post_repayments_it_is_said_and_no_line_is_made(self):
+		self.allowed = False
+		notes = []
+		ext._apply_loan_lines(self.doc, notes)
+		self.assertEqual((self.lines(), self.brought), ([], []))
+		self.assertIn("LOAN-1", notes[0])
+		self.assertIn("Loan Manager", notes[0])
+
+	def test_and_then_the_statement_cannot_be_submitted(self):
+		self.allowed = False
+		self.doc.docstatus = 1
+		with self.assertRaises(frappe.ValidationError) as refused:
+			ext._apply_loan_lines(self.doc, [])
+		self.assertIn("LOAN-1", str(refused.exception))
+
+	def test_no_loan_nothing_is_asked_or_said(self):
+		self.open = []
+		notes = []
+		with patch(f"{MODULE}.may_settle_loans", side_effect=AssertionError("not asked")):
+			ext._apply_loan_lines(self.doc, notes)
+		self.assertEqual((self.lines(), notes, self.brought), ([], [], []))
+
+
+class TestLoanPosting(unittest.TestCase):
+	"""What the statement asks of the Lending app, on a site with or without it."""
+
+	def setUp(self):
+		from indian_hrms_compliance.hr.doctype.full_and_final_statement import (
+			full_and_final_statement_loan_utils as loans,
+		)
+
+		self.loans = loans
+		self.doc = frappe.new_doc("Full and Final Statement")
+		self.doc.update({"company": "_Test Company", "employee": "EMP-X", "transaction_date": "2026-12-16"})
+		self.doc.name = "HR-FNF-1"
+
+	def with_lending(self, installed=True):
+		apps = ["frappe", "erpnext", "indian_hrms_compliance", *(["lending"] if installed else [])]
+		return patch.object(frappe, "get_installed_apps", return_value=apps)
+
+	def test_without_the_lending_app_there_are_no_loans_and_nothing_is_posted(self):
+		self.doc.append(
+			"receivables",
+			{
+				"component": "Loan",
+				"reference_document_type": "Loan",
+				"reference_document": "L-1",
+				"amount": 9,
+			},
+		)
+		with self.with_lending(False), patch.object(frappe, "get_doc", side_effect=AssertionError("posted")):
+			self.assertIsNone(self.loans.open_loans("EMP-X", "_Test Company"))
+			self.assertIsNone(self.loans.loan_closing_amount("L-1"))
+			self.loans.repay_loans(self.doc)
+			self.loans.cancel_loan_repayments(self.doc)
+
+	def test_only_loans_with_money_out_are_open(self):
+		with self.with_lending(), patch.object(frappe, "get_all", return_value=["L-1"]) as asked:
+			self.assertEqual(self.loans.open_loans("EMP-X", "_Test Company"), ["L-1"])
+		filters = asked.call_args.kwargs["filters"]
+		self.assertEqual(
+			(filters["applicant_type"], filters["applicant"], filters["company"], filters["docstatus"]),
+			("Employee", "EMP-X", "_Test Company", 1),
+		)
+		self.assertEqual(filters["status"], ("in", ("Partially Disbursed", "Disbursed", "Active")))
+
+	def test_the_closing_amount_leaves_out_interest_lending_only_projects(self):
+		import sys
+		import types
+
+		quoted = {"payable_amount": 125429.02, "unaccrued_interest": 346.55}
+		fake = types.ModuleType("lending.loan_management.doctype.loan_repayment.loan_repayment")
+		fake.calculate_amounts = lambda loan, on_date, kind: {**quoted, "asked": (loan, str(on_date), kind)}
+		with self.with_lending(), patch.dict(sys.modules, {fake.__name__: fake}):
+			self.assertEqual(self.loans.loan_closing_amount("L-1", "2026-12-16"), 125082.47)
+			quoted.pop("unaccrued_interest")
+			self.assertEqual(self.loans.loan_closing_amount("L-1", "2026-12-16"), 125429.02)
+
+	def test_each_loan_line_is_repaid_as_a_closure_dated_the_statements_day(self):
+		for row in (
+			{
+				"component": "Loan",
+				"reference_document_type": "Loan",
+				"reference_document": "L-1",
+				"amount": 125082.47,
+			},
+			{
+				"component": "Loan",
+				"reference_document_type": "Loan",
+				"reference_document": "L-0",
+				"amount": 0,
+			},
+			{
+				"component": "Employee Advance",
+				"reference_document_type": "Employee Advance",
+				"reference_document": "ADV-1",
+				"amount": 500,
+			},
+			{"component": "Loan", "amount": 700},
+		):
+			self.doc.append("receivables", row)
+		posted = []
+
+		class Repayment:
+			def __init__(self, values):
+				posted.append(values)
+
+			def insert(self):
+				posted[-1]["inserted"] = True
+				return self
+
+			def submit(self):
+				posted[-1]["submitted"] = True
+
+		with self.with_lending(), patch.object(frappe, "get_doc", side_effect=Repayment):
+			self.loans.repay_loans(self.doc)
+		self.assertEqual(len(posted), 1)
+		self.assertEqual(
+			posted[0],
+			{
+				"doctype": "Loan Repayment",
+				"against_loan": "L-1",
+				"company": "_Test Company",
+				"posting_date": "2026-12-16",
+				"value_date": "2026-12-16",
+				"amount_paid": 125082.47,
+				"repayment_type": "Loan Closure",
+				"reference_number": "HR-FNF-1",
+				"reference_date": "2026-12-16",
+				"inserted": True,
+				"submitted": True,
+			},
+		)
+
+	def test_cancelling_takes_back_the_repayments_that_carry_the_statements_name(self):
+		cancelled = []
+
+		class Repayment:
+			def __init__(self, doctype, name):
+				self.name = name
+
+			def cancel(self):
+				cancelled.append(self.name)
+
+		with (
+			self.with_lending(),
+			patch.object(frappe, "get_all", return_value=["LM-REP-1", "LM-REP-2"]) as asked,
+			patch.object(frappe, "get_doc", side_effect=Repayment),
+		):
+			self.loans.cancel_loan_repayments(self.doc)
+		self.assertEqual(cancelled, ["LM-REP-1", "LM-REP-2"])
+		self.assertEqual(asked.call_args.kwargs["filters"], {"reference_number": "HR-FNF-1", "docstatus": 1})
+
+	def test_a_loan_line_is_worth_its_closing_amount_on_the_repayment_account(self):
+		from indian_hrms_compliance.hr.doctype.full_and_final_statement import full_and_final_statement as fnf
+
+		with (
+			patch.object(fnf, "loan_closing_amount", return_value=125082.47) as asked,
+			patch.object(frappe.db, "get_value", return_value="Loan Receipts - X"),
+		):
+			self.assertEqual(
+				fnf.get_account_and_amount("Loan", "L-1", "_Test Company", "2026-12-16"),
+				["Loan Receipts - X", 125082.47],
+			)
+		asked.assert_called_once_with("L-1", "2026-12-16")
+
+
+def lending_on_this_bench():
+	import importlib.util
+
+	return importlib.util.find_spec("lending") is not None
+
+
+@unittest.skipUnless(lending_on_this_bench(), "the Lending app is not on this bench")
+class TestLendingContract(unittest.TestCase):
+	"""The names this app uses in the Lending app still exist there. Lending changes them
+	between versions (the loan code this replaced called a function that had been
+	rewritten); what they do is checked by the end-to-end loan check."""
+
+	def accepts(self, function, **keywords):
+		import inspect
+
+		inspect.signature(function).bind(**keywords)
+
+	def fields(self, doctype):
+		import json
+		import os
+
+		import lending
+
+		folder = frappe.scrub(doctype)
+		path = os.path.join(
+			os.path.dirname(lending.__file__), "loan_management", "doctype", folder, f"{folder}.json"
+		)
+		with open(path) as source:
+			return {field["fieldname"]: field for field in json.load(source)["fields"]}
+
+	def test_the_functions_take_what_they_are_given(self):
+		from lending.loan_management.doctype.loan_repayment.loan_repayment import calculate_amounts
+		from lending.loan_management.doctype.process_loan_demand.process_loan_demand import (
+			process_daily_loan_demands,
+		)
+		from lending.loan_management.doctype.process_loan_interest_accrual.process_loan_interest_accrual import (
+			process_loan_interest_accrual_for_loans,
+		)
+
+		import inspect
+
+		inspect.signature(calculate_amounts).bind("L-1", "2026-12-16", "Loan Closure")
+		self.accepts(
+			process_loan_interest_accrual_for_loans, posting_date="2026-12-16", loan_product="P", loan="L-1"
+		)
+		self.accepts(
+			process_daily_loan_demands,
+			posting_date="2026-12-16",
+			loan_product="P",
+			loan="L-1",
+			ignore_permissions=True,
+		)
+
+	def test_a_loan_has_the_fields_read(self):
+		from indian_hrms_compliance.hr.doctype.full_and_final_statement.full_and_final_statement_loan_utils import (
+			OPEN,
+		)
+
+		loan = self.fields("Loan")
+		for name in ("applicant_type", "applicant", "company", "status", "loan_product", "is_term_loan"):
+			self.assertIn(name, loan)
+		self.assertIn("payment_account", loan)
+		self.assertLessEqual(set(OPEN), set(loan["status"]["options"].split("\n")))
+
+	def test_a_repayment_has_the_fields_set(self):
+		repayment = self.fields("Loan Repayment")
+		for name in (
+			"against_loan",
+			"company",
+			"posting_date",
+			"value_date",
+			"amount_paid",
+			"repayment_type",
+			"reference_number",
+			"reference_date",
+		):
+			self.assertIn(name, repayment)
+		self.assertIn("Loan Closure", repayment["repayment_type"]["options"].split("\n"))
+
+	def test_the_demand_run_is_found_by_loan_and_day(self):
+		demand_run = self.fields("Process Loan Demand")
+		self.assertIn("loan", demand_run)
+		self.assertIn("posting_date", demand_run)
 
 
 class TestStatutoryBonus(unittest.TestCase):

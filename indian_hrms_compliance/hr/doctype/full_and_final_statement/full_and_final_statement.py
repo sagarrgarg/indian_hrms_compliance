@@ -7,8 +7,9 @@ from frappe.model.document import Document
 from frappe.utils import flt, get_link_to_form, today
 
 from indian_hrms_compliance.hr.doctype.full_and_final_statement.full_and_final_statement_loan_utils import (
-	cancel_loan_repayment,
-	process_loan_accrual,
+	cancel_loan_repayments,
+	loan_closing_amount,
+	repay_loans,
 )
 
 
@@ -48,7 +49,7 @@ class FullandFinalStatement(Document):
 			)
 
 	def on_submit(self):
-		process_loan_accrual(self)
+		repay_loans(self)
 		if not self.pays_or_recovers_anything():
 			# every line is paid through a salary slip or is nil: no payment entry will
 			# ever come to mark the statement Paid
@@ -63,7 +64,7 @@ class FullandFinalStatement(Document):
 
 	def on_cancel(self):
 		self.ignore_linked_doctypes = ("GL Entry",)
-		cancel_loan_repayment(self)
+		cancel_loan_repayments(self)
 
 	def validate_relieving_date(self):
 		if not self.relieving_date:
@@ -361,7 +362,7 @@ class FullandFinalStatement(Document):
 
 
 @frappe.whitelist()
-def get_account_and_amount(ref_doctype, ref_document, company):
+def get_account_and_amount(ref_doctype, ref_document, company, posting_date=None):
 	if not ref_doctype or not ref_document:
 		return None
 
@@ -396,12 +397,10 @@ def get_account_and_amount(ref_doctype, ref_document, company):
 		return [payable_account, amount]
 
 	if ref_doctype == "Loan":
-		details = frappe.db.get_value(
-			"Loan", ref_document, ["payment_account", "total_payment", "total_amount_paid"], as_dict=1
-		)
-		payment_account = details.payment_account
-		amount = details.total_payment - details.total_amount_paid
-		return [payment_account, amount]
+		# what closes it on the day, not every instalment still to come: interest that
+		# has not run yet is not owed by someone who repays now
+		payment_account = frappe.db.get_value("Loan", ref_document, "payment_account")
+		return [payment_account, loan_closing_amount(ref_document, posting_date)]
 
 	if ref_doctype == "Employee Advance":
 		details = frappe.db.get_value(

@@ -4,8 +4,8 @@
 """What a Full and Final Statement works out by itself.
 
 On every save of a draft: the notice line, gratuity, leave encashment, the advances
-the employee still holds and the expense claims still owed, tax on the taxable
-lines, and a note of whatever HR has to look at before paying. Kept out of the
+and loans the employee still holds and the expense claims still owed, tax on the
+taxable lines, and a note of whatever HR has to look at before paying. Kept out of the
 core FullandFinalStatement class so upstream diffs stay clean.
 
 Wired in hooks.py under doc_events["Full and Final Statement"].
@@ -15,6 +15,11 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, add_months, cint, flt, formatdate, get_first_day, getdate, strip_html
 
+from indian_hrms_compliance.hr.doctype.full_and_final_statement.full_and_final_statement_loan_utils import (
+	bring_up_to_date,
+	may_settle_loans,
+	open_loans,
+)
 from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 NOTICE_RECOVERY_COMPONENT = "Notice Period Shortfall"
@@ -476,6 +481,40 @@ def _apply_outstanding_lines(doc, notes):
 		pluck="name",
 	)
 	_sync_reference_lines(doc, "payables", "Expense Claim", "Expense Claim", claims, notes)
+	_apply_loan_lines(doc, notes)
+
+
+def _apply_loan_lines(doc, notes):
+	"""A loan still open is recovered here: one receivable line per loan, at what closes
+	it on the statement's day, repaid when the statement is submitted. It takes someone
+	who may post loan repayments; nothing happens without the Lending app."""
+	loans = open_loans(doc.employee, doc.company) or []
+	if not loans and not any(row.reference_document_type == "Loan" for row in doc.get("receivables") or []):
+		return
+	if loans and not may_settle_loans():
+		message = _(
+			"A loan is still open ({0}). Only someone who may post loan repayments (role Loan Manager) "
+			"can settle it: ask them to save and submit this statement."
+		).format(", ".join(loans))
+		if doc.docstatus == 1:
+			frappe.throw(message, title=_("Open Loan"))
+		notes.append(message)
+		return
+	bring_up_to_date(loans, doc.transaction_date)
+	_sync_reference_lines(doc, "receivables", "Loan", "Loan", loans, notes, doc.transaction_date)
+	for row in doc.get("receivables") or []:
+		if row.reference_document_type == "Loan" and row.reference_document:
+			notes.append(
+				_(
+					"Loan {0}: {1} closes it on {2}. It is repaid when this statement is submitted; "
+					"the journal entry then credits {3}."
+				).format(
+					row.reference_document,
+					_money(doc, row.amount),
+					formatdate(doc.transaction_date),
+					row.account,
+				)
+			)
 
 
 def _on_draft_slips(advance):
@@ -619,7 +658,7 @@ def _drop_blank_lines(doc):
 			doc.set(table, keep)
 
 
-def _sync_reference_lines(doc, table, component, ref_type, names, notes=None):
+def _sync_reference_lines(doc, table, component, ref_type, names, notes=None, on_date=None):
 	"""One line for each document in ``names``, at the amount still open on it. A line
 	whose document is gone or has nothing open goes too; a line HR typed in without a
 	document is left as it is."""
@@ -629,7 +668,9 @@ def _sync_reference_lines(doc, table, component, ref_type, names, notes=None):
 	for row in rows:
 		if not row.reference_document:
 			continue
-		state = _reference_state(row.reference_document_type or ref_type, row.reference_document, doc.company)
+		state = _reference_state(
+			row.reference_document_type or ref_type, row.reference_document, doc.company, on_date
+		)
 		if not state or row.reference_document in seen:
 			stale.append(row)
 			continue
@@ -641,7 +682,7 @@ def _sync_reference_lines(doc, table, component, ref_type, names, notes=None):
 	for name in wanted:
 		if name in seen:
 			continue
-		state = _reference_state(ref_type, name, doc.company)
+		state = _reference_state(ref_type, name, doc.company, on_date)
 		if not state:
 			continue
 		row = doc.append(
@@ -656,9 +697,10 @@ def _sync_reference_lines(doc, table, component, ref_type, names, notes=None):
 		_fill_reference_line(doc, row, state, notes)
 
 
-def _reference_state(ref_type, name, company):
+def _reference_state(ref_type, name, company, on_date=None):
 	"""What is open on a referenced document, or None when it is gone, cancelled or
-	has nothing left to settle (already paid, by a payment or on a submitted slip)."""
+	has nothing left to settle (already paid, by a payment or on a submitted slip).
+	A loan is worth what closes it on ``on_date``."""
 	from indian_hrms_compliance.hr.doctype.full_and_final_statement.full_and_final_statement import (
 		get_account_and_amount,
 	)
@@ -684,7 +726,7 @@ def _reference_state(ref_type, name, company):
 		elif found.docstatus == 1 and found.status == "Paid":
 			return None
 
-	account, amount = get_account_and_amount(ref_type, name, company) or (None, 0)
+	account, amount = get_account_and_amount(ref_type, name, company, on_date) or (None, 0)
 	on_slips, recovering = _on_draft_slips(name) if ref_type == "Employee Advance" else (0, [])
 	amount = flt(amount) - on_slips
 	if amount <= 0:
