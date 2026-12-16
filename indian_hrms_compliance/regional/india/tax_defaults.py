@@ -112,7 +112,8 @@ def seed_old_regime_slab():
 
 def seed_new_regime_slab():
 	"""National New-Regime Income Tax Slab (FY 2025-26 — the default regime):
-	std deduction ₹75k, 87A rebate up to ₹12L taxable, 4% cess, restructured
+	std deduction ₹75k, 87A rebate up to ₹12L taxable with marginal relief just
+	above it, 4% cess, restructured
 	slabs (nil up to ₹4L; 5/10/15/20/25/30%). The new regime does not allow
 	Chapter VI-A deductions / exemptions, so allow_tax_exemption is off."""
 	if frappe.db.exists("Income Tax Slab", NEW_REGIME_SLAB):
@@ -127,6 +128,8 @@ def seed_new_regime_slab():
 			"allow_tax_exemption": 0,
 			"standard_tax_exemption_amount": 75000,
 			"tax_relief_limit": 1200000,
+			# just above 12,00,000 the tax cannot exceed the income over it
+			"marginal_relief_limit": 1275000,
 			"slabs": [
 				{"from_amount": 400001, "to_amount": 800000, "percent_deduction": 5},
 				{"from_amount": 800001, "to_amount": 1200000, "percent_deduction": 10},

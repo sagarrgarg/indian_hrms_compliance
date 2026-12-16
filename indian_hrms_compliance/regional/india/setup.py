@@ -293,6 +293,8 @@ def get_custom_fields():
 				"description": "Maximum taxable income for which marginal relief can be applied. Beyond this limit, normal tax slabs are used for tax calculation.",
 				"insert_after": "column_break_pdmy",
 				"depends_on": "eval:doc.tax_relief_limit > 0 && doc.currency == 'INR'",
+				# a slab in use cannot be amended (salary structure assignments point at it)
+				"allow_on_submit": 1,
 			}
 		],
 	}
