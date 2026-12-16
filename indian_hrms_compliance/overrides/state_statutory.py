@@ -19,10 +19,17 @@ Statutory Component Mapping pointing at the PT / LWF salary components.
 from decimal import ROUND_HALF_UP, Decimal
 
 import frappe
+from frappe import _
 from frappe.utils import flt, getdate
 
 
 def apply_state_statutory_overrides(slip):
+	"""Write the professional tax and the welfare fund of the slip's work state.
+
+	Only what the state gives is written. A row of these components that nothing
+	writes (the state levies none, not in the slip's month, the work state is not
+	known; a row of an earlier save, or one typed on the slip) goes with the other
+	rows nothing gives: ``SalarySlip.drop_rows_nothing_gives``."""
 	mapping, state = _rules_for(slip, say=True)
 	if not state:
 		return
@@ -53,7 +60,7 @@ def written_by_state_rules(slip, among=None):
 
 	``among``: the components the caller asks about. Where none of them is mapped
 	to professional tax or the welfare fund, the work state is not looked up."""
-	if among is not None and not (_mapped_components(slip.company) & set(among)):
+	if among is not None and not (mapped_components(slip.company) & set(among)):
 		return set()
 	mapping, state = _rules_for(slip)
 	if not state:
@@ -68,7 +75,9 @@ def written_by_state_rules(slip, among=None):
 	return written
 
 
-def _mapped_components(company):
+def mapped_components(company):
+	"""The Salary Components the state's rules set for this company: professional tax
+	and both shares of the welfare fund."""
 	from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
 		get_mapping_for_company,
 	)
@@ -95,12 +104,29 @@ def _rules_for(slip, say=False):
 
 	state_code = resolve_employee_state(slip.employee)
 	if not state_code or not frappe.db.exists("Indian State", state_code):
-		if say:
-			frappe.log_error(
-				title="PT/LWF: work state not resolved",
-				message=f"Employee {slip.employee} ({slip.name or 'new slip'}): no Indian State from Branch "
-				f"State, Office address, Company address or HR Settings default ({state_code!r}). "
-				"PT / LWF not applied.",
+		# said once for a slip, however often it is worked out
+		if (
+			say
+			and not getattr(slip, "_work_state_not_known", False)
+			and not getattr(slip, "_working_copy", False)
+		):
+			slip._work_state_not_known = True
+			# kept for a slip that is saved (a payroll run shows the alert to nobody),
+			# not for every working out on a form
+			if getattr(slip, "_action", None):
+				frappe.log_error(
+					title="PT/LWF: work state not resolved",
+					message=f"Employee {slip.employee} ({slip.name or 'new slip'}): no Indian State from "
+					f"Branch State, Office address, Company address or HR Settings default ({state_code!r}). "
+					"PT / LWF not applied.",
+				)
+			frappe.msgprint(
+				_(
+					"Professional tax and the welfare fund are not worked out for {0}: the work state "
+					"is not known (Branch, office address, Company address or the default in HR Settings)."
+				).format(slip.employee),
+				alert=True,
+				indicator="orange",
 			)
 		return None, None
 	return mapping, frappe.get_cached_doc("Indian State", state_code)
@@ -196,19 +222,20 @@ def _set_statistical_earning(slip, component, amount):
 		return
 	if row:
 		if _goes_at_nil(row, amount):
-			slip.remove(row)
 			return
 		row.amount = amount
 		row.default_amount = amount
+		row.depends_on_payment_days = 0
 		row.statistical_component = 1
 		row.do_not_include_in_total = 1
 		row.do_not_include_in_accounts = 1
 		row.is_tax_applicable = 0
+		slip.given(row)
 		return
 	if amount <= 0:
 		return
 	abbr = frappe.db.get_value("Salary Component", component, "salary_component_abbr")
-	slip.append(
+	row = slip.append(
 		"earnings",
 		{
 			"salary_component": component,
@@ -223,6 +250,7 @@ def _set_statistical_earning(slip, component, amount):
 			"is_tax_applicable": 0,
 		},
 	)
+	slip.given(row)
 
 
 def _own_row(slip, table, component):
@@ -248,9 +276,9 @@ def _own_row(slip, table, component):
 
 
 def _goes_at_nil(row, amount):
-	"""A row brought to nothing (no paid days now, wages under the slab) goes, as no
-	row is written for nothing on a new slip: a draft saved again is what a new slip
-	would be. Not a component kept at nil on purpose."""
+	"""A row brought to nothing (no paid days now, wages under the slab) is not
+	written, as none is written for nothing on a new slip: it goes with the rows
+	nothing gives. Not a component kept at nil on purpose."""
 	return amount <= 0 and bool(
 		frappe.get_cached_value("Salary Component", row.salary_component, "remove_if_zero_valued")
 	)
@@ -265,10 +293,13 @@ def _set_deduction(slip, component, amount):
 		return
 	if row:
 		if _goes_at_nil(row, amount):
-			slip.remove(row)
 			return
 		row.amount = amount
 		row.default_amount = amount
+		# The state's amount is for the month as it is, not for the paid days (the flag
+		# of a row the Salary Structure wrote): the tax sets off what is deducted.
+		row.depends_on_payment_days = 0
+		slip.given(row)
 		return
 	if amount <= 0:
 		return
@@ -276,7 +307,7 @@ def _set_deduction(slip, component, amount):
 	abbr, exempt = frappe.db.get_value(
 		"Salary Component", component, ["salary_component_abbr", "exempted_from_income_tax"]
 	)
-	slip.append(
+	row = slip.append(
 		"deductions",
 		{
 			"salary_component": component,
@@ -288,3 +319,4 @@ def _set_deduction(slip, component, amount):
 			"exempted_from_income_tax": exempt,
 		},
 	)
+	slip.given(row)

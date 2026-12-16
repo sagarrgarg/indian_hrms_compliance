@@ -80,10 +80,11 @@ class AdditionalSalary(Document):
 				# done again, the slip is a draft to put right or a submitted one that
 				# keeps this from being cancelled.
 				raise
-			except frappe.ValidationError as e:
-				# The slip cannot be worked out for a reason of its own. It is left as it
-				# is: the row goes the next time the slip is saved, with whatever else is
-				# put right then.
+			except Exception as e:
+				# The slip cannot be worked out for a reason of its own: something to put
+				# right on it, or a fault in the working out. It is left as it is, and
+				# this is cancelled all the same: the row goes the next time the slip is
+				# saved, with whatever else is put right then.
 				frappe.db.rollback(save_point="additional_salary_off_slip")
 				del frappe.local.message_log[seen:]
 				frappe.log_error(

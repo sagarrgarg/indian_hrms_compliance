@@ -379,20 +379,24 @@
    "label": "Deduct Tax For Unsubmitted Tax Exemption Proof"
   },
   {
+   "description": "Worked out from the Salary Structure, Additional Salaries and the statutory rules. To pay or deduct something by hand, make an Additional Salary: an amount typed here is not kept.",
    "fieldname": "earnings",
    "fieldtype": "Table",
    "label": "Earnings",
    "oldfieldname": "earning_details",
    "oldfieldtype": "Table",
-   "options": "Salary Detail"
+   "options": "Salary Detail",
+   "read_only": 1
   },
   {
+   "description": "Worked out from the Salary Structure, Additional Salaries and the statutory rules. To pay or deduct something by hand, make an Additional Salary: an amount typed here is not kept.",
    "fieldname": "deductions",
    "fieldtype": "Table",
    "label": "Deductions",
    "oldfieldname": "deduction_details",
    "oldfieldtype": "Table",
-   "options": "Salary Detail"
+   "options": "Salary Detail",
+   "read_only": 1
   },
   {
    "description": "Employer statistical components not shown on the slip (e.g. Gratuity). Booked as Dr expense / Cr payable provisions; never part of gross or net.",
@@ -856,7 +860,7 @@
  "idx": 9,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-14 17:00:00.000000",
+ "modified": "2026-12-16 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "Salary Slip",
