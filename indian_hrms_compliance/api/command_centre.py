@@ -420,6 +420,19 @@ def _actions(scope):
 		),
 	)
 
+	_names_action(
+		actions,
+		_("Tax worked out on part of the year"),
+		"Employee",
+		# works tax out on each slab: a slab it cannot read must not take the list down
+		_guarded(_taxed_on_part_of_year, scope) or set(),
+		tone="red",
+		hint=_(
+			"Salary of earlier months of this tax year is not in the system. Enter it, and the tax "
+			"deducted on it, as opening balances on the salary structure assignment."
+		),
+	)
+
 	# confirmation, contract, retirement
 	add(
 		_("Probation ending within 30 days"),
@@ -547,6 +560,90 @@ def _without_salary_structure(scope):
 		)
 	)
 	return active - assigned
+
+
+def _taxed_on_part_of_year(scope):
+	"""Employees who were with the company in months of this tax year that no salary slip
+	covers, with no opening figures, where those months at today's pay would raise the year's
+	tax. The slips work the tax out on the months they know of."""
+	from indian_hrms_compliance.payroll.doctype.salary_slip.salary_slip import calculate_tax_by_tax_slab
+
+	year_starts = {
+		period.company or "": getdate(period.start_date)
+		for period in frappe.get_all(
+			"Payroll Period",
+			filters={"start_date": ("<=", scope.today), "end_date": (">=", scope.today)},
+			fields=["company", "start_date"],
+		)
+	}
+	if not year_starts:
+		return set()
+
+	first, latest = {}, {}
+	for slip in frappe.get_all(
+		"Salary Slip",
+		filters=_where(scope, {"docstatus": ("<", 2), "start_date": (">=", min(year_starts.values()))}),
+		fields=["employee", "company", "start_date", "gross_pay", "annual_taxable_amount"],
+		order_by="start_date asc",
+	):
+		year_start = year_starts.get(slip.company, year_starts.get(""))
+		if year_start and getdate(slip.start_date) >= year_start:
+			first.setdefault(slip.employee, (getdate(slip.start_date), year_start))
+			latest[slip.employee] = slip
+	if not first:
+		return set()
+
+	# whole months with the company, in this tax year, before the first slip
+	months = {}
+	for employee in frappe.get_all(
+		"Employee",
+		filters={"status": "Active", "name": ("in", list(first))},
+		fields=["name", "date_of_joining"],
+	):
+		started, year_start = first[employee.name]
+		since = max(year_start, getdate(employee.date_of_joining or year_start))
+		gap = (started.year - since.year) * 12 + started.month - since.month
+		if gap > 0:
+			months[employee.name] = (gap, year_start)
+	if not months:
+		return set()
+
+	slab_of, with_opening = {}, set()
+	for assignment in frappe.get_all(
+		"Salary Structure Assignment",
+		filters={"docstatus": 1, "employee": ("in", list(months)), "from_date": ("<=", scope.today)},
+		fields=[
+			"employee",
+			"from_date",
+			"income_tax_slab",
+			"taxable_earnings_till_date",
+			"tax_deducted_till_date",
+		],
+		order_by="from_date desc",
+	):
+		slab_of.setdefault(assignment.employee, assignment.income_tax_slab)
+		if getdate(assignment.from_date) >= months[assignment.employee][1] and (
+			flt(assignment.taxable_earnings_till_date) or flt(assignment.tax_deducted_till_date)
+		):
+			with_opening.add(assignment.employee)
+
+	names = set()
+	for employee, (gap, _year_start) in months.items():
+		held = flt(latest[employee].annual_taxable_amount)
+		if employee in with_opening or not slab_of.get(employee) or not held:
+			continue
+		slab = frappe.get_cached_doc("Income Tax Slab", slab_of[employee])
+		# a slab row may be tied to a condition on the employee
+		context = (
+			frappe.get_cached_doc("Employee", employee).as_dict()
+			if any(row.condition for row in slab.slabs)
+			else {}
+		)
+		whole = held + gap * flt(latest[employee].gross_pay)
+		on_whole = calculate_tax_by_tax_slab(whole, slab, None, dict(context))[0]
+		if on_whole - calculate_tax_by_tax_slab(held, slab, None, dict(context))[0] >= 1:
+			names.add(employee)
+	return names
 
 
 def _left_without_settlement(scope):

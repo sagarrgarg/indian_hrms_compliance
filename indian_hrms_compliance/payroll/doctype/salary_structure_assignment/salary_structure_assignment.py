@@ -5,7 +5,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, flt, get_link_to_form, getdate
+from frappe.utils import add_days, cint, flt, formatdate, get_last_day, get_link_to_form, getdate
 
 from indian_hrms_compliance.payroll.doctype.payroll_period.payroll_period import get_payroll_period
 from indian_hrms_compliance.payroll.utils import full_month_period
@@ -270,31 +270,75 @@ class SalaryStructureAssignment(Document):
 			frappe.throw(_("Total percentage against cost centers should be 100"))
 
 	def warn_about_missing_opening_entries(self):
-		if (
-			self.are_opening_entries_required()
-			and not self.taxable_earnings_till_date
-			and not self.tax_deducted_till_date
-		):
-			msg = _("Could not find any salary slip(s) for the employee {0}").format(self.employee)
-			msg += "<br><br>"
-			msg += _(
-				"Please specify {0} and {1} (if any), for the correct tax calculation in future salary slips."
-			).format(
-				frappe.bold(_("Taxable Earnings Till Date")),
-				frappe.bold(_("Tax Deducted Till Date")),
-			)
-			frappe.msgprint(
-				msg,
-				indicator="orange",
-				title=_("Missing Opening Entries"),
-			)
+		"""Say so when part of this tax year is not in the system: tax would then be worked
+		out on the rest of the year only."""
+		if self.taxable_earnings_till_date or self.tax_deducted_till_date:
+			return
+		if not self.are_opening_entries_required():
+			return
+		gap = year_not_held(self.employee, self.company, self.from_date, self.name)
+		if not gap:
+			return
+
+		msg = _("No salary slip of {0} is held for {1} to {2}.").format(
+			frappe.bold(self.employee_name or self.employee), formatdate(gap[0]), formatdate(gap[1])
+		)
+		msg += "<br><br>"
+		msg += _(
+			"If salary was paid for that time, by this company or by an earlier employer, enter it "
+			"and the tax deducted on it as {0} and {1}. Without them, tax is worked out on the rest "
+			"of the year only."
+		).format(
+			frappe.bold(_("Taxable Earnings Till Date")),
+			frappe.bold(_("Tax Deducted Till Date")),
+		)
+		frappe.msgprint(msg, indicator="orange", title=_("Missing Opening Entries"))
 
 	@frappe.whitelist()
 	def are_opening_entries_required(self) -> bool:
-		if not get_tax_component(self.salary_structure):
-			return False
+		# a slip takes its tax component from the masters when the structure has none
+		return bool(self.income_tax_slab or get_tax_component(self.salary_structure))
 
-		return True
+
+def year_not_held(employee, company, before, assignment=None):
+	"""The part of the tax year earlier than `before` that the system holds no salary for, as
+	(first day, last day): no salary slip covers it and no assignment of the year carries
+	opening figures. None when the year is whole.
+	"""
+	period = get_payroll_period(before, before, company)
+	if not period or getdate(before) <= getdate(period.start_date):
+		return None
+
+	if frappe.get_all(
+		"Salary Structure Assignment",
+		filters={
+			"employee": employee,
+			"company": company,
+			"docstatus": 1,
+			"name": ("!=", assignment or ""),
+			"from_date": ("between", [period.start_date, before]),
+		},
+		or_filters={"taxable_earnings_till_date": (">", 0), "tax_deducted_till_date": (">", 0)},
+		limit=1,
+	):
+		return None
+
+	first = frappe.get_all(
+		"Salary Slip",
+		filters={
+			"employee": employee,
+			"docstatus": ("<", 2),
+			"start_date": ("between", [period.start_date, add_days(before, -1)]),
+		},
+		fields=["start_date"],
+		order_by="start_date asc",
+		limit=1,
+	)
+	if not first:
+		return getdate(period.start_date), add_days(getdate(before), -1)
+	if getdate(first[0].start_date) > get_last_day(period.start_date):
+		return getdate(period.start_date), add_days(getdate(first[0].start_date), -1)
+	return None
 
 
 def get_assigned_salary_structure(employee, on_date):

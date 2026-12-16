@@ -2896,9 +2896,43 @@ class SalarySlip(AccountsController):
 		return (taxable_earnings + opening_taxable_earning) - exempted_amount, exempted_amount
 
 	def get_opening_for(self, field_to_select, start_date, end_date):
-		if self._salary_structure_assignment.from_date < self.payroll_period.start_date:
-			return 0
-		return self._salary_structure_assignment.get(field_to_select) or 0
+		return self._opening_figures().get(field_to_select) or 0
+
+	def _opening_figures(self):
+		"""Earnings and tax of this tax year from before the system held the salary.
+
+		Read from the assignment in force and, when it carries neither figure, from the
+		latest earlier assignment of the year that does: a raise in the middle of the year
+		must not drop them.
+		"""
+		assignment = self._salary_structure_assignment
+		year_start = self.payroll_period.start_date
+		if getdate(assignment.from_date) < getdate(year_start):
+			return {}
+		if assignment.get("taxable_earnings_till_date") or assignment.get("tax_deducted_till_date"):
+			return assignment
+
+		cached = getattr(self, "_earlier_opening", None)
+		if not cached or cached[0] != assignment.name:
+			earlier = frappe.get_all(
+				"Salary Structure Assignment",
+				filters={
+					"employee": self.employee,
+					"company": self.company,
+					"docstatus": 1,
+					"name": ("!=", assignment.name),
+					"from_date": ("between", [year_start, assignment.from_date]),
+				},
+				or_filters={
+					"taxable_earnings_till_date": (">", 0),
+					"tax_deducted_till_date": (">", 0),
+				},
+				fields=["taxable_earnings_till_date", "tax_deducted_till_date"],
+				order_by="from_date desc",
+				limit=1,
+			)
+			cached = self._earlier_opening = (assignment.name, earlier[0] if earlier else {})
+		return cached[1]
 
 	def get_salary_slip_details(
 		self,

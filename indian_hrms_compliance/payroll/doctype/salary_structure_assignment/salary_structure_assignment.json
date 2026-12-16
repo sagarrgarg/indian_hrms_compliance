@@ -245,7 +245,7 @@
   },
   {
    "collapsible_depends_on": "eval:doc.taxable_earnings_till_date && doc.tax_deducted_till_date",
-   "description": "Set opening balances for earnings and taxes from the previous employer",
+   "description": "Salary of this tax year that is not in this system, and the tax deducted on it: from an earlier employer, or from months paid before this system was in use",
    "fieldname": "opening_balances_section",
    "fieldtype": "Section Break",
    "hidden": 1,
@@ -254,7 +254,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-16 18:00:00.000000",
+ "modified": "2026-12-17 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "Salary Structure Assignment",

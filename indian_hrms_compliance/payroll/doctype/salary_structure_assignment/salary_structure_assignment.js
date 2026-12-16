@@ -282,4 +282,8 @@ frappe.ui.form.on("Salary Structure Assignment", {
 			frm.trigger("toggle_opening_balances_section");
 		}
 	},
+
+	income_tax_slab: function (frm) {
+		frm.trigger("toggle_opening_balances_section");
+	},
 });
