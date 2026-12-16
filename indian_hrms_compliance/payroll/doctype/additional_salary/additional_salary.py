@@ -11,7 +11,6 @@ from frappe.utils import (
 	comma_and,
 	date_diff,
 	flt,
-	fmt_money,
 	formatdate,
 	get_first_day,
 	get_link_to_form,
@@ -57,42 +56,46 @@ class AdditionalSalary(Document):
 		self.take_off_draft_salary_slips()
 
 	def take_off_draft_salary_slips(self):
-		"""A draft Salary Slip made before this was cancelled still carries its row.
-		It could not be saved or submitted any more (a cancelled document cannot be
-		linked, and that is checked before the slip works itself out), so the row is
-		taken off here, the slip worked out again, and its timeline says why."""
-		rows = frappe.get_all(
+		"""A draft Salary Slip made before this was cancelled still carries its row. A
+		slip takes off what a cancelled Additional Salary put there whenever it is saved,
+		before anything else (``SalarySlip.drop_rows_of_cancelled_additional_salaries``).
+		The drafts are saved here, so they are right at once and not when someone next
+		opens one, and their timeline says what went."""
+		slips = frappe.get_all(
 			"Salary Detail",
 			filters={"additional_salary": self.name, "parenttype": "Salary Slip", "docstatus": 0},
-			fields=["name", "parent", "parentfield", "salary_component", "amount"],
+			pluck="parent",
 		)
-		for slip_name in sorted({row.parent for row in rows}):
-			if frappe.db.get_value("Salary Slip", slip_name, "docstatus") != 0:
-				continue
-			mine = [row for row in rows if row.parent == slip_name]
+		for slip_name in sorted(set(slips)):
 			slip = frappe.get_doc("Salary Slip", slip_name)
-			for table in {row.parentfield for row in mine}:
-				slip.set(table, [d for d in slip.get(table) if d.additional_salary != self.name])
+			if slip.docstatus != 0:
+				continue
 			slip.flags.ignore_permissions = True
+			seen = len(frappe.local.message_log)
 			frappe.db.savepoint("additional_salary_off_slip")
 			try:
 				slip.save()
-			except Exception:
-				# The slip cannot be worked out for a reason of its own: the rows go all
-				# the same, or it could never be opened and put right.
+			except frappe.TimestampMismatchError:
+				# Someone is saving or submitting that slip this moment. Nothing is cancelled:
+				# done again, the slip is a draft to put right or a submitted one that
+				# keeps this from being cancelled.
+				raise
+			except frappe.ValidationError as e:
+				# The slip cannot be worked out for a reason of its own. It is left as it
+				# is: the row goes the next time the slip is saved, with whatever else is
+				# put right then.
 				frappe.db.rollback(save_point="additional_salary_off_slip")
-				frappe.db.delete("Salary Detail", {"name": ("in", [row.name for row in mine])})
-				frappe.msgprint(
-					_("Salary Slip {0} could not be worked out again: open it and save it.").format(
-						get_link_to_form("Salary Slip", slip_name)
-					)
+				del frappe.local.message_log[seen:]
+				frappe.log_error(
+					title=f"Salary Slip {slip_name} not worked out again after {self.name} was cancelled",
+					message=frappe.get_traceback(),
 				)
-			went = ", ".join(
-				f"{row.salary_component} ({fmt_money(row.amount, currency=slip.currency)})" for row in mine
-			)
-			slip.add_comment(
-				"Info", _("Taken off, as Additional Salary {0} was cancelled: {1}").format(self.name, went)
-			)
+				frappe.msgprint(
+					_(
+						"Salary Slip {0} could not be worked out again ({1}). It still shows what this "
+						"Additional Salary gave: that goes when the slip is saved."
+					).format(get_link_to_form("Salary Slip", slip_name), frappe.utils.strip_html(str(e)))
+				)
 
 	def before_submit(self):
 		# Approval gate: a manually-created grant only submits (→ feeds payroll)

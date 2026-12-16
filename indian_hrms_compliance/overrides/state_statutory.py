@@ -191,15 +191,20 @@ def _set_statistical_earning(slip, component, amount):
 	cost, so it is kept out of the accounts as pay (or it would be credited to
 	Payroll Payable and paid with the salary) and is not taxed."""
 	amount = flt(amount)
-	for row in slip.get("earnings") or []:
-		if row.salary_component == component:
-			row.amount = amount
-			row.default_amount = amount
-			row.statistical_component = 1
-			row.do_not_include_in_total = 1
-			row.do_not_include_in_accounts = 1
-			row.is_tax_applicable = 0
+	row, fixed = _own_row(slip, "earnings", component)
+	if fixed:
+		return
+	if row:
+		if _goes_at_nil(row, amount):
+			slip.remove(row)
 			return
+		row.amount = amount
+		row.default_amount = amount
+		row.statistical_component = 1
+		row.do_not_include_in_total = 1
+		row.do_not_include_in_accounts = 1
+		row.is_tax_applicable = 0
+		return
 	if amount <= 0:
 		return
 	abbr = frappe.db.get_value("Salary Component", component, "salary_component_abbr")
@@ -220,15 +225,51 @@ def _set_statistical_earning(slip, component, amount):
 	)
 
 
+def _own_row(slip, table, component):
+	"""(row, fixed): where the state's amount of a component goes on the slip.
+
+	``row`` is the component's own row, the Salary Structure's or the one these rules
+	wrote before. What an Additional Salary put there is not it: an arrear stands next
+	to the state's amount, it is not written over with it.
+
+	``fixed``: an Additional Salary that overwrites is on the slip. It fixes the
+	amount against the Salary Structure, and so against the state: nothing is set."""
+	own, fixed = None, False
+	for row in slip.get(table) or []:
+		if row.salary_component != component:
+			continue
+		if not row.get("additional_salary"):
+			own = own or row
+		elif frappe.db.get_value(
+			"Additional Salary", row.additional_salary, "overwrite_salary_structure_amount"
+		):
+			fixed = True
+	return own, fixed
+
+
+def _goes_at_nil(row, amount):
+	"""A row brought to nothing (no paid days now, wages under the slab) goes, as no
+	row is written for nothing on a new slip: a draft saved again is what a new slip
+	would be. Not a component kept at nil on purpose."""
+	return amount <= 0 and bool(
+		frappe.get_cached_value("Salary Component", row.salary_component, "remove_if_zero_valued")
+	)
+
+
 def _set_deduction(slip, component, amount):
 	"""Overwrite an existing deduction row's amount, or append one if the state
 	mandates a non-zero amount and the structure didn't include it."""
 	amount = flt(amount)
-	for row in slip.get("deductions") or []:
-		if row.salary_component == component:
-			row.amount = amount
-			row.default_amount = amount
+	row, fixed = _own_row(slip, "deductions", component)
+	if fixed:
+		return
+	if row:
+		if _goes_at_nil(row, amount):
+			slip.remove(row)
 			return
+		row.amount = amount
+		row.default_amount = amount
+		return
 	if amount <= 0:
 		return
 	# PT is deductible u/s 16(iii); LWF is not — take it from the component master.
@@ -242,6 +283,8 @@ def _set_deduction(slip, component, amount):
 			"abbr": abbr,
 			"amount": amount,
 			"default_amount": amount,
+			# the tax reads both amounts of a row it sets off against the salary
+			"additional_amount": 0,
 			"exempted_from_income_tax": exempt,
 		},
 	)
