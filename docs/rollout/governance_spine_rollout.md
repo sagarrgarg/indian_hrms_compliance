@@ -18,14 +18,14 @@ itself.** Almost nothing here is a form to fill for its own sake.
 
 ### A0. Pre-flight (5 min)
 - [ ] Take a backup: `bench --site <site> backup --with-files`
-- [ ] Confirm the app is on the shipped commit: `cd apps/indian_hrms_compliance && git log -1 --oneline` → should be `90704d7` (Phase 5) or later on `version-15`.
+- [ ] Confirm the app is on the shipped commit: `cd apps/indian_hrms_compliance && git log -1 --oneline` → should be `90704d7` (Phase 5) or later on `main` (the only branch since December 2026; `version-15` was deleted).
 - [ ] Note current state so you can spot the seeds' effect:
   - `bench --site <site> execute frappe.client.get_count --args '["Company"]'`
 
 ### A1. Migrate
 ```bash
 cd /path/to/bench            # the PROD bench root
-git -C apps/indian_hrms_compliance pull upstream version-15
+git -C apps/indian_hrms_compliance pull upstream main   # a bench still on version-15: fetch, then `git checkout -B main upstream/main`
 bench --site <site> migrate
 bench build --app indian_hrms_compliance
 bench --site <site> clear-cache

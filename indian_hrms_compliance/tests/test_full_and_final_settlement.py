@@ -244,9 +244,6 @@ class TestReferenceLines(unittest.TestCase):
 		self.assertIn("ENC-3 is a draft", notes[2])
 
 
-LOANS = "indian_hrms_compliance.hr.doctype.full_and_final_statement.full_and_final_statement_loan_utils"
-
-
 class TestLoans(unittest.TestCase):
 	"""A loan still open is settled on the statement, by someone who may post loan
 	repayments. (With the real Lending app: the end-to-end loan check.)"""
