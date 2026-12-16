@@ -243,6 +243,85 @@ class TestReferenceLines(unittest.TestCase):
 		self.assertIn("ENC-3 is a draft", notes[2])
 
 
+class TestStatutoryBonus(unittest.TestCase):
+	"""The least bonus the Code on Wages gives (s.26): a twelfth of the wages earned in the
+	accounting year, a month's wages counted up to 7,000 or the minimum wage if that is
+	higher, for anyone on wages up to 21,000 who worked thirty days of the year."""
+
+	YEAR = frappe._dict(label="2026-2027", end=frappe.utils.getdate("2027-03-31"))
+
+	def test_the_least_is_a_twelfth_of_wages_counted_up_to_the_cap(self):
+		# twelve full months on 12,000: 7,000 of each counts
+		self.assertEqual(ext.minimum_bonus([(12000, 30, 30, 7000)] * 12), 7000)
+
+	def test_a_minimum_wage_above_7000_is_the_cap(self):
+		self.assertEqual(ext.minimum_bonus([(12000, 30, 30, 11000)] * 12), 11000)
+		# and it is the wage in force that month
+		self.assertEqual(ext.minimum_bonus([(12000, 30, 30, 7000), (12000, 30, 30, 9000)]), 1333.33)
+
+	def test_wages_under_the_cap_count_as_earned(self):
+		self.assertEqual(ext.minimum_bonus([(6000, 30, 30, 7000)] * 2), 1000)
+
+	def test_a_short_month_counts_the_cap_for_the_days_paid(self):
+		# fifteen of thirty days on 12,000: 6,000 earned, of which 3,500 counts
+		self.assertEqual(ext.minimum_bonus([(12000, 30, 30, 7000), (6000, 15, 30, 7000)]), 875)
+
+	def test_under_thirty_days_in_the_year_gives_none(self):
+		self.assertEqual(ext.minimum_bonus([(6000, 15, 30, 7000), (5600, 14, 30, 7000)]), 0)
+
+	def test_months_on_wages_above_the_limit_count_for_their_days_alone(self):
+		# the reader passes no wages for such a month
+		self.assertEqual(ext.minimum_bonus([(0, 30, 30, 7000)] * 12), 0)
+		self.assertEqual(ext.minimum_bonus([(0, 30, 30, 7000), (6000, 15, 30, 7000)]), 291.67)
+
+	def test_the_cap_is_7000_or_the_minimum_wage_in_force(self):
+		wages = [(frappe.utils.getdate("2026-04-01"), 10000), (frappe.utils.getdate("2026-10-01"), 10500)]
+		self.assertEqual(ext.bonus_cap(wages, "2026-05-01"), 10000)
+		self.assertEqual(ext.bonus_cap(wages, "2026-11-01"), 10500)
+		self.assertEqual(ext.bonus_cap(wages, "2026-03-01"), 7000)
+		self.assertEqual(ext.bonus_cap([(frappe.utils.getdate("2026-04-01"), 6000)], "2026-05-01"), 7000)
+		self.assertEqual(ext.bonus_cap([], "2026-05-01"), 7000)
+
+	def test_the_accounting_year_starts_in_april(self):
+		year = ext.accounting_year("2026-11-10")
+		self.assertEqual(
+			(year.label, str(year.start), str(year.end)), ("2026-2027", "2026-04-01", "2027-03-31")
+		)
+		self.assertEqual(ext.accounting_year("2026-03-31").label, "2025-2026")
+		self.assertEqual(ext.accounting_year("2026-04-01").label, "2026-2027")
+
+	def test_the_note_says_what_is_short_and_by_when(self):
+		note = ext.bonus_note(self.YEAR, minimum=4081.7, paid=1500, cap=11000, currency="INR")
+		for part in (
+			"2026-2027",
+			"1,500",
+			"4,081.70",
+			"2,581.70",
+			"11,000",
+			frappe.utils.formatdate("2027-11-30"),
+		):
+			self.assertIn(part, note)
+		self.assertNotIn("No minimum wage is recorded", note)
+		self.assertNotIn("dismissed", note)
+
+	def test_paid_in_full_or_nothing_due_says_nothing(self):
+		self.assertIsNone(ext.bonus_note(self.YEAR, minimum=4081.7, paid=4081.7, cap=7000, currency="INR"))
+		self.assertIsNone(ext.bonus_note(self.YEAR, minimum=4081.7, paid=5000, cap=7000, currency="INR"))
+		self.assertIsNone(ext.bonus_note(self.YEAR, minimum=0, paid=0, cap=7000, currency="INR"))
+
+	def test_nothing_paid_is_said_in_words(self):
+		note = ext.bonus_note(self.YEAR, minimum=583.33, paid=0, cap=7000, currency="INR")
+		self.assertIn("nothing was paid with the salary", note)
+
+	def test_without_a_minimum_wage_on_record_it_says_the_figure_may_be_higher(self):
+		note = ext.bonus_note(self.YEAR, minimum=583.33, paid=0, cap=7000, currency="INR")
+		self.assertIn("No minimum wage is recorded", note)
+
+	def test_a_dismissal_for_misconduct_is_told_who_gets_none(self):
+		note = ext.bonus_note(self.YEAR, minimum=583.33, paid=0, cap=7000, currency="INR", dismissed=True)
+		self.assertIn("dismissed for fraud", note)
+
+
 class TestLineStatus(unittest.TestCase):
 	"""A line is Unsettled until HR has seen its amount, and again when the amount changes."""
 

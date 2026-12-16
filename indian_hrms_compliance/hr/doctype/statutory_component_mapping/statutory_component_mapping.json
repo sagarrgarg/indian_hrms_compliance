@@ -16,6 +16,7 @@
   "column_break_earn",
   "hra_component",
   "arrear_component",
+  "bonus_component",
   "pf_section",
   "pf_employee_component",
   "pf_employer_component",
@@ -97,6 +98,13 @@
    "options": "Salary Component",
    "label": "Arrear Component",
    "fetch_from": "company.arrear_component"
+  },
+  {
+   "fieldname": "bonus_component",
+   "fieldtype": "Link",
+   "options": "Salary Component",
+   "label": "Bonus Component",
+   "description": "The head the statutory bonus is paid under, every month as an advance or once a year. A Full and Final Statement counts what was paid under it against the least bonus the Code on Wages gives."
   },
   {
    "fieldname": "pf_section",
@@ -220,7 +228,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-05-30 09:00:00.000000",
+ "modified": "2026-12-18 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Statutory Component Mapping",

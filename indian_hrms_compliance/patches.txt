@@ -147,3 +147,4 @@ indian_hrms_compliance.patches.v15_0.set_new_regime_marginal_relief
 indian_hrms_compliance.patches.v15_0.grant_hr_manager_exit_rights
 indian_hrms_compliance.patches.v15_0.posh_report_for_the_calendar_year
 indian_hrms_compliance.patches.v15_0.haryana_welfare_fund_of_2026
+indian_hrms_compliance.patches.v15_0.name_the_bonus_component

@@ -25,6 +25,21 @@ TDS_COMPONENT = "TDS on Final Settlement"
 # Act, 1961, carried into the 2025 Act), a claim is a refund.
 TAX_FREE_COMPONENTS = ("Gratuity", "Leave Encashment", "Expense Claim")
 WORKED = ("Present", "Work From Home", "Half Day")
+# The least bonus the Code on Wages, 2019 gives (s.26): "eight and one-third per cent."
+# of the wages earned in the accounting year, to anyone on wages up to 21,000 a month
+# who worked thirty days of it, a month's wages counted up to 7,000 or the minimum
+# wage if that is higher. Both amounts are the 2015 figures of the Payment of Bonus
+# Act, notified again for central establishments on 25 August 2026 (S.O. 4711(E),
+# S.O. 4710(E)). The chapter applies where twenty persons were employed on some day
+# of the year (s.41(2)); the bonus goes into the bank within eight months of the
+# year's close (s.39). The other floor of s.26, 100 rupees, is left out: it is the
+# higher figure only under 1,200 of wages in a year, and s.27 cuts it for a part year.
+BONUS_WAGE_LIMIT = 21000
+BONUS_WAGE_CAP = 7000
+BONUS_DAYS_NEEDED = 30
+BONUS_MONTHS_TO_PAY = 8
+BONUS_PERSONS = 20
+DISMISSAL = "Misconduct (Termination)"
 
 
 def link_exit_request(doc, method=None):
@@ -59,6 +74,7 @@ def compute_phase4_lines(doc, method=None):
 	_apply_outstanding_lines(doc, notes)
 	_apply_tds_line(doc, notes)
 	_note_salary(doc, notes)
+	_note_bonus(doc, notes)
 	_sync_line_status(doc)
 	_recompute_totals(doc)
 	if doc.meta.has_field("settlement_notes"):
@@ -857,6 +873,187 @@ def _draft_slip_amounts(doc, period, parentfield, flag):
 
 
 # ---- what needs attention ----
+
+
+def accounting_year(date):
+	"""The year commencing on the 1st day of April (Code on Wages, 2019, s.2(a))."""
+	date = getdate(date)
+	first = date.year if date.month >= 4 else date.year - 1
+	return frappe._dict(
+		label=f"{first}-{first + 1}", start=getdate(f"{first}-04-01"), end=getdate(f"{first + 1}-03-31")
+	)
+
+
+def minimum_bonus(months):
+	"""The least bonus for an accounting year: a twelfth of the wages earned, each month's
+	counted up to its cap for the days paid; nothing under thirty days of work. ``months``
+	holds ``(wages earned, days paid, days of the month, cap)``."""
+	if sum(flt(days) for _wages, days, _of, _cap in months) < BONUS_DAYS_NEEDED:
+		return 0
+	counted = sum(
+		min(flt(wages), flt(cap) * flt(days) / flt(of)) for wages, days, of, cap in months if flt(of)
+	)
+	return flt(counted / 12, 2)
+
+
+def bonus_cap(minimum_wages, on_date):
+	"""7,000 a month, or the minimum wage in force on the date if that is higher.
+	``minimum_wages`` holds ``(effective from, monthly wage)``, oldest first."""
+	in_force = [wage for start, wage in minimum_wages if start <= getdate(on_date)]
+	return max(BONUS_WAGE_CAP, flt(in_force[-1]) if in_force else 0)
+
+
+def bonus_note(year, minimum, paid, cap, currency, dismissed=False):
+	"""What to tell HR when the year's slips show less bonus than the least the law gives."""
+	short = flt(flt(minimum) - flt(paid), 2)
+	if short <= 0:
+		return None
+
+	def money(amount):
+		return frappe.utils.fmt_money(amount, currency=currency)
+
+	note = _(
+		"Bonus for {0}: at least {1} is due (a twelfth of the wages earned, a month's wages counted up to {2}), "
+		"and {3}. Pay the {4} still due into the bank by {5}, or add it here as a payable "
+		"(Code on Wages, 2019, s.26 and s.39)."
+	).format(
+		year.label,
+		money(minimum),
+		money(cap),
+		_("{0} was paid with the salary").format(money(paid))
+		if flt(paid)
+		else _("nothing was paid with the salary"),
+		money(short),
+		formatdate(add_months(year.end, BONUS_MONTHS_TO_PAY)),
+	)
+	if flt(cap) <= BONUS_WAGE_CAP:
+		note += " " + _(
+			"No minimum wage is recorded for this employee: where it is above {0}, the bonus is worked on it."
+		).format(money(BONUS_WAGE_CAP))
+	if dismissed:
+		note += " " + _(
+			"None is due to someone dismissed for fraud, violence on the premises, theft, misappropriation "
+			"or sabotage of the establishment's property, or a conviction for sexual harassment (s.29)."
+		)
+	return note
+
+
+def _minimum_wages(employee):
+	"""The minimum wages recorded for the employee's state and category, oldest first."""
+	from indian_hrms_compliance.hr.doctype.minimum_wage_notification.minimum_wage_notification import (
+		derive_effective_monthly_floor,
+	)
+	from indian_hrms_compliance.overrides.salary_structure_validator import (
+		_resolve_designation_category,
+		_state_for_employee,
+	)
+
+	category = _resolve_designation_category(
+		frappe.db.get_value("Employee", employee, ["grade", "designation"], as_dict=True) or {}
+	)
+	state = category and _state_for_employee(employee)
+	if not state:
+		return []
+	return [
+		(getdate(row.effective_from), derive_effective_monthly_floor(row))
+		for row in frappe.get_all(
+			"Minimum Wage Notification",
+			filters={"state": state, "designation_category": category},
+			fields=["effective_from", "monthly_rate", "daily_rate"],
+			order_by="effective_from",
+		)
+	]
+
+
+def _bonus_year(doc, mapping, year, minimum_wages):
+	"""What the year's salary slips show: a ``minimum_bonus`` row per month, and the bonus
+	paid under the head the mapping names. Wages are Basic + DA, as the Code defines them;
+	a month on wages above the limit counts for its days alone."""
+	slips = frappe.get_all(
+		"Salary Slip",
+		filters={
+			"employee": doc.employee,
+			"company": doc.company,
+			"docstatus": ("<", 2),
+			"start_date": ("between", (year.start, year.end)),
+		},
+		fields=["name", "start_date", "payment_days", "total_working_days"],
+		order_by="start_date",
+	)
+	if not slips or _persons_paid(doc.company, year) < BONUS_PERSONS:
+		return [], 0
+	wage_heads = [head for head in (mapping.basic_component, mapping.da_component) if head]
+	bonus_head = mapping.get("bonus_component")
+	rows = frappe.get_all(
+		"Salary Detail",
+		filters={
+			"parenttype": "Salary Slip",
+			"parentfield": "earnings",
+			"parent": ("in", [slip.name for slip in slips]),
+			"salary_component": ("in", [*wage_heads, bonus_head] if bonus_head else wage_heads),
+		},
+		fields=["parent", "salary_component", "amount", "default_amount", "additional_salary"],
+	)
+	months, paid = [], 0
+	for slip in slips:
+		own = [row for row in rows if row.parent == slip.name]
+		paid += sum(flt(row.amount) for row in own if row.salary_component == bonus_head)
+		wages = [row for row in own if row.salary_component in wage_heads]
+		# the monthly rate: what the same rows pay for a full month
+		rate = sum(flt(row.default_amount) or flt(row.amount) for row in wages if not row.additional_salary)
+		months.append(
+			(
+				sum(flt(row.amount) for row in wages) if rate <= BONUS_WAGE_LIMIT else 0,
+				flt(slip.payment_days),
+				flt(slip.total_working_days),
+				bonus_cap(minimum_wages, slip.start_date),
+			)
+		)
+	return months, paid
+
+
+def _persons_paid(company, year):
+	"""How many people the company paid in the year: under twenty, the bonus chapter
+	cannot apply (s.41(2) asks for twenty employed on some day of the year)."""
+	return frappe.db.sql(
+		"""select count(distinct employee) from `tabSalary Slip`
+		where company = %s and docstatus < 2 and start_date between %s and %s""",
+		(company, year.start, year.end),
+	)[0][0]
+
+
+def _note_bonus(doc, notes):
+	"""The year's bonus is the employer's to work out, and may be more than the least the
+	law gives: say when the salary slips of the last two years show less than that."""
+	if not (doc.employee and doc.company and doc.relieving_date):
+		return
+	if frappe.get_cached_value("Company", doc.company, "country") != "India":
+		return
+	from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
+		get_mapping_for_company,
+	)
+
+	mapping = get_mapping_for_company(doc.company)
+	if not (mapping and mapping.basic_component):
+		return
+	minimum_wages = _minimum_wages(doc.employee)
+	dismissed = bool(
+		doc.get("exit_request")
+		and frappe.db.get_value("Exit Request", doc.exit_request, "reason_category") == DISMISSAL
+	)
+	this_year = accounting_year(doc.relieving_date)
+	for year in (accounting_year(add_days(this_year.start, -1)), this_year):
+		months, paid = _bonus_year(doc, mapping, year, minimum_wages)
+		note = bonus_note(
+			year,
+			minimum_bonus(months),
+			paid,
+			months[-1][3] if months else BONUS_WAGE_CAP,
+			frappe.get_cached_value("Company", doc.company, "default_currency"),
+			dismissed,
+		)
+		if note:
+			notes.append(note)
 
 
 def _note_salary(doc, notes):
