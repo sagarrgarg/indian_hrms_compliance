@@ -301,3 +301,46 @@ class TestSlipsStillInDraft(unittest.TestCase):
 		# nor a return that is not a payment worked from payroll
 		text, asked = self.reminder(drafts=["E1 (Asha)"], return_type="POSH Annual Report")
 		asked.assert_not_called()
+
+
+class TestAPaymentClosedForNothing(unittest.TestCase):
+	"""The daily job closes a payment the period's payroll shows nothing for. A slip
+	submitted later can show one: the row then comes back."""
+
+	def run_job(self, due, notes=calendar.NOTHING_DEDUCTED):
+		row = frappe._dict(
+			name="CF-1",
+			company="Company",
+			return_type="TDS Deposit",
+			state=None,
+			period_start="2026-11-01",
+			period_end="2026-11-30",
+			notes=notes,
+		)
+		with (
+			patch.object(frappe, "get_all", return_value=[row]) as asked,
+			patch.object(statutory_dues, "payroll_dues", return_value=(due, True)),
+			patch.object(frappe.db, "set_value") as written,
+		):
+			calendar.reopen_closed_for_nothing("2026-12-04")
+		return asked, written
+
+	def test_it_comes_back_when_payroll_shows_a_payment(self):
+		_asked, written = self.run_job(2000, notes="Paid by the other unit.\n" + calendar.NOTHING_DEDUCTED)
+		doctype, name, values = written.call_args.args
+		self.assertEqual((doctype, name), ("Compliance Filing", "CF-1"))
+		# the job's own sentence goes, a note of HR's stays
+		self.assertEqual(values, {"filing_status": "Pending", "notes": "Paid by the other unit."})
+
+	def test_it_stays_closed_while_payroll_shows_nothing(self):
+		for due in (0, 0.4, None):
+			_asked, written = self.run_job(due)
+			written.assert_not_called()
+
+	def test_only_payments_the_job_closed_are_looked_at(self):
+		asked, _written = self.run_job(0)
+		filters = asked.call_args.kwargs["filters"]
+		self.assertEqual(filters["filing_status"], "Not Applicable")
+		self.assertEqual(filters["notes"], ("like", f"%{calendar.NOTHING_DEDUCTED}%"))
+		self.assertEqual(filters["supplementary"], 0)
+		self.assertEqual(filters["return_type"], ("in", statutory_dues.PAYMENT_RETURN_TYPES))
