@@ -72,9 +72,12 @@ def _requeue_log(payload):
 		)
 	except Exception:
 		try:
+			# deferred: a row inserted here, after the rollback, sits in a transaction
+			# nothing commits any more
 			frappe.log_error(
 				title="Salary Structure Validation Log could not be queued",
 				message=frappe.get_traceback(),
+				defer_insert=True,
 			)
 		except Exception:
 			pass

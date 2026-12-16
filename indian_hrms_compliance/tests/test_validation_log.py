@@ -34,6 +34,8 @@ class TestQueueingTheAuditRow(unittest.TestCase):
 		):
 			log._requeue_log(PAYLOAD)
 		logged.assert_called_once()
+		# after a rollback nothing commits: the Error Log row is put aside, not inserted
+		self.assertTrue(logged.call_args.kwargs["defer_insert"])
 
 	def test_nor_does_a_log_that_cannot_be_written(self):
 		with (
