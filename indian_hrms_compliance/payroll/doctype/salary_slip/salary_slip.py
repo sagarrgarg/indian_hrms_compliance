@@ -39,6 +39,7 @@ from erpnext.utilities.transaction_base import TransactionBase  # noqa: F401 (ke
 
 from indian_hrms_compliance import compat
 from indian_hrms_compliance.compat import agg
+from indian_hrms_compliance.hr.untracked import is_untracked
 from indian_hrms_compliance.hr.utils import validate_active_employee
 from indian_hrms_compliance.payroll.doctype.additional_salary.additional_salary import get_additional_salaries
 from indian_hrms_compliance.payroll.doctype.employee_benefit_ledger.employee_benefit_ledger import (
@@ -1078,7 +1079,8 @@ class SalarySlip(AccountsController):
 			consider_unmarked_attendance_as = payroll_settings.consider_unmarked_attendance_as or "Present"
 
 			if payroll_settings.payroll_based_on == "Attendance":
-				if consider_unmarked_attendance_as == "Absent":
+				# a person whose attendance is not tracked has every unmarked day paid (SOP HR-03)
+				if consider_unmarked_attendance_as == "Absent" and not is_untracked(self.employee):
 					unmarked_days = self.get_unmarked_days(
 						payroll_settings.include_holidays_in_total_working_days, holidays
 					)
@@ -1411,9 +1413,11 @@ class SalarySlip(AccountsController):
 
 		# 3. Unmarked days, when the company reads silence as absence. Capped at today:
 		# a day that has not happened yet is not an absence, it is just unrecorded.
-		if payroll_settings.get("payroll_based_on") == "Attendance" and (
-			payroll_settings.get("consider_unmarked_attendance_as") or "Present"
-		) == "Absent":
+		if (
+			payroll_settings.get("payroll_based_on") == "Attendance"
+			and (payroll_settings.get("consider_unmarked_attendance_as") or "Present") == "Absent"
+			and not is_untracked(self.employee)
+		):
 			marked = set(
 				frappe.qb.from_(Attendance)
 				.select(Attendance.attendance_date)

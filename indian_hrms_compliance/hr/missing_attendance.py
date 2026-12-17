@@ -68,6 +68,8 @@ def get_missing_attendance(start, end, company=None) -> list[frappe._dict]:
 		filters["company"] = company
 	if frappe.get_meta("Employee").has_field("is_virtual_employee"):
 		filters["is_virtual_employee"] = 0
+	if frappe.get_meta("Employee").has_field("attendance_not_tracked"):
+		filters["attendance_not_tracked"] = 0  # nothing to miss (SOP HR-03)
 	employees = frappe.get_all(
 		"Employee",
 		filters=filters,

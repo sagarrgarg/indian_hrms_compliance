@@ -14,6 +14,7 @@ from indian_hrms_compliance.hr.doctype.job_requisition.job_requisition import (
 	own_employees,
 	team_of,
 )
+from indian_hrms_compliance.hr.untracked import untracked
 
 # requisitions shown on the chart as seats: asked for and not yet given up
 SEAT_STATUSES = ("Pending", "Waiting for MD", "Sent Back", "Open & Approved", "On Hold")
@@ -267,6 +268,7 @@ def _past_days(people, from_date, to_date) -> dict:
 		marked[(row.employee, getdate(row.attendance_date))] = row
 	leave = _leaves(names, from_date, to_date)
 	holidays = get_employee_holidays({p.name: p.company for p in people}, from_date, to_date)
+	not_tracked = untracked(names)
 	out = {}
 	for p in people:
 		days = out.setdefault(p.name, {})
@@ -290,7 +292,7 @@ def _past_days(people, from_date, to_date) -> dict:
 			elif p.date_of_joining and getdate(p.date_of_joining) > day:
 				state = {"s": "none"}
 			else:
-				state = {"s": "not_marked"}
+				state = {"s": "untracked" if p.name in not_tracked else "not_marked"}
 			days[str(day)] = state
 			day = add_days(day, 1)
 	return out
@@ -320,6 +322,7 @@ def _today(people, day) -> dict:
 	}
 	leave = _leaves(names, day, day)
 	holidays = get_employee_holidays({p.name: p.company for p in people}, day, day)
+	not_tracked = untracked(names)
 	out = {}
 	for p in people:
 		logs = dedupe_rapid_checkins(punches.get(p.name, []), window)
@@ -327,7 +330,16 @@ def _today(people, day) -> dict:
 		state = {"shift": shift.name if shift else None}
 		if shift:
 			state["starts"] = str(to_timedelta(shift.start_time))[:-3].zfill(5)
-		if logs:
+		if p.name in not_tracked:
+			# a director's day is not counted: their leave and holidays show, nothing else
+			state["untracked"] = 1
+			if (p.name, day) in leave:
+				state.update({"s": "leave", "leave": leave[(p.name, day)]})
+			elif day in holidays.get(p.name, {}):
+				state.update({"s": "off", "weekly": cint(holidays[p.name][day])})
+			else:
+				state["s"] = "untracked"
+		elif logs:
 			first, last = logs[0], logs[-1]
 			kind = (last.log_type or "").upper()
 			inside = kind == "IN" if kind in ("IN", "OUT") else len(logs) % 2 == 1

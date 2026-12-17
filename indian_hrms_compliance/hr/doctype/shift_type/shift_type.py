@@ -24,6 +24,7 @@ from erpnext.setup.doctype.holiday_list.holiday_list import is_holiday
 
 from indian_hrms_compliance.hr.doctype.attendance.attendance import mark_attendance
 from indian_hrms_compliance.hr.attendance_lock import paid_dates
+from indian_hrms_compliance.hr.untracked import untracked
 from indian_hrms_compliance.hr.doctype.employee_checkin.employee_checkin import (
 	calculate_working_hours,
 	dedupe_rapid_checkins,
@@ -133,13 +134,15 @@ class ShiftType(Document):
 		return not cint(self.enable_auto_attendance) or not self.process_attendance_after
 
 	def _process(self, logs):
+		# people whose attendance is not tracked get nothing marked, present or absent
+		not_tracked = untracked()
 		group_key = lambda x: (x["employee"], x["shift_start"])  # noqa
 		for key, group in groupby(sorted(logs, key=group_key), key=group_key):
 			single_shift_logs = list(group)
 			attendance_date = key[1].date()
 			employee = key[0]
 
-			if not self.should_mark_attendance(employee, attendance_date):
+			if employee in not_tracked or not self.should_mark_attendance(employee, attendance_date):
 				continue
 
 			(
@@ -166,7 +169,9 @@ class ShiftType(Document):
 		# commit after processing checkin logs to avoid losing progress
 		frappe.db.commit()  # nosemgrep
 
-		assigned_employees = self.get_assigned_employees(self.process_attendance_after, True)
+		assigned_employees = sorted(
+			set(self.get_assigned_employees(self.process_attendance_after, True)) - not_tracked
+		)
 		# mark absent in batches & commit to avoid losing progress since this tries to process remaining attendance
 		# right from "Process Attendance After" up to the last completed shift
 		for batch in create_batch(assigned_employees, EMPLOYEE_CHUNK_SIZE):

@@ -333,6 +333,8 @@ doc_events = {
 			"indian_hrms_compliance.overrides.labour_code_uan.validate_uan_aadhaar_linking",
 			"indian_hrms_compliance.overrides.org_tree.validate_scoped_designation",
 			"indian_hrms_compliance.overrides.org_tree.derive_reports_to",
+			# 'Attendance not tracked' pays a full month without attendance: HR Manager only
+			"indian_hrms_compliance.hr.untracked.guard_employee",
 			"indian_hrms_compliance.overrides.org_tree.validate_reports_to_company",
 		],
 		"on_update": [
@@ -359,6 +361,10 @@ doc_events = {
 	# When a check-in is recorded (manual, biometric import, or PWA), every HR
 	# viewer of the Org Attendance roll-call should see the bucket shift.
 	"Employee Checkin": {
+		# a punch from the phone counts only for yourself, now, on a shift that allows the
+		# phone, with your location (SOP HR-03); HR and punch machines are not touched
+		"validate": "indian_hrms_compliance.hr.phone_punch.guard_checkin",
+		"on_trash": "indian_hrms_compliance.hr.phone_punch.guard_checkin_delete",
 		"after_insert": [
 			"indian_hrms_compliance.api.publish_org_attendance_refetch",
 			# Straggler biometric punches for an already-Absent older day trigger a

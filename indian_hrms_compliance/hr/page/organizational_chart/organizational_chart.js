@@ -11,7 +11,7 @@ const OC_TEAM_QUERY = "indian_hrms_compliance.hr.doctype.job_requisition.job_req
 const OC_ATT_METHOD = "indian_hrms_compliance.hr.page.organizational_chart.organizational_chart.get_chart_attendance";
 const OC_DAYS_METHOD = "indian_hrms_compliance.hr.page.organizational_chart.organizational_chart.get_person_days";
 const OC_HERE = ["in", "out", "present", "half"];
-const OC_AWAY = ["leave", "off", "none"];
+const OC_AWAY = ["leave", "off", "none", "untracked"];
 const OC_STACK_ROWS = 8; // people per column in a stacked team
 const OC_STACK_FROM = 4; // stack a team's non-managers once there are this many
 
@@ -514,6 +514,8 @@ class OrgChart {
 				return [__("Not marked"), "red"];
 			case "no_shift":
 				return [__("No shift"), "red"];
+			case "untracked":
+				return [__("Not tracked"), "grey"];
 			case "not_in":
 				if (s.starts && frappe.datetime.now_time().slice(0, 5) < s.starts) {
 					return [__("Starts {0}", [s.starts]), "grey"];
@@ -551,7 +553,7 @@ class OrgChart {
 			.call({ method: OC_DAYS_METHOD, args: { employee: id, days: 14 }, type: "GET" })
 			.then((r) => {
 				const esc = frappe.utils.escape_html;
-				const letters = { in: "P", out: "P", present: "P", half: "H", leave: "L", off: "O", absent: "A", not_marked: "?", no_shift: "!", not_in: "-" };
+				const letters = { in: "P", out: "P", present: "P", half: "H", leave: "L", off: "O", absent: "A", not_marked: "?", no_shift: "!", not_in: "-", untracked: "N" };
 				$box.html(
 					(r.message || [])
 						.map((d) => {
@@ -827,7 +829,12 @@ class OrgChart {
 		if (!s) return "";
 		const esc = frappe.utils.escape_html;
 		const [text] = this.day_label(s) || ["-"];
-		const shift = s.shift ? __("{0}, starts {1}", [s.shift, s.starts]) : __("No shift: punches do not become attendance");
+		const shift =
+			s.untracked
+				? __("Attendance not tracked: every unmarked day is paid")
+				: s.shift
+					? __("{0}, starts {1}", [s.shift, s.starts])
+					: __("No shift: punches do not become attendance");
 		return `<h6>${__("Attendance")}</h6>
 			<dl class="oc-facts">
 				<dt>${this.att.today ? __("Today") : frappe.datetime.str_to_user(this.att.date)}</dt><dd>${esc(text)}${s.punches ? ` <small class="text-muted">(${s.punches === 1 ? __("1 punch") : __("{0} punches", [s.punches])})</small>` : ""}</dd>

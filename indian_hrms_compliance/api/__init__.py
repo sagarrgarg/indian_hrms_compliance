@@ -396,6 +396,9 @@ def get_hr_settings() -> dict:
 		for flags in _todays_shift_type_flags(employee):
 			allow_checkin = allow_checkin or cint(flags.allow_employee_checkin_from_mobile_app)
 			allow_geolocation = allow_geolocation or cint(flags.allow_geolocation_tracking)
+	# a punch from the phone must carry its location (hr.phone_punch), so the app asks for it
+	# whenever the phone is allowed; machine punches on the shift are not affected
+	allow_geolocation = allow_geolocation or allow_checkin
 
 	return frappe._dict(
 		allow_employee_checkin_from_mobile_app=cint(allow_checkin),
@@ -4377,6 +4380,8 @@ def _attendance_employee_universe(scope_dict: dict, company: str | None) -> list
 	from indian_hrms_compliance.overrides.employee_master import exclude_virtual
 
 	emp_filters = exclude_virtual({"status": "Active"})
+	if frappe.get_meta("Employee").has_field("attendance_not_tracked"):
+		emp_filters["attendance_not_tracked"] = 0  # directors are not on the roll-call (SOP HR-03)
 	if scope_dict["scope"] == "team":
 		emp_filters["name"] = ("in", list(scope_dict["employees"]) or [""])
 	if company:

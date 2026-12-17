@@ -32,6 +32,7 @@ from frappe.utils import (
 )
 
 from indian_hrms_compliance.compat import agg
+from indian_hrms_compliance.hr.untracked import untracked
 from indian_hrms_compliance.overrides.salary_structure_validator import enforcement_level
 
 ROLES = ("HR Manager", "HR User", "System Manager")
@@ -417,6 +418,14 @@ def _actions(scope):
 	# attendance only for people with a shift
 	_names_action(
 		actions,
+		_("Attendance not tracked"),
+		"Employee",
+		_not_tracked(scope),
+		tone="blue",
+		hint=_("Paid every day without attendance. Directors, and anyone the MD exempts in writing."),
+	)
+	_names_action(
+		actions,
 		_("People with no shift"),
 		"Employee",
 		_without_shift(scope),
@@ -767,9 +776,21 @@ def _active_people(scope):
 	)
 
 
+def _tracked_people(scope):
+	"""Active people whose attendance is tracked: everyone but directors and the exempt."""
+	people = _active_people(scope)
+	skip = untracked([p.name for p in people])
+	return [p for p in people if p.name not in skip]
+
+
+def _not_tracked(scope):
+	"""Active people whose attendance is not tracked (SOP HR-03): each is paid in full."""
+	return sorted(untracked([p.name for p in _active_people(scope)]))
+
+
 def _without_shift(scope):
 	"""Active people with neither a default shift nor a shift assigned for today."""
-	people = [p.name for p in _active_people(scope) if not p.default_shift]
+	people = [p.name for p in _tracked_people(scope) if not p.default_shift]
 	if not people:
 		return []
 	assigned = frappe.db.sql(
@@ -787,7 +808,7 @@ def _single_punches(scope):
 	and turns Absent, unless an attendance request or a leave covers it."""
 	from indian_hrms_compliance.hr.doctype.employee_checkin.employee_checkin import dedupe_rapid_checkins
 
-	people = [p.name for p in _active_people(scope)]
+	people = [p.name for p in _tracked_people(scope)]
 	if not people:
 		return []
 	start, end = add_days(scope.today, -7), getdate(scope.today)

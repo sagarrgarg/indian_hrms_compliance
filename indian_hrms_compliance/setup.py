@@ -803,6 +803,19 @@ def get_custom_fields():
 				"insert_after": "holiday_list",
 			},
 			{
+				# SOP HR-03: directors, and anyone the MD exempts in writing. Read by
+				# indian_hrms_compliance.hr.untracked; only an HR Manager may change it.
+				"fieldname": "attendance_not_tracked",
+				"fieldtype": "Check",
+				"label": _("Attendance not tracked"),
+				"insert_after": "attendance_device_id",
+				"default": "0",
+				"description": _(
+					"Directors, and anyone the MD exempts in writing. No shift needed and no attendance "
+					"marked; every unmarked day is paid as present. Only an HR Manager can change it."
+				),
+			},
+			{
 				"collapsible": 1,
 				"fieldname": "health_insurance_section",
 				"fieldtype": "Section Break",
