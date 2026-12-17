@@ -2034,6 +2034,23 @@ def create_custom_role(data):
 		).insert(ignore_permissions=True)
 
 
+HIRING_ROLES = (
+	# raises job requisitions for their own place in the org chart and the places under it
+	"Hiring Manager",
+	# the MD: final approval of job requisitions after the HR Head, offers outside the pay band
+	"Hiring Approver",
+)
+
+
+def seed_hiring_roles():
+	"""The two hiring roles exist on every site. Idempotent."""
+	for role in HIRING_ROLES:
+		if not frappe.db.exists("Role", role):
+			frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1, "is_custom": 1}).insert(
+				ignore_permissions=True
+			)
+
+
 def seed_backdated_attendance_role():
 	"""Ensure the back-dated-attendance approval role exists and HR Settings points
 	at it. The HR Settings Link field carries NO default — a Link default there

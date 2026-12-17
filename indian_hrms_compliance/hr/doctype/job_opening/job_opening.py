@@ -87,6 +87,14 @@ class JobOpening(WebsiteGenerator):
 				"vacancies",
 			)
 
+		if self.flags.approved_requisition or (
+			self.job_requisition
+			and frappe.db.get_value("Job Requisition", self.job_requisition, "status")
+			in ("Open & Approved", "On Hold")
+		):
+			# two approvers have already weighed this against the plan (hiring SOP, step 3)
+			return
+
 		if self.staffing_plan and self.planned_vacancies:
 			designation_counts = get_designation_counts(self.designation, self.company, self.name)
 			current_count = designation_counts["employee_count"] + designation_counts["job_openings"]
@@ -116,7 +124,11 @@ class JobOpening(WebsiteGenerator):
 	def update_job_requisition_status(self):
 		if self.status == "Closed" and self.job_requisition:
 			job_requisition = frappe.get_doc("Job Requisition", self.job_requisition)
+			if job_requisition.status != "Open & Approved":
+				# cancelled, on hold or already filled: closing the opening does not fill it
+				return
 			job_requisition.status = "Filled"
+			job_requisition.flags.status_set_by_flow = True
 			job_requisition.completed_on = self.closed_on or job_requisition.completed_on or getdate()
 			job_requisition.flags.ignore_permissions = True
 			job_requisition.flags.ignore_mandatory = True

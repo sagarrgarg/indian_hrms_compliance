@@ -1,23 +1,880 @@
+// The org chart: the centre of hiring (SOP HR-01). Top-down; a wide, flat level does not mean
+// long scrolling, because the people of a team who manage nobody are stacked in columns under
+// their manager instead of being laid out side by side. Two views behind one switch: people
+// (who reports to whom) and departments. Open seats (job requisitions) sit on the place they
+// were raised for, and a person or department opens a side panel with "Ask for a person".
+
+const OC_METHOD = "indian_hrms_compliance.hr.page.organizational_chart.organizational_chart.get_org_chart";
+const OC_TEAM_QUERY = "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.team_query";
+const OC_STACK_ROWS = 8; // people per column in a stacked team
+const OC_STACK_FROM = 4; // stack a team's non-managers once there are this many
+
+const OC_SEAT_STATUS = {
+	Pending: [__("Waiting for HR Head"), "orange"],
+	"Waiting for MD": [__("Waiting for MD"), "orange"],
+	"Sent Back": [__("Sent back"), "red"],
+	"Open & Approved": [__("Hiring"), "blue"],
+	"On Hold": [__("On hold"), "grey"],
+};
+
 frappe.pages["organizational-chart"].on_page_load = function (wrapper) {
-	frappe.ui.make_app_page({
+	const page = frappe.ui.make_app_page({
 		parent: wrapper,
-		title: __("Organizational Chart"),
+		title: __("Org Chart"),
 		single_column: true,
 	});
-
-	$(wrapper).bind("show", () => {
-		frappe.require("hierarchy-chart.bundle.js", () => {
-			let organizational_chart;
-			let method = "indian_hrms_compliance.hr.page.organizational_chart.organizational_chart.get_children";
-
-			if (frappe.is_mobile()) {
-				organizational_chart = new indian_hrms_compliance.HierarchyChartMobile("Employee", wrapper, method);
-			} else {
-				organizational_chart = new indian_hrms_compliance.HierarchyChart("Employee", wrapper, method);
-			}
-
-			frappe.breadcrumbs.add("HR");
-			organizational_chart.show();
-		});
-	});
+	frappe.breadcrumbs.add("HR");
+	wrapper.org_chart = new OrgChart(page);
 };
+
+frappe.pages["organizational-chart"].on_page_show = function (wrapper) {
+	if (wrapper.org_chart && wrapper.org_chart.data) wrapper.org_chart.load();
+};
+
+class OrgChart {
+	constructor(page) {
+		this.page = page;
+		this.view = localStorage.getItem("oc_view") || "people";
+		this.zoom = parseFloat(localStorage.getItem("oc_zoom")) || 1;
+		this.collapsed = new Set();
+		// "Managers only": people who manage nobody wait behind a pill until it is opened
+		this.leaves_hidden = false;
+		this.leaves_shown = new Set();
+		this.focus = null; // the node whose team alone is shown
+		this.make_toolbar();
+		this.make_body();
+		this.load();
+	}
+
+	// ------------------------------------------------------------------ layout
+	make_toolbar() {
+		this.company_field = this.page.add_field({
+			fieldtype: "Link",
+			fieldname: "company",
+			options: "Company",
+			label: __("Company"),
+			placeholder: __("All companies"),
+			default: frappe.defaults.get_user_default("Company"),
+			change: () => {
+				this.focus = null;
+				this.load();
+			},
+		});
+		this.page.set_secondary_action(__("Refresh"), () => this.load(), "refresh");
+	}
+
+	make_body() {
+		this.$root = $(`
+			<div class="oc">
+				<div class="oc-bar">
+					<div class="oc-switch" role="tablist" aria-label="${__("View")}">
+						<button class="oc-switch-btn" data-view="people" role="tab">${__("People")}</button>
+						<button class="oc-switch-btn" data-view="departments" role="tab">${__("Departments")}</button>
+					</div>
+					<div class="oc-search">
+						<input type="search" class="form-control input-xs" placeholder="${__("Find a person or department")}" aria-label="${__("Find")}">
+						<div class="oc-results"></div>
+					</div>
+					<div class="oc-tools">
+						<button class="btn btn-xs btn-default" data-act="expand">${__("Expand all")}</button>
+						<button class="btn btn-xs btn-default" data-act="collapse">${__("Managers only")}</button>
+						<span class="oc-zoom">
+							<button class="btn btn-xs btn-default" data-act="out" aria-label="${__("Zoom out")}">&minus;</button>
+							<button class="btn btn-xs btn-default oc-zoom-level" data-act="reset" title="${__("Actual size")}">100%</button>
+							<button class="btn btn-xs btn-default" data-act="in" aria-label="${__("Zoom in")}">+</button>
+							<button class="btn btn-xs btn-default" data-act="fit">${__("Fit")}</button>
+						</span>
+					</div>
+				</div>
+				<div class="oc-focus-bar hidden"></div>
+				<div class="oc-stage"><div class="oc-canvas"></div></div>
+				<div class="oc-legend">
+					<span><i class="oc-dot oc-dot-blue"></i>${__("Hiring (approved)")}</span>
+					<span><i class="oc-dot oc-dot-orange"></i>${__("Waiting for approval")}</span>
+					<span><i class="oc-dot oc-dot-red"></i>${__("Leaving, sent back or outside plan")}</span>
+					<span><i class="oc-seat-mini"></i>${__("Open seat")}</span>
+				</div>
+				<aside class="oc-panel hidden" aria-live="polite"></aside>
+			</div>`).appendTo(this.page.main);
+
+		this.$canvas = this.$root.find(".oc-canvas");
+		this.$stage = this.$root.find(".oc-stage");
+		this.$panel = this.$root.find(".oc-panel");
+		this.$focus = this.$root.find(".oc-focus-bar");
+
+		this.$root.on("click", ".oc-switch-btn", (e) => this.set_view($(e.currentTarget).data("view")));
+		this.$root.on("click", "[data-act]", (e) => this.tool($(e.currentTarget).data("act")));
+		this.$root.on("click", ".oc-toggle", (e) => {
+			e.stopPropagation();
+			const key = $(e.currentTarget).attr("data-key");
+			this.collapsed.has(key) ? this.collapsed.delete(key) : this.collapsed.add(key);
+			this.render();
+		});
+		this.$root.on("click", ".oc-more", (e) => {
+			e.stopPropagation();
+			this.leaves_shown.add($(e.currentTarget).attr("data-key"));
+			this.render();
+		});
+		this.$canvas.on("click", ".oc-card", (e) => this.open_panel($(e.currentTarget).attr("data-key")));
+		this.$canvas.on("keydown", ".oc-card, .oc-seat", (e) => {
+			if (e.key !== "Enter" && e.key !== " ") return;
+			e.preventDefault();
+			$(e.currentTarget).trigger("click");
+		});
+		this.$canvas.on("click", ".oc-seat", (e) => {
+			e.stopPropagation();
+			frappe.set_route("Form", "Job Requisition", $(e.currentTarget).attr("data-name"));
+		});
+		this.$panel.on("click", ".oc-panel-close", () => this.close_panel());
+		this.$panel.on("click", "[data-ask]", (e) => this.ask($(e.currentTarget).attr("data-ask")));
+		this.$panel.on("click", "[data-focus]", (e) => {
+			this.focus = $(e.currentTarget).attr("data-focus");
+			this.collapsed.delete(this.focus);
+			this.render();
+		});
+		this.$panel.on("click", "[data-goto]", (e) => this.show_node($(e.currentTarget).attr("data-goto")));
+		this.$focus.on("click", ".oc-unfocus", () => {
+			this.focus = null;
+			this.render();
+		});
+		this.make_search();
+		this.make_pan();
+	}
+
+	make_search() {
+		const $input = this.$root.find(".oc-search input");
+		const $results = this.$root.find(".oc-results");
+		const esc = frappe.utils.escape_html;
+		$input.on(
+			"input",
+			frappe.utils.debounce(() => {
+				const text = ($input.val() || "").trim().toLowerCase();
+				if (!text || !this.data) return $results.empty().removeClass("open");
+				const hits = [];
+				this.data.people.forEach((p) => {
+					if (`${p.name} ${p.designation || ""} ${p.id}`.toLowerCase().includes(text)) {
+						hits.push({ key: `p:${p.id}`, label: p.name, sub: p.designation || "" });
+					}
+				});
+				this.data.departments.forEach((d) => {
+					if ((d.department_name || d.name).toLowerCase().includes(text)) {
+						hits.push({ key: `d:${d.name}`, label: d.department_name || d.name, sub: __("Department") });
+					}
+				});
+				$results
+					.html(
+						hits
+							.slice(0, 10)
+							.map(
+								(h) => `<button class="oc-result" data-key="${esc(h.key)}">
+									<b>${esc(h.label)}</b><small>${esc(h.sub)}</small></button>`,
+							)
+							.join("") || `<div class="oc-result-none">${__("Nothing found")}</div>`,
+					)
+					.addClass("open");
+			}, 150),
+		);
+		$results.on("click", ".oc-result", (e) => {
+			$results.empty().removeClass("open");
+			$input.val("");
+			this.show_node($(e.currentTarget).attr("data-key"));
+		});
+		$(document).on("click.oc", (e) => {
+			if (!$(e.target).closest(".oc-search").length) $results.removeClass("open");
+		});
+	}
+
+	make_pan() {
+		// drag the empty canvas to move around a wide chart
+		let start = null;
+		this.$stage.on("mousedown", (e) => {
+			if ($(e.target).closest(".oc-card, .oc-seat, button, a, input").length) return;
+			start = { x: e.pageX, y: e.pageY, left: this.$stage.scrollLeft(), top: this.$stage.scrollTop() };
+			this.$stage.addClass("dragging");
+		});
+		$(document).on("mousemove.oc", (e) => {
+			if (!start) return;
+			this.$stage.scrollLeft(start.left - (e.pageX - start.x));
+			this.$stage.scrollTop(start.top - (e.pageY - start.y));
+		});
+		$(document).on("mouseup.oc", () => {
+			start = null;
+			this.$stage.removeClass("dragging");
+		});
+	}
+
+	// -------------------------------------------------------------------- data
+	load() {
+		const company = this.company_field.get_value() || null;
+		if (!this.data) this.$canvas.html(`<div class="oc-empty">${__("Loading the chart...")}</div>`);
+		return frappe.call({ method: OC_METHOD, args: { company } }).then((r) => {
+			const first = !this.data || this.data.company !== r.message.company;
+			this.data = r.message;
+			this.index();
+			this.render();
+			if (first) this.center();
+		});
+	}
+
+	index() {
+		const d = this.data;
+		this.people = {};
+		this.kids = {};
+		d.people.forEach((p) => (this.people[p.id] = p));
+		d.people.forEach((p) => {
+			p.boss = p.reports_to && this.people[p.reports_to] ? p.reports_to : null;
+			if (p.boss) (this.kids[p.boss] = this.kids[p.boss] || []).push(p.id);
+		});
+		const seen = new Set();
+		const size = (id) => {
+			if (seen.has(id)) return this.people[id].team || 0; // cycle guard
+			seen.add(id);
+			let n = 0;
+			(this.kids[id] || []).forEach((k) => (n += 1 + size(k)));
+			return (this.people[id].team = n);
+		};
+		d.people.forEach((p) => size(p.id));
+
+		this.seats_by_person = {};
+		this.seats_by_dept = {};
+		d.seats.forEach((s) => {
+			if (s.reports_to) (this.seats_by_person[s.reports_to] = this.seats_by_person[s.reports_to] || []).push(s);
+			if (s.department) (this.seats_by_dept[s.department] = this.seats_by_dept[s.department] || []).push(s);
+		});
+		this.depts = {};
+		d.departments.forEach((x) => (this.depts[x.name] = x));
+		this.dept_people = {};
+		d.people.forEach((p) => {
+			if (p.department) (this.dept_people[p.department] = this.dept_people[p.department] || []).push(p);
+		});
+		this.can_ask = d.can_ask === "all" ? "all" : new Set(d.can_ask || []);
+	}
+
+	// ------------------------------------------------------------------ render
+	set_view(view) {
+		this.view = view;
+		this.focus = null;
+		localStorage.setItem("oc_view", view);
+		this.close_panel();
+		this.render();
+		this.center();
+	}
+
+	center() {
+		// a wide, flat tree starts with its top in the middle of the screen
+		const card = this.$canvas.find(".oc-company > .oc-node > .oc-card")[0];
+		const stage = this.$stage[0];
+		if (!card) return;
+		const at = card.getBoundingClientRect();
+		const box = stage.getBoundingClientRect();
+		stage.scrollLeft += at.left + at.width / 2 - (box.left + stage.clientWidth / 2);
+		stage.scrollTop = 0;
+	}
+
+	render() {
+		this.$root.find(".oc-switch-btn").each((_i, b) => {
+			const on = $(b).data("view") === this.view;
+			$(b).toggleClass("active", on).attr("aria-selected", on);
+		});
+		if (!this.data) return;
+		const companies = this.data.company ? [this.data.company] : this.data.companies;
+		const html = companies
+			.map((c) => this.render_company(c))
+			.filter(Boolean)
+			.join("");
+		this.$canvas.html(html || `<div class="oc-empty">${__("No active employees here.")}</div>`);
+		this.apply_zoom();
+		this.render_focus_bar();
+	}
+
+	render_company(company) {
+		const people = this.data.people.filter((p) => p.company === company);
+		if (!people.length && !this.data.departments.some((d) => d.company === company)) return "";
+		let tree;
+		if (this.focus) {
+			tree = this.focus.startsWith("p:") ? this.person_node(this.focus.slice(2)) : this.dept_node(this.focus.slice(2));
+			if (!tree || tree.company !== company) return "";
+		} else if (this.view === "people") {
+			tree = this.company_people_tree(company, people);
+		} else {
+			tree = this.company_dept_tree(company, people);
+		}
+		return `<section class="oc-company">${this.render_node(tree)}</section>`;
+	}
+
+	company_card(company, people) {
+		const mine = this.data.seats.filter((s) => s.company === company);
+		const open = mine.filter((s) => s.status === "Open & Approved").reduce((n, s) => n + (s.open || 0), 0);
+		const waiting = mine.filter((s) => s.status !== "Open & Approved" && s.status !== "On Hold").length;
+		const badges = [];
+		if (open) badges.push([__("{0} open", [open]), "blue"]);
+		if (waiting) badges.push([__("{0} waiting", [waiting]), "orange"]);
+		return {
+			key: `c:${company}`,
+			kind: "company",
+			company,
+			title: company,
+			lines: [__("{0} people", [people.length])],
+			badges,
+			children: [],
+		};
+	}
+
+	company_people_tree(company, people) {
+		const root = this.company_card(company, people);
+		const tops = people.filter((p) => !p.boss);
+		root.children = tops
+			.filter((p) => p.team > 0)
+			.sort((a, b) => b.team - a.team)
+			.map((p) => this.person_node(p.id));
+		const loose = tops.filter((p) => !p.team);
+		if (loose.length) {
+			root.children.push({
+				key: `g:loose:${company}`,
+				kind: "group",
+				company,
+				title: __("No manager set"),
+				lines: [__("{0} people", [loose.length])],
+				tone: "amber",
+				children: loose.map((p) => this.person_node(p.id)),
+			});
+		}
+		return root;
+	}
+
+	person_node(id) {
+		const p = this.people[id];
+		if (!p) return null;
+		const seats = this.seats_by_person[id] || [];
+		const badges = [];
+		const hiring = seats.filter((s) => s.status === "Open & Approved").reduce((n, s) => n + s.open, 0);
+		const waiting = seats.filter((s) => ["Pending", "Waiting for MD"].includes(s.status)).length;
+		if (hiring) badges.push([__("{0} open", [hiring]), "blue"]);
+		if (waiting) badges.push([__("{0} waiting", [waiting]), "orange"]);
+		if (p.relieving_date) {
+			badges.push([__("Leaving {0}", [frappe.datetime.str_to_user(p.relieving_date)]), "red"]);
+		}
+		return {
+			key: `p:${id}`,
+			kind: "person",
+			id,
+			company: p.company,
+			title: p.name,
+			image: p.image,
+			lines: [p.designation || __("No designation"), p.department ? this.dept_label(p.department) : ""],
+			badges,
+			team: p.team,
+			children: (this.kids[id] || [])
+				.map((k) => this.person_node(k))
+				.sort((a, b) => b.team - a.team || a.title.localeCompare(b.title)),
+			seats,
+		};
+	}
+
+	company_dept_tree(company, people) {
+		const root = this.company_card(company, people);
+		root.children = this.data.departments
+			.filter((d) => d.company === company && (!d.parent_department || !this.depts[d.parent_department]))
+			.map((d) => this.dept_node(d.name))
+			.sort((a, b) => b.headcount - a.headcount || a.title.localeCompare(b.title));
+		const without = people.filter((p) => !p.department || !this.depts[p.department]);
+		if (without.length) {
+			root.children.push({
+				key: `g:nodept:${company}`,
+				kind: "group",
+				company,
+				title: __("No department"),
+				lines: [__("{0} people", [without.length])],
+				tone: "amber",
+				children: [],
+			});
+		}
+		return root;
+	}
+
+	dept_node(name) {
+		const d = this.depts[name];
+		if (!d) return null;
+		const people = this.dept_people[name] || [];
+		const seats = this.seats_by_dept[name] || [];
+		const planned = this.data.plans
+			.filter((x) => x.company === d.company && x.department === name)
+			.reduce((n, x) => n + x.planned, 0);
+		const hiring = seats.filter((s) => s.status === "Open & Approved").reduce((n, s) => n + s.open, 0);
+		const waiting = seats.filter((s) => ["Pending", "Waiting for MD"].includes(s.status)).length;
+		const badges = [];
+		if (planned) badges.push([__("plan {0}", [planned]), people.length > planned ? "red" : "grey"]);
+		if (hiring) badges.push([__("{0} open", [hiring]), "blue"]);
+		if (waiting) badges.push([__("{0} waiting", [waiting]), "orange"]);
+		const head = d.department_head && this.people[d.department_head];
+		return {
+			key: `d:${name}`,
+			kind: "dept",
+			id: name,
+			company: d.company,
+			title: d.department_name || name,
+			lines: [
+				people.length === 1 ? __("1 person") : __("{0} people", [people.length]),
+				head ? __("Head: {0}", [head.name]) : __("No head set"),
+			],
+			badges,
+			headcount: people.length,
+			team: people.length,
+			children: this.data.departments
+				.filter((x) => x.parent_department === name)
+				.map((x) => this.dept_node(x.name))
+				.sort((a, b) => b.headcount - a.headcount || a.title.localeCompare(b.title)),
+			seats,
+		};
+	}
+
+	dept_label(name) {
+		const d = this.depts[name];
+		return d ? d.department_name || name : name;
+	}
+
+	render_node(node) {
+		if (!node) return "";
+		const open = !this.collapsed.has(node.key);
+		const kids = node.children || [];
+		const seats = node.seats || [];
+		const branches = kids.filter((k) => k.kind === "group" || (k.children || []).length);
+		const leaves = kids.filter((k) => !(k.kind === "group" || (k.children || []).length));
+		const below_count = kids.length + seats.length;
+		const toggle = below_count
+			? `<button class="oc-toggle" data-key="${frappe.utils.escape_html(node.key)}" aria-expanded="${open}"
+				title="${open ? __("Hide the team") : __("Show the team")}">${open ? "&#9662;" : "&#9656;"} ${
+					node.kind === "person" ? node.team + seats.length : below_count
+				}</button>`
+			: "";
+		let below = "";
+		if (open && below_count) {
+			const parts = branches.map((k) => `<div class="oc-branch">${this.render_node(k)}</div>`);
+			const flat = leaves.length + seats.length;
+			if (flat && this.leaves_hidden && !this.leaves_shown.has(node.key)) {
+				const what = [];
+				if (leaves.length) what.push(leaves.length === 1 ? __("1 person") : __("{0} people", [leaves.length]));
+				if (seats.length) what.push(seats.length === 1 ? __("1 open seat") : __("{0} open seats", [seats.length]));
+				parts.push(`<div class="oc-branch"><button class="oc-more" data-key="${frappe.utils.escape_html(node.key)}"
+					title="${__("Show them")}">&#9656; ${what.join(" &middot; ")}</button></div>`);
+			} else if (flat >= OC_STACK_FROM || (flat && branches.length)) {
+				parts.push(`<div class="oc-branch">${this.render_stack(leaves, seats)}</div>`);
+			} else {
+				leaves.forEach((k) => parts.push(`<div class="oc-branch">${this.render_node(k)}</div>`));
+				seats.forEach((s) => parts.push(`<div class="oc-branch">${this.render_seat(s)}</div>`));
+			}
+			below = `<div class="oc-children">${parts.join("")}</div>`;
+		}
+		return `<div class="oc-node">${this.render_card(node, toggle)}${below}</div>`;
+	}
+
+	render_stack(leaves, seats) {
+		const items = leaves.map((k) => this.render_card(k, "", true)).concat(seats.map((s) => this.render_seat(s)));
+		const rows = Math.min(items.length, OC_STACK_ROWS);
+		return `<div class="oc-stack" style="grid-template-rows: repeat(${rows}, auto)">${items.join("")}</div>`;
+	}
+
+	render_card(node, toggle, compact) {
+		const esc = frappe.utils.escape_html;
+		let avatar;
+		if (node.kind === "person" && node.image) {
+			avatar = `<img class="oc-avatar" src="${esc(node.image)}" alt="" loading="lazy">`;
+		} else if (node.kind === "person") {
+			avatar = `<span class="oc-avatar oc-initials" style="--oc-hue:${this.hue(node.title)}">${esc(
+				frappe.get_abbr(node.title),
+			)}</span>`;
+		} else {
+			const icon = { company: "organization", dept: "folder-normal" }[node.kind] || "users";
+			avatar = `<span class="oc-avatar oc-icon">${frappe.utils.icon(icon, "sm")}</span>`;
+		}
+		const badges = (node.badges || [])
+			.map(([text, tone]) => `<span class="oc-badge oc-badge-${tone}">${esc(text)}</span>`)
+			.join("");
+		const lines = (node.lines || [])
+			.filter(Boolean)
+			.slice(0, compact ? 1 : 2)
+			.map((line, i) => `<div class="${i ? "oc-meta" : "oc-role"}">${esc(line)}</div>`)
+			.join("");
+		const classes = ["oc-card", `oc-${node.kind}`];
+		if (compact) classes.push("oc-compact");
+		if (node.tone) classes.push(`oc-tone-${node.tone}`);
+		return `<div class="${classes.join(" ")}" data-key="${esc(node.key)}" tabindex="0" role="button" aria-label="${esc(node.title)}">
+			${avatar}
+			<div class="oc-text"><div class="oc-name">${esc(node.title)}</div>${lines}${
+				badges ? `<div class="oc-badges">${badges}</div>` : ""
+			}</div>
+			${toggle || ""}
+		</div>`;
+	}
+
+	render_seat(s) {
+		const esc = frappe.utils.escape_html;
+		const [label, tone] = OC_SEAT_STATUS[s.status] || [s.status, "grey"];
+		const many = s.open > 1 ? ` &times; ${s.open}` : "";
+		const who = s.replaces_name ? `<div class="oc-meta">${esc(__("Replaces {0}", [s.replaces_name]))}</div>` : "";
+		const outside = s.in_plan ? "" : `<span class="oc-badge oc-badge-red">${__("Outside plan")}</span>`;
+		return `<div class="oc-seat" data-name="${esc(s.name)}" tabindex="0" role="link" title="${esc(s.name)}">
+			<span class="oc-avatar oc-seat-icon">+</span>
+			<div class="oc-text"><div class="oc-name">${esc(s.designation)}${many}</div>${who}
+				<div class="oc-badges"><span class="oc-badge oc-badge-${tone}">${esc(label)}</span>${outside}</div>
+			</div>
+		</div>`;
+	}
+
+	hue(text) {
+		let h = 0;
+		for (const ch of text || "") h = (h * 31 + ch.charCodeAt(0)) % 360;
+		return h;
+	}
+
+	render_focus_bar() {
+		if (!this.focus) return this.$focus.addClass("hidden").empty();
+		const id = this.focus.slice(2);
+		const label = this.focus.startsWith("p:") ? (this.people[id] || {}).name : this.dept_label(id);
+		this.$focus
+			.html(
+				`<span>${__("Showing the team of {0}", [`<b>${frappe.utils.escape_html(label || id)}</b>`])}</span>
+				<button class="btn btn-xs btn-default oc-unfocus">${__("Show the whole chart")}</button>`,
+			)
+			.removeClass("hidden");
+	}
+
+	// ------------------------------------------------------------------- tools
+	tool(act) {
+		if (act === "expand") {
+			this.collapsed.clear();
+			this.leaves_hidden = false;
+			this.leaves_shown.clear();
+			this.render();
+		} else if (act === "collapse") {
+			// managers stay in view; the people under them fold into a count
+			this.collapsed.clear();
+			this.leaves_hidden = true;
+			this.leaves_shown.clear();
+			this.render();
+			this.center();
+		} else if (act === "in" || act === "out") {
+			this.set_zoom(this.zoom + (act === "in" ? 0.1 : -0.1));
+		} else if (act === "reset") {
+			this.set_zoom(1);
+		} else if (act === "fit") {
+			this.set_zoom(1);
+			const wide = this.$canvas[0].scrollWidth;
+			const room = this.$stage[0].clientWidth - 16;
+			this.set_zoom(wide > room ? room / wide : 1);
+		}
+	}
+
+	set_zoom(z) {
+		this.zoom = Math.max(0.3, Math.min(1.5, Math.round(z * 100) / 100));
+		localStorage.setItem("oc_zoom", this.zoom);
+		this.apply_zoom();
+	}
+
+	apply_zoom() {
+		this.$canvas.css("zoom", this.zoom);
+		this.$root.find(".oc-zoom-level").text(`${Math.round(this.zoom * 100)}%`);
+	}
+
+	show_node(key) {
+		const view = key.startsWith("d:") ? "departments" : "people";
+		if (view !== this.view) this.set_view(view);
+		this.focus = null;
+		// open every team on the way down to it
+		if (key.startsWith("p:")) {
+			let p = this.people[key.slice(2)];
+			if (p && !p.boss) {
+				this.collapsed.delete(`g:loose:${p.company}`);
+				this.leaves_shown.add(`g:loose:${p.company}`);
+			}
+			while (p && p.boss) {
+				this.collapsed.delete(`p:${p.boss}`);
+				this.leaves_shown.add(`p:${p.boss}`);
+				p = this.people[p.boss];
+			}
+		} else if (key.startsWith("d:")) {
+			let d = this.depts[key.slice(2)];
+			while (d && d.parent_department) {
+				this.collapsed.delete(`d:${d.parent_department}`);
+				d = this.depts[d.parent_department];
+			}
+		}
+		this.render();
+		const $card = this.$canvas.find(`.oc-card[data-key="${CSS.escape(key)}"]`);
+		if (!$card.length) return;
+		$card[0].scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
+		$card.addClass("oc-found");
+		setTimeout(() => $card.removeClass("oc-found"), 2400);
+		this.open_panel(key);
+	}
+
+	// ------------------------------------------------------------------- panel
+	close_panel() {
+		this.$panel.addClass("hidden").empty();
+		this.$canvas.find(".oc-card.selected").removeClass("selected");
+	}
+
+	open_panel(key) {
+		if (!key) return;
+		this.$canvas.find(".oc-card.selected").removeClass("selected");
+		this.$canvas.find(`.oc-card[data-key="${CSS.escape(key)}"]`).addClass("selected");
+		const id = key.slice(2);
+		const body = {
+			p: () => this.person_panel(id),
+			d: () => this.dept_panel(id),
+			c: () => this.company_panel(id),
+			g: () => this.group_panel(key),
+		}[key[0]]();
+		this.$panel
+			.html(`<button class="oc-panel-close" aria-label="${__("Close")}" title="${__("Close")}"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>${body}`)
+			.removeClass("hidden");
+	}
+
+	seat_list(seats) {
+		if (!seats.length) return "";
+		const esc = frappe.utils.escape_html;
+		return `<h6>${__("Open seats")}</h6><ul class="oc-list">${seats
+			.map((s) => {
+				const [label, tone] = OC_SEAT_STATUS[s.status] || [s.status, "grey"];
+				const many = s.open > 1 ? ` &times; ${s.open}` : "";
+				return `<li><a href="/desk/job-requisition/${encodeURIComponent(s.name)}">${esc(s.designation)}${many}</a>
+					<span class="oc-badge oc-badge-${tone}">${esc(label)}</span></li>`;
+			})
+			.join("")}</ul>`;
+	}
+
+	may_ask(employee) {
+		return this.can_ask === "all" || (!!employee && this.can_ask.has(employee));
+	}
+
+	person_panel(id) {
+		const p = this.people[id];
+		if (!p) return "";
+		const esc = frappe.utils.escape_html;
+		const boss = p.boss ? this.people[p.boss] : null;
+		const direct = (this.kids[id] || []).length;
+		const actions = [];
+		if (this.may_ask(id)) {
+			actions.push(`<button class="btn btn-sm btn-primary" data-ask="p:${esc(id)}">${__("Ask for a person")}</button>`);
+		}
+		if (direct) {
+			actions.push(`<button class="btn btn-sm btn-default" data-focus="p:${esc(id)}">${__("Show only this team")}</button>`);
+		}
+		actions.push(`<a class="btn btn-sm btn-default" href="/desk/employee/${encodeURIComponent(id)}">${__("Open profile")}</a>`);
+		const manager = boss
+			? `<a data-goto="p:${esc(boss.id)}">${esc(boss.name)}</a>`
+			: `<span class="text-warning">${__("Not set")}</span>`;
+		return `
+			<div class="oc-panel-head">${this.render_card(this.person_node(id), "")}</div>
+			<dl class="oc-facts">
+				<dt>${__("Reports to")}</dt><dd>${manager}</dd>
+				<dt>${__("Department")}</dt><dd>${esc(p.department ? this.dept_label(p.department) : "-")}</dd>
+				<dt>${__("Location")}</dt><dd>${esc(p.branch || "-")}</dd>
+				<dt>${__("Company")}</dt><dd>${esc(p.company)}</dd>
+				<dt>${__("Team")}</dt><dd>${__("{0} direct, {1} in all", [direct, p.team])}</dd>
+			</dl>
+			${this.seat_list(this.seats_by_person[id] || [])}
+			<div class="oc-actions">${actions.join("")}</div>`;
+	}
+
+	dept_panel(name) {
+		const d = this.depts[name];
+		if (!d) return "";
+		const esc = frappe.utils.escape_html;
+		const rows = {};
+		const row = (k) => (rows[k] = rows[k] || { working: 0, planned: 0, hiring: 0, asked: 0 });
+		(this.dept_people[name] || []).forEach((p) => (row(p.designation || __("No designation")).working += 1));
+		this.data.plans
+			.filter((x) => x.company === d.company && x.department === name)
+			.forEach((x) => (row(x.designation).planned += x.planned));
+		(this.seats_by_dept[name] || []).forEach((s) => {
+			if (s.status === "Open & Approved") row(s.designation).hiring += s.open || 0;
+			else if (s.status !== "On Hold") row(s.designation).asked += s.open || 0;
+		});
+		const table = Object.keys(rows)
+			.sort()
+			.map((k) => {
+				const r = rows[k];
+				const over = r.planned && r.working > r.planned ? ` class="text-danger"` : "";
+				return `<tr${over}><td>${esc(k)}</td><td>${r.working}</td><td>${r.planned || "-"}</td><td>${r.hiring || "-"}</td><td>${r.asked || "-"}</td></tr>`;
+			})
+			.join("");
+		const head = d.department_head && this.people[d.department_head];
+		const actions = [];
+		if (this.can_ask === "all" || (head && this.may_ask(head.id))) {
+			actions.push(`<button class="btn btn-sm btn-primary" data-ask="d:${esc(name)}">${__("Ask for a person")}</button>`);
+		}
+		if (this.can_ask === "all") {
+			actions.push(
+				`<a class="btn btn-sm btn-default" href="/desk/staffing-plan?company=${encodeURIComponent(d.company)}">${__("Staffing plans")}</a>`,
+			);
+		}
+		actions.push(
+			`<a class="btn btn-sm btn-default" href="/desk/employee?status=Active&department=${encodeURIComponent(name)}">${__("People list")}</a>`,
+		);
+		const head_link = head
+			? `<a data-goto="p:${esc(head.id)}">${esc(head.name)}</a>`
+			: `<span class="text-warning">${__("Not set")}</span>`;
+		return `
+			<div class="oc-panel-head">${this.render_card(this.dept_node(name), "")}</div>
+			<dl class="oc-facts">
+				<dt>${__("Head")}</dt><dd>${head_link}</dd>
+				<dt>${__("Company")}</dt><dd>${esc(d.company)}</dd>
+			</dl>
+			<h6>${__("Seats by designation")}</h6>
+			<table class="table table-condensed oc-table">
+				<thead><tr><th>${__("Designation")}</th><th>${__("Working")}</th><th>${__("Plan")}</th><th title="${__("Approved, being hired")}">${__("Hiring")}</th><th title="${__("Waiting for approval")}">${__("Asked")}</th></tr></thead>
+				<tbody>${table || `<tr><td colspan="5">${__("Nobody yet")}</td></tr>`}</tbody>
+			</table>
+			${this.seat_list(this.seats_by_dept[name] || [])}
+			<div class="oc-actions">${actions.join("")}</div>`;
+	}
+
+	company_panel(company) {
+		const people = this.data.people.filter((p) => p.company === company);
+		const loose = people.filter((p) => !p.boss && !p.team).length;
+		const plans =
+			this.can_ask === "all"
+				? `<a class="btn btn-sm btn-default" href="/desk/staffing-plan?company=${encodeURIComponent(company)}">${__("Staffing plans")}</a>`
+				: "";
+		return `
+			<div class="oc-panel-head">${this.render_card(this.company_card(company, people), "")}</div>
+			<dl class="oc-facts">
+				<dt>${__("People")}</dt><dd>${people.length}</dd>
+				<dt>${__("Managers")}</dt><dd>${people.filter((p) => p.team).length}</dd>
+				<dt>${__("No manager set")}</dt><dd>${loose}</dd>
+				<dt>${__("No department")}</dt><dd>${people.filter((p) => !p.department).length}</dd>
+			</dl>
+			${this.seat_list(this.data.seats.filter((s) => s.company === company))}
+			<div class="oc-actions">
+				<a class="btn btn-sm btn-default" href="/desk/employee?status=Active&company=${encodeURIComponent(company)}">${__("People list")}</a>
+				${plans}
+			</div>
+			<p class="text-muted small">${__("To ask for a person, click a person or a department in the chart.")}</p>`;
+	}
+
+	group_panel(key) {
+		const [, which, ...rest] = key.split(":");
+		const company = rest.join(":");
+		const esc = frappe.utils.escape_html;
+		const people = this.data.people.filter(
+			(p) => p.company === company && (which === "loose" ? !p.boss && !p.team : !p.department),
+		);
+		const hint =
+			which === "loose"
+				? __("These people report to nobody in the chart. Set 'Reports To' on each employee record, or set the head of their department, and they move under their manager.")
+				: __("These people have no department. Set it on the employee record.");
+		return `
+			<h5>${which === "loose" ? __("No manager set") : __("No department")}</h5>
+			<p class="text-muted small">${hint}</p>
+			<ul class="oc-list">${people
+				.map(
+					(p) => `<li><a href="/desk/employee/${encodeURIComponent(p.id)}">${esc(p.name)}</a>
+						<small class="text-muted">${esc(p.designation || "")}</small></li>`,
+				)
+				.join("")}</ul>`;
+	}
+
+	// --------------------------------------------------------------------- ask
+	ask(key) {
+		const id = key.slice(2);
+		let place;
+		if (key.startsWith("p:")) {
+			const p = this.people[id];
+			place = {
+				company: p.company,
+				department: p.department,
+				reports_to: id,
+				label: p.designation ? `${p.name} (${p.designation})` : p.name,
+			};
+		} else {
+			const d = this.depts[id];
+			const head = d.department_head && this.people[d.department_head];
+			place = {
+				company: d.company,
+				department: id,
+				reports_to: head ? head.id : null,
+				label: head ? __("{0}, head of {1}", [head.name, d.department_name]) : d.department_name,
+			};
+		}
+		const esc = frappe.utils.escape_html;
+		const where = `${esc(place.department ? this.dept_label(place.department) : __("no department"))} &middot; ${esc(place.company)}`;
+		const dialog = new frappe.ui.Dialog({
+			title: __("Ask for a person"),
+			size: "large",
+			fields: [
+				{
+					fieldtype: "HTML",
+					fieldname: "where",
+					options: `<div class="oc-ask-where">${__("Reports to")}: <b>${esc(place.label)}</b> &middot; ${where}
+						<br><small class="text-muted">${__("It goes to the HR Head, then to the MD. Once approved, the job opens.")}</small></div>`,
+				},
+				{ fieldtype: "Link", fieldname: "designation", label: __("Post (designation)"), options: "Designation", reqd: 1 },
+				{ fieldtype: "Int", fieldname: "no_of_positions", label: __("How many people"), default: 1, reqd: 1 },
+				{ fieldtype: "Column Break" },
+				{
+					fieldtype: "Select",
+					fieldname: "request_type",
+					label: __("New post or replacement"),
+					options: "New Post\nReplacement",
+					default: "New Post",
+					reqd: 1,
+				},
+				{
+					fieldtype: "Link",
+					fieldname: "replaces",
+					label: __("Replaces"),
+					options: "Employee",
+					depends_on: "eval:doc.request_type=='Replacement'",
+					mandatory_depends_on: "eval:doc.request_type=='Replacement'",
+					get_query: () => ({ query: OC_TEAM_QUERY, filters: { company: place.company } }),
+				},
+				{
+					fieldtype: "Select",
+					fieldname: "track",
+					label: __("Staff or worker"),
+					options: "Staff\nWorker",
+					default: "Staff",
+					reqd: 1,
+				},
+				{ fieldtype: "Section Break" },
+				{ fieldtype: "Small Text", fieldname: "reason_for_requesting", label: __("Why it is needed"), reqd: 1 },
+				{
+					fieldtype: "Small Text",
+					fieldname: "description",
+					label: __("Job description and must-have requirements"),
+					mandatory_depends_on: "eval:doc.request_type!='Replacement'",
+				},
+				{ fieldtype: "Column Break" },
+				{ fieldtype: "Date", fieldname: "expected_by", label: __("Needed by") },
+				{ fieldtype: "Currency", fieldname: "expected_compensation", label: __("Expected pay per month (if known)") },
+			],
+			primary_action_label: __("Send for approval"),
+			primary_action: (values) => {
+				const doc = {
+					doctype: "Job Requisition",
+					company: place.company,
+					department: place.department,
+					reports_to: place.reports_to,
+					...values,
+				};
+				if (doc.description) doc.description = esc(doc.description).replace(/\n/g, "<br>");
+				frappe.call({ method: "frappe.client.insert", args: { doc }, freeze: true }).then((r) => {
+					dialog.hide();
+					const name = r.message.name;
+					frappe.show_alert(
+						{
+							message: __("Requisition {0} sent to the HR Head.", [
+								`<a href="/desk/job-requisition/${encodeURIComponent(name)}">${esc(name)}</a>`,
+							]),
+							indicator: "green",
+						},
+						8,
+					);
+					this.load();
+				});
+			},
+		});
+		dialog.show();
+	}
+}

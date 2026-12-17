@@ -12,12 +12,32 @@
   "naming_series",
   "designation",
   "department",
+  "reports_to",
+  "reports_to_name",
   "column_break_qkna",
   "no_of_positions",
-  "expected_compensation",
+  "request_type",
+  "replaces",
+  "replaces_name",
   "column_break_4",
   "company",
+  "branch",
+  "track",
   "status",
+  "plan_section",
+  "in_plan",
+  "staffing_plan",
+  "plan_column",
+  "plan_note",
+  "approval_section",
+  "hr_approver",
+  "hr_approved_on",
+  "approval_column",
+  "md_approver",
+  "md_approved_on",
+  "approval_column_2",
+  "decision_note",
+  "job_opening",
   "section_break_7",
   "requested_by",
   "requested_by_name",
@@ -31,8 +51,9 @@
   "expected_by",
   "time_to_fill",
   "job_description_tab",
-  "description",
   "reason_for_requesting",
+  "expected_compensation",
+  "description",
   "connections_tab"
  ],
  "fields": [
@@ -56,10 +77,10 @@
    "fieldname": "expected_compensation",
    "fieldtype": "Currency",
    "in_list_view": 1,
-   "label": "Expected Compensation",
+   "label": "Expected Pay per Month",
    "non_negative": 1,
    "options": "Company:company:default_currency",
-   "reqd": 1
+   "reqd": 0
   },
   {
    "fieldname": "column_break_4",
@@ -70,8 +91,12 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Status",
-   "options": "Pending\nOpen & Approved\nRejected\nFilled\nOn Hold\nCancelled",
-   "reqd": 1
+   "options": "Pending\nWaiting for MD\nSent Back\nOpen & Approved\nRejected\nFilled\nOn Hold\nCancelled",
+   "reqd": 1,
+   "read_only": 1,
+   "default": "Pending",
+   "in_standard_filter": 1,
+   "description": "Pending waits for the HR Head, then Waiting for MD. Changed only by the buttons on the form."
   },
   {
    "fieldname": "company",
@@ -160,8 +185,9 @@
    "fetch_if_empty": 1,
    "fieldname": "description",
    "fieldtype": "Text Editor",
-   "label": "Job Description",
-   "reqd": 1
+   "label": "Job Description and Requirements",
+   "reqd": 0,
+   "description": "Must-have and nice-to-have. Needed for a new post; a replacement in the same role can leave it empty."
   },
   {
    "fieldname": "naming_series",
@@ -172,13 +198,15 @@
   {
    "fieldname": "reason_for_requesting",
    "fieldtype": "Text",
-   "label": "Reason for Requesting"
+   "label": "Why It Is Needed"
   },
   {
    "fieldname": "department",
    "fieldtype": "Link",
    "label": "Department",
-   "options": "Department"
+   "options": "Department",
+   "fetch_from": "reports_to.department",
+   "fetch_if_empty": 1
   },
   {
    "description": "Time taken to fill the open positions",
@@ -197,6 +225,144 @@
   {
    "fieldname": "column_break_qkna",
    "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "reports_to",
+   "fieldtype": "Link",
+   "label": "Reports To",
+   "options": "Employee",
+   "in_standard_filter": 1,
+   "description": "The place in the org chart the new person joins. A Hiring Manager can ask only for their own team or teams under them."
+  },
+  {
+   "fieldname": "reports_to_name",
+   "fieldtype": "Data",
+   "label": "Reports To Name",
+   "fetch_from": "reports_to.employee_name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Location",
+   "options": "Branch",
+   "fetch_from": "reports_to.branch",
+   "fetch_if_empty": 1
+  },
+  {
+   "fieldname": "request_type",
+   "fieldtype": "Select",
+   "label": "New Post or Replacement",
+   "options": "New Post\nReplacement",
+   "default": "New Post",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "replaces",
+   "fieldtype": "Link",
+   "label": "Replaces",
+   "options": "Employee",
+   "depends_on": "eval:doc.request_type=='Replacement'",
+   "mandatory_depends_on": "eval:doc.request_type=='Replacement'"
+  },
+  {
+   "fieldname": "replaces_name",
+   "fieldtype": "Data",
+   "label": "Replaces Name",
+   "fetch_from": "replaces.employee_name",
+   "read_only": 1,
+   "depends_on": "replaces"
+  },
+  {
+   "fieldname": "track",
+   "fieldtype": "Select",
+   "label": "Staff or Worker",
+   "options": "Staff\nWorker",
+   "default": "Staff",
+   "reqd": 1,
+   "description": "Workers (operators, helpers, loaders, seasonal hands) follow the faster worker track of the hiring SOP."
+  },
+  {
+   "fieldname": "plan_section",
+   "fieldtype": "Section Break",
+   "label": "Staffing Plan"
+  },
+  {
+   "fieldname": "in_plan",
+   "fieldtype": "Check",
+   "label": "Inside the Staffing Plan",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "staffing_plan",
+   "fieldtype": "Link",
+   "label": "Staffing Plan",
+   "options": "Staffing Plan",
+   "read_only": 1
+  },
+  {
+   "fieldname": "plan_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "plan_note",
+   "fieldtype": "Small Text",
+   "label": "Plan Check",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approval_section",
+   "fieldtype": "Section Break",
+   "label": "Approval"
+  },
+  {
+   "fieldname": "hr_approver",
+   "fieldtype": "Link",
+   "label": "Approved by HR Head",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "hr_approved_on",
+   "fieldtype": "Datetime",
+   "label": "HR Head Approved On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approval_column",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "md_approver",
+   "fieldtype": "Link",
+   "label": "Approved by MD",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "md_approved_on",
+   "fieldtype": "Datetime",
+   "label": "MD Approved On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "approval_column_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "decision_note",
+   "fieldtype": "Small Text",
+   "label": "Last Note from an Approver",
+   "read_only": 1
+  },
+  {
+   "fieldname": "job_opening",
+   "fieldtype": "Link",
+   "label": "Job Opening",
+   "options": "Job Opening",
+   "read_only": 1
   }
  ],
  "icon": "clipboard-pen",
@@ -207,7 +373,7 @@
    "link_fieldname": "job_requisition"
   }
  ],
- "modified": "2026-10-05 15:00:00.000000",
+ "modified": "2026-12-17 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Job Requisition",
@@ -227,10 +393,6 @@
    "write": 1
   },
   {
-   "read": 1,
-   "role": "HR User"
-  },
-  {
    "create": 1,
    "delete": 1,
    "email": 1,
@@ -241,11 +403,38 @@
    "role": "HR Manager",
    "share": 1,
    "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "HR User",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Hiring Manager",
+   "write": 1
+  },
+  {
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Hiring Approver",
+   "write": 1
   }
  ],
  "row_format": "Dynamic",
  "sort_field": "creation",
  "sort_order": "DESC",
  "states": [],
- "title_field": "designation"
+ "title_field": "designation",
+ "track_changes": 1
 }

@@ -100,6 +100,7 @@ var set_number_of_positions = function (frm, cdt, cdn) {
 		args: {
 			designation: child.designation,
 			company: frm.doc.company,
+			department: frm.doc.department,
 		},
 		callback: function (data) {
 			if (data.message) {

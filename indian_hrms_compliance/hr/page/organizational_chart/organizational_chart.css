@@ -1,0 +1,605 @@
+/* The org chart (organizational_chart.js). Built on the desk's own colour variables, so it
+   follows the light and dark themes. */
+
+.oc {
+	--oc-line: var(--gray-400, #c0c6cc);
+	--oc-card-w: 236px;
+	--oc-compact-w: 208px;
+	--oc-gap: 14px;
+	position: relative;
+}
+
+/* toolbar ------------------------------------------------------------------ */
+.oc-bar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 10px;
+	align-items: center;
+	padding: 10px 12px;
+	background: var(--card-bg);
+	border: 1px solid var(--border-color);
+	border-radius: var(--border-radius-md, 8px);
+	position: sticky;
+	top: calc(var(--navbar-height, 48px) + 8px);
+	z-index: 5;
+}
+.oc-switch {
+	display: inline-flex;
+	padding: 2px;
+	border-radius: 999px;
+	background: var(--control-bg);
+}
+.oc-switch-btn {
+	border: 0;
+	background: transparent;
+	padding: 4px 14px;
+	border-radius: 999px;
+	font-size: var(--text-sm);
+	color: var(--text-muted);
+	cursor: pointer;
+}
+.oc-switch-btn.active {
+	background: var(--card-bg);
+	color: var(--text-color);
+	font-weight: 600;
+	box-shadow: var(--shadow-sm);
+}
+.oc-search {
+	position: relative;
+	flex: 1 1 220px;
+	max-width: 340px;
+}
+.oc-results {
+	display: none;
+	position: absolute;
+	top: calc(100% + 4px);
+	left: 0;
+	right: 0;
+	background: var(--card-bg);
+	border: 1px solid var(--border-color);
+	border-radius: var(--border-radius-md, 8px);
+	box-shadow: var(--shadow-lg);
+	max-height: 320px;
+	overflow: auto;
+	z-index: 10;
+}
+.oc-results.open {
+	display: block;
+}
+.oc-result {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	width: 100%;
+	border: 0;
+	background: transparent;
+	padding: 6px 10px;
+	text-align: left;
+	cursor: pointer;
+}
+.oc-result:hover,
+.oc-result:focus {
+	background: var(--fg-hover-color, var(--control-bg));
+}
+.oc-result small,
+.oc-result-none {
+	color: var(--text-muted);
+	font-size: var(--text-xs);
+}
+.oc-result-none {
+	padding: 8px 10px;
+}
+.oc-tools {
+	display: flex;
+	gap: 6px;
+	align-items: center;
+	margin-left: auto;
+}
+.oc-zoom {
+	display: inline-flex;
+	gap: 2px;
+}
+.oc-zoom-level {
+	min-width: 48px;
+}
+.oc-focus-bar {
+	display: flex;
+	gap: 10px;
+	align-items: center;
+	margin-top: 8px;
+	padding: 6px 12px;
+	border-radius: var(--border-radius-md, 8px);
+	background: var(--bg-blue, #eef6ff);
+	font-size: var(--text-sm);
+}
+
+/* stage -------------------------------------------------------------------- */
+.oc-stage {
+	margin-top: 10px;
+	overflow: auto;
+	min-height: 60vh;
+	max-height: calc(100vh - 210px);
+	padding: 18px 8px 28px;
+	background-color: var(--subtle-fg, var(--bg-color));
+	background-image: radial-gradient(var(--border-color) 1px, transparent 1px);
+	background-size: 18px 18px;
+	border: 1px solid var(--border-color);
+	border-radius: var(--border-radius-md, 8px);
+	cursor: grab;
+}
+.oc-stage.dragging {
+	cursor: grabbing;
+	user-select: none;
+}
+.oc-canvas {
+	width: max-content;
+	min-width: 100%;
+}
+.oc-company + .oc-company {
+	margin-top: 36px;
+	padding-top: 24px;
+	border-top: 1px dashed var(--border-color);
+}
+.oc-empty {
+	padding: 48px;
+	text-align: center;
+	color: var(--text-muted);
+}
+
+/* the tree: each level hangs from a line, siblings share a rail ----------- */
+.oc-node {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+}
+.oc-children {
+	display: flex;
+	align-items: flex-start;
+	justify-content: center;
+	position: relative;
+	padding-top: 14px;
+}
+.oc-children::before {
+	content: "";
+	position: absolute;
+	top: 0;
+	left: 50%;
+	height: 14px;
+	border-left: 1.5px solid var(--oc-line);
+}
+.oc-branch {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	padding: 14px calc(var(--oc-gap) / 2) 0;
+}
+.oc-branch::before,
+.oc-branch::after {
+	content: "";
+	position: absolute;
+	top: 0;
+	width: 50%;
+	height: 14px;
+	border-top: 1.5px solid var(--oc-line);
+}
+.oc-branch::before {
+	right: 50%;
+}
+.oc-branch::after {
+	left: 50%;
+	border-left: 1.5px solid var(--oc-line);
+}
+.oc-branch:first-child::before,
+.oc-branch:last-child::after {
+	border-top: 0;
+}
+.oc-branch:first-child::after {
+	border-top-left-radius: 8px;
+}
+.oc-branch:last-child::before {
+	border-right: 1.5px solid var(--oc-line);
+	border-top-right-radius: 8px;
+}
+.oc-branch:only-child::before {
+	display: none;
+}
+.oc-branch:only-child::after {
+	border-top: 0;
+	border-radius: 0;
+}
+
+/* a team that manages nobody: stacked in columns, not one long row */
+.oc-stack {
+	display: grid;
+	grid-auto-flow: column;
+	grid-auto-columns: var(--oc-compact-w);
+	gap: 6px 10px;
+	padding: 10px;
+	background: var(--card-bg);
+	border: 1px solid var(--border-color);
+	border-radius: 10px;
+	box-shadow: var(--shadow-xs, none);
+}
+
+/* cards -------------------------------------------------------------------- */
+.oc-card,
+.oc-seat {
+	position: relative;
+	display: flex;
+	gap: 10px;
+	align-items: flex-start;
+	width: var(--oc-card-w);
+	padding: 10px 12px 12px;
+	background: var(--card-bg);
+	border: 1px solid var(--border-color);
+	border-radius: 10px;
+	box-shadow: var(--shadow-sm);
+	text-align: left;
+	cursor: pointer;
+	transition: box-shadow 0.15s, border-color 0.15s;
+}
+.oc-card:hover,
+.oc-card:focus-visible,
+.oc-seat:hover,
+.oc-seat:focus-visible {
+	border-color: var(--primary, #2490ef);
+	box-shadow: var(--shadow-md);
+	outline: none;
+}
+.oc-card.selected {
+	border-color: var(--primary, #2490ef);
+	box-shadow: 0 0 0 3px var(--bg-blue, rgba(36, 144, 239, 0.18));
+}
+.oc-card.oc-found {
+	animation: oc-pulse 0.8s ease-in-out 3;
+}
+@keyframes oc-pulse {
+	50% {
+		box-shadow: 0 0 0 8px rgba(36, 144, 239, 0.25);
+	}
+}
+.oc-card.oc-compact {
+	width: auto;
+	padding: 6px 8px;
+	box-shadow: none;
+	border-color: transparent;
+	background: transparent;
+	align-items: center;
+}
+.oc-card.oc-compact:hover,
+.oc-card.oc-compact:focus-visible {
+	background: var(--control-bg);
+	border-color: var(--border-color);
+}
+.oc-card.oc-company {
+	width: 280px;
+	border-top: 4px solid var(--primary, #2490ef);
+}
+.oc-card.oc-dept {
+	border-top: 3px solid var(--gray-500, #98a1a9);
+}
+.oc-card.oc-compact.oc-dept {
+	border-top: 1px solid transparent;
+}
+.oc-card.oc-group {
+	background: var(--bg-orange, #fff5eb);
+	border-style: dashed;
+	border-color: var(--orange-400, #f8a54c);
+}
+.oc-avatar {
+	flex: none;
+	width: 36px;
+	height: 36px;
+	border-radius: 50%;
+	object-fit: cover;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 13px;
+	font-weight: 600;
+}
+.oc-compact .oc-avatar {
+	width: 28px;
+	height: 28px;
+	font-size: 11px;
+}
+.oc-initials {
+	background: hsl(var(--oc-hue), 55%, 90%);
+	color: hsl(var(--oc-hue), 45%, 30%);
+}
+[data-theme="dark"] .oc-initials {
+	background: hsl(var(--oc-hue), 30%, 28%);
+	color: hsl(var(--oc-hue), 60%, 85%);
+}
+.oc-icon {
+	background: var(--control-bg);
+	color: var(--text-muted);
+	border-radius: 8px;
+}
+.oc-text {
+	min-width: 0;
+	flex: 1;
+}
+.oc-name {
+	font-weight: 600;
+	font-size: var(--text-md, 13px);
+	line-height: 1.3;
+	color: var(--text-color);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.oc-role,
+.oc-meta {
+	font-size: var(--text-xs, 11px);
+	line-height: 1.35;
+	color: var(--text-muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.oc-meta {
+	color: var(--text-light, var(--text-muted));
+}
+.oc-badges {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	margin-top: 5px;
+}
+.oc-badge {
+	display: inline-block;
+	padding: 1px 7px;
+	border-radius: 999px;
+	font-size: 10.5px;
+	font-weight: 600;
+	line-height: 16px;
+	white-space: nowrap;
+}
+.oc-badge-blue {
+	background: var(--bg-blue, #e6f2fe);
+	color: var(--text-on-blue, #0b5394);
+}
+.oc-badge-orange {
+	background: var(--bg-orange, #fff0e0);
+	color: var(--text-on-orange, #9b4d00);
+}
+.oc-badge-red {
+	background: var(--bg-red, #fde8e8);
+	color: var(--text-on-red, #9b1c1c);
+}
+.oc-badge-grey {
+	background: var(--bg-gray, #f0f1f2);
+	color: var(--text-on-gray, #4c5a67);
+}
+.oc-toggle {
+	position: absolute;
+	bottom: -11px;
+	left: 50%;
+	transform: translateX(-50%);
+	padding: 0 8px;
+	height: 20px;
+	border-radius: 999px;
+	border: 1px solid var(--border-color);
+	background: var(--card-bg);
+	color: var(--text-muted);
+	font-size: 10.5px;
+	font-weight: 600;
+	line-height: 18px;
+	cursor: pointer;
+	z-index: 1;
+}
+.oc-toggle:hover {
+	color: var(--primary, #2490ef);
+	border-color: var(--primary, #2490ef);
+}
+.oc-node > .oc-card + .oc-children {
+	margin-top: 10px;
+}
+
+/* an open seat: a dashed card for a person still to come */
+.oc-seat {
+	border-style: dashed;
+	border-width: 1.5px;
+	border-color: var(--blue-400, #6cb1f4);
+	box-shadow: none;
+}
+.oc-stack .oc-seat {
+	width: auto;
+	padding: 6px 8px;
+}
+.oc-seat-icon {
+	background: var(--bg-blue, #e6f2fe);
+	color: var(--text-on-blue, #0b5394);
+	font-size: 18px;
+	font-weight: 400;
+}
+.oc-stack .oc-seat-icon {
+	width: 28px;
+	height: 28px;
+}
+
+/* legend ------------------------------------------------------------------- */
+.oc-legend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 16px;
+	margin-top: 8px;
+	font-size: var(--text-xs, 11px);
+	color: var(--text-muted);
+}
+.oc-legend span {
+	display: inline-flex;
+	gap: 6px;
+	align-items: center;
+}
+.oc-dot {
+	width: 10px;
+	height: 10px;
+	border-radius: 50%;
+	display: inline-block;
+}
+.oc-dot-blue {
+	background: var(--blue-500, #2490ef);
+}
+.oc-dot-orange {
+	background: var(--orange-500, #f8814f);
+}
+.oc-dot-red {
+	background: var(--red-500, #e24c4c);
+}
+.oc-seat-mini {
+	width: 18px;
+	height: 12px;
+	border: 1.5px dashed var(--blue-400, #6cb1f4);
+	border-radius: 3px;
+	display: inline-block;
+}
+
+/* side panel --------------------------------------------------------------- */
+.oc-panel {
+	/* opens over the chart, below the toolbar */
+	position: absolute;
+	top: 64px;
+	right: 10px;
+	width: 340px;
+	max-height: calc(100vh - 230px);
+	overflow: auto;
+	padding: 16px;
+	background: var(--card-bg);
+	border: 1px solid var(--border-color);
+	border-radius: 12px;
+	box-shadow: var(--shadow-xl, 0 10px 30px rgba(0, 0, 0, 0.15));
+	z-index: 20;
+}
+.oc-panel-close {
+	position: absolute;
+	z-index: 2;
+	top: 10px;
+	right: 10px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--text-muted);
+	cursor: pointer;
+}
+.oc-panel-close:hover {
+	background: var(--control-bg);
+	color: var(--text-color);
+}
+.oc-panel-head .oc-card {
+	width: auto;
+	box-shadow: none;
+	border: 0;
+	padding: 0 24px 8px 0;
+	cursor: default;
+}
+.oc-panel h5 {
+	margin: 0 24px 6px 0;
+}
+.oc-panel h6 {
+	margin: 14px 0 6px;
+	font-size: var(--text-xs, 11px);
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	color: var(--text-muted);
+}
+.oc-facts {
+	display: grid;
+	grid-template-columns: 100px 1fr;
+	gap: 4px 10px;
+	margin: 8px 0 0;
+	font-size: var(--text-sm, 12px);
+}
+.oc-facts dt {
+	color: var(--text-muted);
+	font-weight: 400;
+}
+.oc-facts dd {
+	margin: 0;
+}
+.oc-panel [data-goto] {
+	cursor: pointer;
+}
+.oc-list {
+	list-style: none;
+	padding: 0;
+	margin: 0;
+	font-size: var(--text-sm, 12px);
+}
+.oc-list li {
+	padding: 4px 0;
+	border-bottom: 1px solid var(--border-color);
+}
+.oc-table {
+	font-size: var(--text-sm, 12px);
+	margin-bottom: 0;
+}
+.oc-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 14px;
+}
+.oc-ask-where {
+	padding: 10px 12px;
+	border-radius: 8px;
+	background: var(--control-bg);
+	margin-bottom: 4px;
+}
+
+@media (max-width: 768px) {
+	.oc-panel {
+		position: fixed;
+		left: 8px;
+		right: 8px;
+		width: auto;
+		top: auto;
+		bottom: 8px;
+		max-height: 60vh;
+	}
+	.oc-tools {
+		margin-left: 0;
+	}
+}
+
+@media print {
+	.oc-bar,
+	.oc-legend,
+	.oc-panel,
+	.oc-toggle {
+		display: none !important;
+	}
+	.oc-stage {
+		max-height: none;
+		overflow: visible;
+		border: 0;
+		background: none;
+	}
+}
+
+/* "Managers only": the people under a manager, folded into one pill */
+.oc-more {
+	padding: 6px 14px;
+	border-radius: 999px;
+	border: 1px dashed var(--gray-400, #c0c6cc);
+	background: var(--card-bg);
+	color: var(--text-muted);
+	font-size: var(--text-sm, 12px);
+	font-weight: 600;
+	white-space: nowrap;
+	cursor: pointer;
+}
+.oc-more:hover,
+.oc-more:focus-visible {
+	color: var(--primary, #2490ef);
+	border-color: var(--primary, #2490ef);
+	outline: none;
+}

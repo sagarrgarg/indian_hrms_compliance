@@ -11,6 +11,7 @@ from frappe.query_builder.functions import Sum
 from frappe.utils import (
 	cint,
 	flt,
+	fmt_money,
 	get_link_to_form,
 	get_weekday,
 	get_weekdays,
@@ -29,6 +30,7 @@ class JobOffer(Document):
 
 	def validate(self):
 		self.set_status()
+		self.fill_from_requisition()
 		self.validate_vacancies()
 		self.validate_duplicate_job_offer()
 		self.set_compensation()
@@ -127,7 +129,60 @@ class JobOffer(Document):
 
 		return previous
 
+	def requisition(self):
+		"""The approved requisition the applicant came through, if any."""
+		opening = self.job_applicant and frappe.db.get_value("Job Applicant", self.job_applicant, "job_title")
+		name = opening and frappe.db.get_value("Job Opening", opening, "job_requisition")
+		if not name:
+			return None
+		return frappe.db.get_value(
+			"Job Requisition",
+			name,
+			["name", "status", "reports_to", "department", "branch", "designation", "company"],
+			as_dict=True,
+		)
+
+	def fill_from_requisition(self):
+		"""The place in the org chart the requisition was raised for (hiring SOP, step 8)."""
+		req = self.requisition()
+		if not req:
+			return
+		for field in ("reports_to", "department", "branch", "designation"):
+			if not self.get(field) and req.get(field):
+				self.set(field, req.get(field))
+
+	def before_submit(self):
+		self.check_pay_band()
+
+	def check_pay_band(self):
+		"""Inside the opening's pay band the HR Head sends the offer; outside it, the MD."""
+		opening = self.job_applicant and frappe.db.get_value("Job Applicant", self.job_applicant, "job_title")
+		if not opening or not flt(self.gross):
+			return
+		band = frappe.db.get_value(
+			"Job Opening", opening, ["lower_range", "upper_range", "salary_per"], as_dict=True
+		)
+		if not band or not flt(band.upper_range):
+			return
+		per_month = 12 if band.salary_per == "Year" else 1
+		low, high = flt(band.lower_range) / per_month, flt(band.upper_range) / per_month
+		if low <= flt(self.gross) <= high:
+			return
+		if "Hiring Approver" in frappe.get_roles():
+			return
+		frappe.throw(
+			_(
+				"The gross pay {0} a month is outside the pay band of the job opening ({1} to {2}). "
+				"An offer outside the band is sent by the MD (role Hiring Approver)."
+			).format(fmt_money(self.gross), fmt_money(low), fmt_money(high)),
+			title=_("Outside the pay band"),
+		)
+
 	def validate_vacancies(self):
+		req = self.requisition()
+		if req and req.status in ("Open & Approved", "On Hold", "Filled"):
+			# the HR Head and the MD weighed it against the plan already (hiring SOP, step 3)
+			return
 		staffing_plan = get_staffing_plan_detail(self.designation, self.company, self.offer_date)
 		check_vacancies = frappe.get_single("HR Settings").check_vacancies
 		if staffing_plan and check_vacancies:

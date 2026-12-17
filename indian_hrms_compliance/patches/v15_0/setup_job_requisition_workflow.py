@@ -1,11 +1,7 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
-from indian_hrms_compliance.overrides.job_requisition_workflow import (
-	setup_job_requisition_workflow,
-)
-
 
 def execute():
-	"""Install the default Job Requisition Approval workflow on existing sites."""
-	setup_job_requisition_workflow()
+	"""Once installed the Job Requisition Approval workflow. Superseded by the requisition's own
+	two-level approval: retire_job_requisition_workflow removes the workflow where it was made."""

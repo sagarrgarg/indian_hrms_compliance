@@ -150,3 +150,4 @@ indian_hrms_compliance.patches.v15_0.haryana_welfare_fund_of_2026
 indian_hrms_compliance.patches.v15_0.name_the_bonus_component
 indian_hrms_compliance.patches.v15_0.esic_reason_codes
 indian_hrms_compliance.patches.v15_0.employer_rows_are_not_income
+indian_hrms_compliance.patches.v15_0.retire_job_requisition_workflow

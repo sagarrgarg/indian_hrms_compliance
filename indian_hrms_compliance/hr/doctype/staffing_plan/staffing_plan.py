@@ -39,7 +39,9 @@ class StaffingPlan(Document):
 
 		for detail in self.get("staffing_details"):
 			# Set readonly fields
-			designation_counts = get_designation_counts(detail.designation, self.company)
+			designation_counts = get_designation_counts(
+				detail.designation, self.company, department=self.department
+			)
 			detail.current_count = designation_counts["employee_count"]
 			detail.current_openings = designation_counts["job_openings"]
 			self.set_number_of_positions(detail)
@@ -58,13 +60,25 @@ class StaffingPlan(Document):
 	def validate_overlap(self, staffing_plan_detail):
 		# Validate if any submitted Staffing Plan exist for any Designations in this plan
 		# and spd.vacancies>0 ?
+		# plans of different departments do not overlap: each department plans its own seats
+		# (a requisition reads the plan of its department first, then the company's)
 		overlap = frappe.db.sql(
 			"""select spd.parent
 			from `tabStaffing Plan Detail` spd join `tabStaffing Plan` sp on spd.parent=sp.name
 			where spd.designation=%s and sp.docstatus=1
 			and sp.to_date >= %s and sp.from_date <= %s and sp.company = %s
+			and sp.name != %s
+			and (coalesce(sp.department, '') = %s or coalesce(sp.department, '') = '' or %s = '')
 		""",
-			(staffing_plan_detail.designation, self.from_date, self.to_date, self.company),
+			(
+				staffing_plan_detail.designation,
+				self.from_date,
+				self.to_date,
+				self.company,
+				self.name or "",
+				self.department or "",
+				self.department or "",
+			),
 		)
 		if overlap and overlap[0][0]:
 			frappe.throw(
@@ -195,18 +209,20 @@ class StaffingPlan(Document):
 
 
 @frappe.whitelist()
-def get_designation_counts(designation, company, job_opening=None):
+def get_designation_counts(designation, company, job_opening=None, department=None):
+	"""Working and open for a designation; within one department when the plan is for one."""
 	if not designation:
 		return False
 
 	company_set = get_descendants_of("Company", company)
 	company_set.append(company)
 
-	employee_count = frappe.db.count(
-		"Employee", {"designation": designation, "status": "Active", "company": ("in", company_set)}
-	)
+	where = {"designation": designation, "company": ("in", company_set)}
+	if department:
+		where["department"] = department
+	employee_count = frappe.db.count("Employee", {**where, "status": "Active"})
 
-	filters = {"designation": designation, "status": "Open", "company": ("in", company_set)}
+	filters = {**where, "status": "Open"}
 	if job_opening:
 		filters["name"] = ("!=", job_opening)
 

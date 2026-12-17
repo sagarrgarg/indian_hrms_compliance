@@ -310,6 +310,44 @@ def _actions(scope):
 	onboarding = partial(_where, scope, company="target_company", employee=None, branch="target_branch")
 	today, soon = scope.today, add_days(scope.today, 30)
 
+	# hiring (SOP HR-01): each step has its time limit, the age shows who is late
+	requisitions = partial(where, employee=None, branch="branch")
+	add(
+		_("Job requisitions for the HR Head"),
+		"Job Requisition",
+		requisitions({"status": "Pending"}),
+		age_field="creation",
+	)
+	add(
+		_("Job requisitions for the MD"),
+		"Job Requisition",
+		requisitions({"status": "Waiting for MD"}),
+		age_field="hr_approved_on",
+	)
+	add(
+		_("Job requisitions sent back to the requester"),
+		"Job Requisition",
+		requisitions({"status": "Sent Back"}),
+		tone="blue",
+	)
+	add(
+		_("Approved job requisitions open over 30 days"),
+		"Job Requisition",
+		requisitions({"status": "Open & Approved", "md_approved_on": ("<", add_days(today, -30))}),
+		tone="blue",
+		hint=_("Tell the Hiring Manager where the search stands."),
+	)
+	_names_action(
+		actions,
+		_("Leaving soon, no replacement asked for"),
+		"Employee",
+		_leaving_without_replacement(scope),
+		tone="blue",
+		hint=_(
+			"Ask for a replacement from the org chart, so the new person can join before the leaver goes."
+		),
+	)
+
 	# joining
 	add(
 		_("Onboarding forms to verify"),
@@ -697,6 +735,28 @@ def _taxed_on_part_of_year(scope):
 	return names
 
 
+def _leaving_without_replacement(scope):
+	"""People with a relieving date in the next 60 days and no requisition to replace them."""
+	today = getdate(scope.today)
+	leaving = frappe.get_all(
+		"Employee",
+		filters=_employees(
+			scope, {"status": "Active", "relieving_date": ("between", [today, add_days(today, 60)])}
+		),
+		pluck="name",
+	)
+	if not leaving:
+		return []
+	replaced = set(
+		frappe.get_all(
+			"Job Requisition",
+			filters={"replaces": ("in", leaving), "status": ("not in", ("Rejected", "Cancelled"))},
+			pluck="replaces",
+		)
+	)
+	return sorted(set(leaving) - replaced)
+
+
 def _left_without_settlement(scope):
 	left = set(
 		frappe.get_all(
@@ -857,7 +917,9 @@ def _hire(scope):
 			_tile(
 				_("Job requisitions open"),
 				"Job Requisition",
-				company_only({"status": ("in", ("Pending", "Open & Approved"))}),
+				company_only(
+					{"status": ("in", ("Pending", "Waiting for MD", "Sent Back", "Open & Approved"))}
+				),
 				tone="blue",
 			),
 			_tile(

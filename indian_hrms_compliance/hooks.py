@@ -144,6 +144,7 @@ after_migrate = [
 	"indian_hrms_compliance.setup.backfill_reports_to_from_heads",
 	"indian_hrms_compliance.setup.seed_governance_profile",
 	"indian_hrms_compliance.setup.seed_backdated_attendance_role",
+	"indian_hrms_compliance.setup.seed_hiring_roles",
 	"indian_hrms_compliance.setup.apply_property_setters",
 	"indian_hrms_compliance.compat.hide_half_day_holidays",
 	"indian_hrms_compliance.compat.prune_missing_workspace_links",
@@ -191,6 +192,9 @@ permission_query_conditions = {
 	"Employee Policy Acknowledgement": "indian_hrms_compliance.hr.doctype.employee_policy_acknowledgement.employee_policy_acknowledgement.get_permission_query_conditions",
 	"Goal": "indian_hrms_compliance.overrides.goal.get_permission_query_conditions",
 	"POSH Complaint": "indian_hrms_compliance.overrides.posh_access.posh_complaint_query",
+	"Job Requisition": "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.get_permission_query_conditions",
+	"Job Opening": "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.opening_query_conditions",
+	"Job Applicant": "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.applicant_query_conditions",
 }
 
 has_permission = {
@@ -198,6 +202,10 @@ has_permission = {
 	# Row-level teeth for Task Instances — query conditions only scope reads, so
 	# without this an Employee could save any other employee's Task Instance.
 	"Goal": "indian_hrms_compliance.overrides.goal.has_permission",
+	# a Hiring Manager sees their own part of the org chart only
+	"Job Requisition": "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.has_permission",
+	"Job Opening": "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.opening_has_permission",
+	"Job Applicant": "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.applicant_has_permission",
 }
 
 extend_bootinfo = "indian_hrms_compliance.boot.extend_bootinfo"
@@ -333,15 +341,15 @@ doc_events = {
 			"indian_hrms_compliance.overrides.employee_master.enroll_in_active_policies_on_activation",
 			"indian_hrms_compliance.overrides.employee_master.publish_update",
 		],
-		"after_insert": "indian_hrms_compliance.overrides.employee_master.update_job_applicant_and_offer",
+		"after_insert": [
+			"indian_hrms_compliance.overrides.employee_master.update_job_applicant_and_offer",
+			"indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.on_employee_joined",
+		],
 		"on_trash": "indian_hrms_compliance.overrides.employee_master.update_employee_transfer",
 		"after_delete": "indian_hrms_compliance.overrides.employee_master.publish_update",
 	},
 	"Project": {"validate": "indian_hrms_compliance.controllers.employee_boarding_controller.update_employee_boarding_status"},
 	"Task": {"on_update": "indian_hrms_compliance.controllers.employee_boarding_controller.update_task"},
-	"Job Requisition": {
-		"on_update": "indian_hrms_compliance.overrides.job_requisition_workflow.auto_create_opening_on_approval",
-	},
 	"Job Applicant": {
 		"validate": "indian_hrms_compliance.overrides.job_applicant.detect_internal_applicant",
 	},
