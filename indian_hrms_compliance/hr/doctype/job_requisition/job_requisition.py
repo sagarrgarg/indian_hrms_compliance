@@ -13,8 +13,9 @@ cancelled. The status changes only through `decide`; a save cannot set it.
 
 Who may raise one: HR, and a Hiring Manager for their own place in the chart and the places
 under it ("Reports To" is the place). The HR Head is the role HR Manager, the MD the role
-Hiring Approver. Nobody decides on a requisition they raised, and the MD who gives the final
-approval is not the HR Head who gave the first.
+Hiring Approver. The role is the only gate: whoever holds the role of a step decides it, on
+a requisition they raised too, and one person with both roles takes both steps. Each step
+is still taken on its own and recorded with the name and the time.
 
 The MD's approval makes the Job Opening. A requisition is filled when as many people joined
 through its opening as it asked for.
@@ -255,16 +256,6 @@ def decide(name: str, action: str, note: str | None = None) -> dict:
 			need(MD, _("MD"))
 		else:
 			frappe.throw(_("This requisition is not waiting for an approval."))
-		if raised_it:
-			frappe.throw(_("Nobody decides on a requisition they raised."), frappe.PermissionError)
-		if doc.status == "Waiting for MD" and user == doc.hr_approver:
-			frappe.throw(
-				_(
-					"You approved this one already as HR Head. The final approval must come from "
-					"someone else."
-				),
-				frappe.PermissionError,
-			)
 		if action != "approve":
 			reason()
 
@@ -335,9 +326,9 @@ def allowed_actions(doc, user=None) -> list[str]:
 	raised_it = user in _requesters(doc)
 	actions = []
 	decider = (doc.status == "Pending" and HR_HEAD in roles) or (
-		doc.status == "Waiting for MD" and MD in roles and user != doc.hr_approver
+		doc.status == "Waiting for MD" and MD in roles
 	)
-	if decider and not raised_it:
+	if decider:
 		actions += ["approve", "send_back", "reject"]
 	if doc.status == "Sent Back" and (raised_it or roles & HR_ROLES):
 		actions.append("resubmit")

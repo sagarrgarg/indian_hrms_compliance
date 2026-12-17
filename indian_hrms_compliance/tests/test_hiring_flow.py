@@ -8,6 +8,7 @@ import frappe
 from frappe.utils import add_days, today
 
 from indian_hrms_compliance.hr.doctype.job_requisition.job_requisition import (
+	allowed_actions,
 	decide,
 	get_permission_query_conditions,
 	team_of,
@@ -181,12 +182,43 @@ class TestHiringFlow(HRMSTestSuite):
 		doc.status = "Open & Approved"
 		self.assertRaisesRegex(frappe.ValidationError, "only through the buttons", doc.save)
 
-	def test_nobody_decides_on_their_own_requisition(self):
+	def test_whoever_holds_the_role_decides_their_own_requisition_too(self):
+		# the HR Head raises one and approves it as HR Head; the MD still decides
 		frappe.set_user(HR_HEAD)
 		doc = self.requisition(reports_to=self.sub, designation=self.op)
-		self.assertRaisesRegex(frappe.PermissionError, "they raised", decide, doc.name, "approve")
+		self.assertIn("approve", allowed_actions(doc))
+		decide(doc.name, "approve")
+		doc.reload()
+		self.assertEqual((doc.status, doc.hr_approver), ("Waiting for MD", HR_HEAD))
+		self.assertNotIn("approve", allowed_actions(doc))
+		self.assertRaises(frappe.PermissionError, decide, doc.name, "approve")
+		# a Hiring Manager without an approver's role cannot approve their own
+		raised = self.raised()
+		frappe.set_user(MANAGER)
+		self.assertNotIn("approve", allowed_actions(raised))
+		self.assertRaises(frappe.PermissionError, decide, raised.name, "approve")
 
-	def test_two_levels_in_order_by_two_people(self):
+	def test_one_person_with_both_roles_takes_both_steps(self):
+		frappe.set_user("Administrator")
+		frappe.get_doc("User", HR_HEAD).add_roles("Hiring Approver")
+		try:
+			frappe.set_user(HR_HEAD)
+			doc = self.requisition(reports_to=self.sub, designation=self.op)
+			decide(doc.name, "approve")
+			doc.reload()
+			self.assertEqual(doc.status, "Waiting for MD")
+			self.assertIn("approve", allowed_actions(doc))
+			decide(doc.name, "approve")
+			doc.reload()
+			self.assertEqual(
+				(doc.status, doc.hr_approver, doc.md_approver), ("Open & Approved", HR_HEAD, HR_HEAD)
+			)
+			self.assertTrue(doc.job_opening)
+		finally:
+			frappe.set_user("Administrator")
+			frappe.get_doc("User", HR_HEAD).remove_roles("Hiring Approver")
+
+	def test_two_levels_in_order(self):
 		doc = self.raised()
 		frappe.set_user(MANAGER)
 		self.assertRaises(frappe.PermissionError, decide, doc.name, "approve")
@@ -201,14 +233,8 @@ class TestHiringFlow(HRMSTestSuite):
 		self.assertEqual(doc.status, "Waiting for MD")
 		self.assertEqual(doc.hr_approver, HR_HEAD)
 
-		frappe.set_user("Administrator")
-		frappe.get_doc("User", HR_HEAD).add_roles("Hiring Approver")
-		try:
-			frappe.set_user(HR_HEAD)
-			self.assertRaises(frappe.PermissionError, decide, doc.name, "approve")
-		finally:
-			frappe.set_user("Administrator")
-			frappe.get_doc("User", HR_HEAD).remove_roles("Hiring Approver")
+		# the HR Head alone cannot give the MD's step
+		self.assertRaises(frappe.PermissionError, decide, doc.name, "approve")
 
 		frappe.set_user(MD)
 		decide(doc.name, "approve")
