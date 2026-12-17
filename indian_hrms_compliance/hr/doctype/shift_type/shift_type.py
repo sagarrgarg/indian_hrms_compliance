@@ -23,6 +23,7 @@ from indian_hrms_compliance.utils.holiday_list import get_holiday_list_for_emplo
 from erpnext.setup.doctype.holiday_list.holiday_list import is_holiday
 
 from indian_hrms_compliance.hr.doctype.attendance.attendance import mark_attendance
+from indian_hrms_compliance.hr.attendance_lock import paid_dates
 from indian_hrms_compliance.hr.doctype.employee_checkin.employee_checkin import (
 	calculate_working_hours,
 	dedupe_rapid_checkins,
@@ -300,8 +301,10 @@ class ShiftType(Document):
 			)
 		# skip dates with attendance
 		marked_attendance_dates = self.get_marked_attendance_dates_between(employee, start_date, end_date)
+		# and days a submitted salary slip has paid: they are closed
+		paid = paid_dates(employee, start_date, end_date)
 
-		return sorted(set(date_range) - set(holiday_dates) - set(marked_attendance_dates))
+		return sorted(set(date_range) - set(holiday_dates) - set(marked_attendance_dates) - paid)
 
 	def get_start_and_end_dates(self, employee):
 		"""Returns start and end dates for checking attendance and marking absent

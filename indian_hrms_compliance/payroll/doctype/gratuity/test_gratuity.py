@@ -178,19 +178,14 @@ class TestGratuity(HRMSTestSuite):
 	)
 	def test_gratuity_amount_consistent_irrespective_of_payment_days(self):
 		date = getdate("2024-01-01")
+		# gratuity amount should be unaffected inspite of marking the employee absent for a day.
+		# The day is marked before the month is paid: a paid day is closed (hr/attendance_lock.py).
+		mark_attendance(self.employee, date, "Absent")
 		create_salary_slip(self.employee, date)
 
 		setup_gratuity_rule("Rule Under Limited Contract (UAE)")
 		set_mode_of_payment_account()
 
-		gratuity = create_gratuity(
-			expense_account="Payment Account - _TC", mode_of_payment="Cash", employee=self.employee
-		)
-		self.assertEqual(gratuity.amount, 190000.0)
-
-		# gratuity amount should be unaffected inspite of marking the employee absent for a day
-		frappe.db.delete("Gratuity", gratuity.name)
-		mark_attendance(self.employee, date, "Absent")
 		gratuity = create_gratuity(
 			expense_account="Payment Account - _TC", mode_of_payment="Cash", employee=self.employee
 		)

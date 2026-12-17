@@ -1,7 +1,10 @@
+from datetime import datetime, timedelta
+
 import frappe
 from frappe.query_builder.functions import Count
-from frappe.utils import cint, today
+from frappe.utils import add_days, cint, get_datetime, getdate, to_timedelta, today
 
+from indian_hrms_compliance.hr.day_counts import get_employee_holidays
 from indian_hrms_compliance.hr.doctype.job_requisition.job_requisition import (
 	HIRING_MANAGER,
 	MD,
@@ -162,3 +165,214 @@ def get_connections(employee: str, lft: int, rgt: int) -> int:
 	).run()
 
 	return query[0][0]
+
+
+# ---------------------------------------------------------------------------- attendance
+# The chart shows each person's day (SOP HR-03). Today is read from the punches as they
+# come in; a past day from the attendance marked for it.
+DAY_STATUS = {
+	"Present": "present",
+	"Work From Home": "present",
+	"Half Day": "half",
+	"On Leave": "leave",
+	"Absent": "absent",
+}
+
+
+def _attendance_people(company, user):
+	"""Active people whose day the user may see: HR everyone in the companies open to them,
+	anyone else their own team."""
+	filters = {"status": "Active"}
+	if is_hr(user):
+		companies = frappe.get_list("Company", pluck="name")
+		if company and company not in companies:
+			frappe.throw(frappe._("You cannot see company {0}.").format(company), frappe.PermissionError)
+		filters["company"] = ("in", [company] if company else companies or [""])
+	else:
+		team = team_of(own_employees(user))
+		if not team:
+			return []
+		filters["name"] = ("in", sorted(team))
+		if company:
+			filters["company"] = company
+	return frappe.get_all(
+		"Employee", filters=filters, fields=["name", "company", "default_shift", "date_of_joining"]
+	)
+
+
+def _shifts_on(people, day) -> dict:
+	"""{employee: shift type} on the day: an active assignment first, else the default shift."""
+	shift = {p.name: p.default_shift for p in people}
+	if not people:
+		return shift
+	for row in frappe.db.sql(
+		"""select employee, shift_type from `tabShift Assignment`
+		where docstatus = 1 and status = 'Active' and employee in %(people)s
+		and start_date <= %(day)s and (end_date is null or end_date >= %(day)s)
+		order by start_date""",
+		{"people": tuple(shift), "day": day},
+		as_dict=True,
+	):
+		shift[row.employee] = row.shift_type
+	return shift
+
+
+def _hhmm(value) -> str | None:
+	return get_datetime(value).strftime("%H:%M") if value else None
+
+
+def _leaves(names, from_date, to_date) -> dict:
+	"""{(employee, date): leave type} for approved leave."""
+	out = {}
+	for row in frappe.get_all(
+		"Leave Application",
+		filters={
+			"employee": ("in", names),
+			"docstatus": 1,
+			"status": "Approved",
+			"from_date": ("<=", to_date),
+			"to_date": (">=", from_date),
+		},
+		fields=["employee", "leave_type", "from_date", "to_date"],
+	):
+		day = max(getdate(row.from_date), from_date)
+		while day <= min(getdate(row.to_date), to_date):
+			out[(row.employee, day)] = row.leave_type
+			day = add_days(day, 1)
+	return out
+
+
+def _past_days(people, from_date, to_date) -> dict:
+	"""{employee: {date: state}} for days before today, from the attendance marked."""
+	names = [p.name for p in people] or [""]
+	marked = {}
+	for row in frappe.get_all(
+		"Attendance",
+		filters={
+			"employee": ("in", names),
+			"docstatus": 1,
+			"attendance_date": ("between", [from_date, to_date]),
+		},
+		fields=[
+			"employee",
+			"attendance_date",
+			"status",
+			"late_entry",
+			"early_exit",
+			"in_time",
+			"out_time",
+			"leave_type",
+		],
+	):
+		marked[(row.employee, getdate(row.attendance_date))] = row
+	leave = _leaves(names, from_date, to_date)
+	holidays = get_employee_holidays({p.name: p.company for p in people}, from_date, to_date)
+	out = {}
+	for p in people:
+		days = out.setdefault(p.name, {})
+		day = from_date
+		while day <= to_date:
+			row = marked.get((p.name, day))
+			if row:
+				state = {
+					"s": DAY_STATUS.get(row.status, "present"),
+					"in": _hhmm(row.in_time),
+					"out": _hhmm(row.out_time),
+					"late": cint(row.late_entry),
+					"early": cint(row.early_exit),
+				}
+				if row.leave_type:
+					state["leave"] = row.leave_type
+			elif (p.name, day) in leave:
+				state = {"s": "leave", "leave": leave[(p.name, day)]}
+			elif day in holidays.get(p.name, {}):
+				state = {"s": "off", "weekly": cint(holidays[p.name][day])}
+			elif p.date_of_joining and getdate(p.date_of_joining) > day:
+				state = {"s": "none"}
+			else:
+				state = {"s": "not_marked"}
+			days[str(day)] = state
+			day = add_days(day, 1)
+	return out
+
+
+def _today(people, day) -> dict:
+	"""{employee: state} for today, from the punches so far."""
+	from indian_hrms_compliance.hr.doctype.employee_checkin.employee_checkin import dedupe_rapid_checkins
+
+	names = [p.name for p in people] or [""]
+	punches = {}
+	for row in frappe.db.sql(
+		"""select employee, log_type, time from `tabEmployee Checkin`
+		where employee in %(names)s and time >= %(day)s and time < %(next)s order by employee, time""",
+		{"names": tuple(names), "day": day, "next": add_days(day, 1)},
+		as_dict=True,
+	):
+		punches.setdefault(row.employee, []).append(row)
+	window = frappe.db.get_single_value("HR Settings", "duplicate_checkin_window_minutes")
+	shifts = _shifts_on(people, day)
+	shift_types = {
+		row.name: row
+		for row in frappe.get_all(
+			"Shift Type",
+			fields=["name", "start_time", "enable_late_entry_marking", "late_entry_grace_period"],
+		)
+	}
+	leave = _leaves(names, day, day)
+	holidays = get_employee_holidays({p.name: p.company for p in people}, day, day)
+	out = {}
+	for p in people:
+		logs = dedupe_rapid_checkins(punches.get(p.name, []), window)
+		shift = shift_types.get(shifts.get(p.name))
+		state = {"shift": shift.name if shift else None}
+		if shift:
+			state["starts"] = str(to_timedelta(shift.start_time))[:-3].zfill(5)
+		if logs:
+			first, last = logs[0], logs[-1]
+			kind = (last.log_type or "").upper()
+			inside = kind == "IN" if kind in ("IN", "OUT") else len(logs) % 2 == 1
+			state.update({"s": "in" if inside else "out", "in": _hhmm(first.time), "punches": len(logs)})
+			if not inside:
+				state["out"] = _hhmm(last.time)
+			if shift and cint(shift.enable_late_entry_marking):
+				due = datetime.combine(day, datetime.min.time()) + to_timedelta(shift.start_time)
+				state["late"] = int(
+					get_datetime(first.time) > due + timedelta(minutes=cint(shift.late_entry_grace_period))
+				)
+			if (p.name, day) in leave:
+				state["leave"] = leave[(p.name, day)]
+		elif (p.name, day) in leave:
+			state.update({"s": "leave", "leave": leave[(p.name, day)]})
+		elif day in holidays.get(p.name, {}):
+			state.update({"s": "off", "weekly": cint(holidays[p.name][day])})
+		else:
+			state["s"] = "not_in" if shift else "no_shift"
+		out[p.name] = state
+	return out
+
+
+@frappe.whitelist()
+def get_chart_attendance(company: str | None = None, for_date: str | None = None) -> dict:
+	"""Each person's day for the chart. HR sees everyone; anyone else their own team, that is
+	themselves and everyone below them by the reports-to lines."""
+	day = min(getdate(for_date or today()), getdate(today()))
+	people = _attendance_people(company, frappe.session.user)
+	if day == getdate(today()):
+		states = _today(people, day)
+	else:
+		states = {name: days[str(day)] for name, days in _past_days(people, day, day).items()}
+	return {"date": str(day), "today": day == getdate(today()), "people": states}
+
+
+@frappe.whitelist()
+def get_person_days(employee: str, days: int = 14) -> list:
+	"""The last days of one person, oldest first, for the chart's side panel."""
+	people = [p for p in _attendance_people(None, frappe.session.user) if p.name == employee]
+	if not people:
+		frappe.throw(frappe._("You cannot see this person's attendance."), frappe.PermissionError)
+	end = getdate(today())
+	start = add_days(end, -max(min(cint(days), 62), 1) + 1)
+	past = _past_days(people, start, add_days(end, -1)).get(employee, {}) if start < end else {}
+	rows = [{"date": d, **state} for d, state in sorted(past.items())]
+	rows.append({"date": str(end), **_today(people, end)[employee]})
+	return rows

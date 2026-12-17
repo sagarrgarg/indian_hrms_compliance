@@ -371,6 +371,9 @@ doc_events = {
 	"Leave Application": {
 		"on_update_after_submit": "indian_hrms_compliance.api.publish_org_attendance_refetch",
 		"on_submit": "indian_hrms_compliance.api.publish_org_attendance_refetch",
+		# days a submitted salary slip has paid are closed (SOP HR-03)
+		"before_submit": "indian_hrms_compliance.hr.attendance_lock.guard_leave_application",
+		"before_cancel": "indian_hrms_compliance.hr.attendance_lock.guard_leave_application",
 	},
 	# Back-dated attendance requests beyond the HR-Settings months threshold can
 	# only be submitted by an HRMS Master Manager (the configured approval role).
@@ -379,7 +382,11 @@ doc_events = {
 	# mixin's notify_approver.
 	"Attendance Request": {
 		"after_insert": "indian_hrms_compliance.api.notify_approver_of_new_request",
-		"before_submit": "indian_hrms_compliance.overrides.attendance_backdated.guard_attendance_request",
+		"before_submit": [
+			"indian_hrms_compliance.overrides.attendance_backdated.guard_attendance_request",
+			"indian_hrms_compliance.hr.attendance_lock.guard_attendance_request",
+		],
+		"before_cancel": "indian_hrms_compliance.hr.attendance_lock.guard_attendance_request",
 	},
 	# Employee Advance likewise lacks the approver-notify mixin — tell the
 	# approver when a fresh one is raised. (An Exit Request notifies its own.)
@@ -389,7 +396,11 @@ doc_events = {
 	# Marked Attendance (scheduler overnight + HR mid-day) flips an employee
 	# between Present / Absent / On Leave on the past-date roll-call.
 	"Attendance": {
-		"before_submit": "indian_hrms_compliance.overrides.attendance_backdated.guard_attendance",
+		"before_submit": [
+			"indian_hrms_compliance.overrides.attendance_backdated.guard_attendance",
+			"indian_hrms_compliance.hr.attendance_lock.guard_attendance",
+		],
+		"before_cancel": "indian_hrms_compliance.hr.attendance_lock.guard_attendance",
 		"on_submit": "indian_hrms_compliance.api.publish_org_attendance_refetch",
 		"on_update_after_submit": "indian_hrms_compliance.api.publish_org_attendance_refetch",
 		"on_cancel": "indian_hrms_compliance.api.publish_org_attendance_refetch",

@@ -3,9 +3,15 @@
 // their manager instead of being laid out side by side. Two views behind one switch: people
 // (who reports to whom) and departments. Open seats (job requisitions) sit on the place they
 // were raised for, and a person or department opens a side panel with "Ask for a person".
+// With "Attendance" on, every card shows the person's day (SOP HR-03) and every manager,
+// department and company the count of their people who are in.
 
 const OC_METHOD = "indian_hrms_compliance.hr.page.organizational_chart.organizational_chart.get_org_chart";
 const OC_TEAM_QUERY = "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.team_query";
+const OC_ATT_METHOD = "indian_hrms_compliance.hr.page.organizational_chart.organizational_chart.get_chart_attendance";
+const OC_DAYS_METHOD = "indian_hrms_compliance.hr.page.organizational_chart.organizational_chart.get_person_days";
+const OC_HERE = ["in", "out", "present", "half"];
+const OC_AWAY = ["leave", "off", "none"];
 const OC_STACK_ROWS = 8; // people per column in a stacked team
 const OC_STACK_FROM = 4; // stack a team's non-managers once there are this many
 
@@ -41,6 +47,9 @@ class OrgChart {
 		this.leaves_hidden = false;
 		this.leaves_shown = new Set();
 		this.focus = null; // the node whose team alone is shown
+		this.att_on = localStorage.getItem("oc_att") !== "0"; // attendance shows unless turned off
+		this.att_date = null; // null: today
+		this.att = null;
 		this.make_toolbar();
 		this.make_body();
 		this.load();
@@ -76,6 +85,8 @@ class OrgChart {
 						<div class="oc-results"></div>
 					</div>
 					<div class="oc-tools">
+						<button class="btn btn-xs btn-default oc-att-btn" data-act="attendance" aria-pressed="false">${__("Attendance")}</button>
+						<input type="date" class="form-control input-xs oc-att-date" aria-label="${__("Attendance on")}" title="${__("Attendance on")}">
 						<button class="btn btn-xs btn-default" data-act="expand">${__("Expand all")}</button>
 						<button class="btn btn-xs btn-default" data-act="collapse">${__("Managers only")}</button>
 						<span class="oc-zoom">
@@ -93,6 +104,7 @@ class OrgChart {
 					<span><i class="oc-dot oc-dot-orange"></i>${__("Waiting for approval")}</span>
 					<span><i class="oc-dot oc-dot-red"></i>${__("Leaving, sent back or outside plan")}</span>
 					<span><i class="oc-seat-mini"></i>${__("Open seat")}</span>
+					<span class="oc-att-legend"><span class="oc-badge oc-badge-green">${__("In")}</span><span class="oc-badge oc-badge-orange">${__("Late")}</span><span class="oc-badge oc-badge-blue">${__("Leave")}</span><span class="oc-badge oc-badge-red">${__("Not in, absent, no shift")}</span><span class="oc-badge oc-badge-grey">${__("Off or left")}</span></span>
 				</div>
 				<aside class="oc-panel hidden" aria-live="polite"></aside>
 			</div>`).appendTo(this.page.main);
@@ -133,6 +145,11 @@ class OrgChart {
 			this.render();
 		});
 		this.$panel.on("click", "[data-goto]", (e) => this.show_node($(e.currentTarget).attr("data-goto")));
+		this.$root.on("change", ".oc-att-date", (e) => {
+			const value = e.currentTarget.value;
+			this.att_date = value && value !== frappe.datetime.get_today() ? value : null;
+			this.reload_attendance();
+		});
 		this.$focus.on("click", ".oc-unfocus", () => {
 			this.focus = null;
 			this.render();
@@ -207,12 +224,28 @@ class OrgChart {
 	load() {
 		const company = this.company_field.get_value() || null;
 		if (!this.data) this.$canvas.html(`<div class="oc-empty">${__("Loading the chart...")}</div>`);
-		return frappe.call({ method: OC_METHOD, args: { company } }).then((r) => {
+		const chart = frappe.call({ method: OC_METHOD, args: { company } });
+		return Promise.all([chart, this.fetch_attendance(company)]).then(([r, att]) => {
 			const first = !this.data || this.data.company !== r.message.company;
 			this.data = r.message;
+			this.att = att;
 			this.index();
 			this.render();
 			if (first) this.center();
+		});
+	}
+
+	fetch_attendance(company) {
+		if (!this.att_on) return Promise.resolve(null);
+		return frappe
+			.call({ method: OC_ATT_METHOD, args: { company, for_date: this.att_date } })
+			.then((r) => r.message);
+	}
+
+	reload_attendance() {
+		return this.fetch_attendance(this.company_field.get_value() || null).then((att) => {
+			this.att = att;
+			this.render();
 		});
 	}
 
@@ -276,6 +309,13 @@ class OrgChart {
 			const on = $(b).data("view") === this.view;
 			$(b).toggleClass("active", on).attr("aria-selected", on);
 		});
+		this.$root.find(".oc-att-btn").toggleClass("active", this.att_on).attr("aria-pressed", this.att_on);
+		this.$root
+			.find(".oc-att-date")
+			.toggleClass("hidden", !this.att_on)
+			.val(this.att_date || frappe.datetime.get_today())
+			.attr("max", frappe.datetime.get_today());
+		this.$root.find(".oc-att-legend").toggleClass("hidden", !this.att_on);
 		if (!this.data) return;
 		const companies = this.data.company ? [this.data.company] : this.data.companies;
 		const html = companies
@@ -309,6 +349,8 @@ class OrgChart {
 		const badges = [];
 		if (open) badges.push([__("{0} open", [open]), "blue"]);
 		if (waiting) badges.push([__("{0} waiting", [waiting]), "orange"]);
+		const here = this.here_badge(people.map((p) => p.id));
+		if (here) badges.unshift(here);
 		return {
 			key: `c:${company}`,
 			kind: "company",
@@ -354,6 +396,10 @@ class OrgChart {
 		if (p.relieving_date) {
 			badges.push([__("Leaving {0}", [frappe.datetime.str_to_user(p.relieving_date)]), "red"]);
 		}
+		const team = p.team ? this.here_badge(this.below(id)) : null;
+		if (team) badges.unshift(team);
+		const day = this.day_badge(id);
+		if (day) badges.unshift(day);
 		return {
 			key: `p:${id}`,
 			kind: "person",
@@ -406,6 +452,8 @@ class OrgChart {
 		if (planned) badges.push([__("plan {0}", [planned]), people.length > planned ? "red" : "grey"]);
 		if (hiring) badges.push([__("{0} open", [hiring]), "blue"]);
 		if (waiting) badges.push([__("{0} waiting", [waiting]), "orange"]);
+		const here = this.here_badge(people.map((p) => p.id));
+		if (here) badges.unshift(here);
 		const head = d.department_head && this.people[d.department_head];
 		return {
 			key: `d:${name}`,
@@ -426,6 +474,95 @@ class OrgChart {
 				.sort((a, b) => b.headcount - a.headcount || a.title.localeCompare(b.title)),
 			seats,
 		};
+	}
+
+	// -------------------------------------------------------------- attendance
+	below(id) {
+		const out = [];
+		const seen = new Set([id]);
+		const todo = [...(this.kids[id] || [])];
+		while (todo.length) {
+			const k = todo.pop();
+			if (seen.has(k)) continue;
+			seen.add(k);
+			out.push(k);
+			todo.push(...(this.kids[k] || []));
+		}
+		return out;
+	}
+
+	day_label(s) {
+		// [text, tone] for one person's day
+		if (!s) return null;
+		const late = s.late ? __("Late {0}", [s.in]) : null;
+		switch (s.s) {
+			case "in":
+				return [late || __("In {0}", [s.in]), s.late ? "orange" : "green"];
+			case "out":
+				return [__("Left {0}", [s.out]), s.late ? "orange" : "grey"];
+			case "present":
+				return [late || (s.in ? __("Present {0}", [s.in]) : __("Present")), s.late ? "orange" : "green"];
+			case "half":
+				return [__("Half day"), "orange"];
+			case "leave":
+				return [__("On leave"), "blue"];
+			case "off":
+				return [s.weekly ? __("Weekly off") : __("Holiday"), "grey"];
+			case "absent":
+				return [__("Absent"), "red"];
+			case "not_marked":
+				return [__("Not marked"), "red"];
+			case "no_shift":
+				return [__("No shift"), "red"];
+			case "not_in":
+				if (s.starts && frappe.datetime.now_time().slice(0, 5) < s.starts) {
+					return [__("Starts {0}", [s.starts]), "grey"];
+				}
+				return [__("Not in"), "red"];
+		}
+		return null;
+	}
+
+	day_badge(id) {
+		return this.att && this.att_on ? this.day_label(this.att.people[id]) : null;
+	}
+
+	here_badge(ids) {
+		// "8/12 in": of the people expected at work, how many came. Shown only to someone who
+		// sees the day of every one of them, so a part is never read as the whole.
+		if (!this.att || !this.att_on || !ids.length) return null;
+		if (ids.some((id) => !this.att.people[id])) return null;
+		let here = 0;
+		let expected = 0;
+		ids.forEach((id) => {
+			const s = this.att.people[id];
+			if (OC_AWAY.includes(s.s)) return;
+			expected += 1;
+			if (OC_HERE.includes(s.s)) here += 1;
+		});
+		if (!expected) return null;
+		return [__("{0}/{1} in", [here, expected]), here === expected ? "green" : "orange"];
+	}
+
+	load_days(id) {
+		const $box = this.$panel.find(`.oc-days[data-id="${CSS.escape(id)}"]`);
+		if (!$box.length) return;
+		frappe
+			.call({ method: OC_DAYS_METHOD, args: { employee: id, days: 14 }, type: "GET" })
+			.then((r) => {
+				const esc = frappe.utils.escape_html;
+				const letters = { in: "P", out: "P", present: "P", half: "H", leave: "L", off: "O", absent: "A", not_marked: "?", no_shift: "!", not_in: "-" };
+				$box.html(
+					(r.message || [])
+						.map((d) => {
+							const [text, tone] = this.day_label(d) || [__("Not joined yet"), "grey"];
+							const tip = `${frappe.datetime.str_to_user(d.date)}: ${text}${d.out && d.s !== "out" ? " - " + __("left {0}", [d.out]) : ""}`;
+							return `<span class="oc-day oc-day-${tone}" title="${esc(tip)}" aria-label="${esc(tip)}">${letters[d.s] || ""}</span>`;
+						})
+						.join(""),
+				);
+			})
+			.catch(() => $box.html(`<span class="text-muted small">${__("Not available")}</span>`));
 	}
 
 	dept_label(name) {
@@ -541,7 +678,13 @@ class OrgChart {
 
 	// ------------------------------------------------------------------- tools
 	tool(act) {
-		if (act === "expand") {
+		if (act === "attendance") {
+			this.att_on = !this.att_on;
+			localStorage.setItem("oc_att", this.att_on ? "1" : "0");
+			if (this.att_on) return this.reload_attendance();
+			this.att = null;
+			this.render();
+		} else if (act === "expand") {
 			this.collapsed.clear();
 			this.leaves_hidden = false;
 			this.leaves_shown.clear();
@@ -628,6 +771,7 @@ class OrgChart {
 		this.$panel
 			.html(`<button class="oc-panel-close" aria-label="${__("Close")}" title="${__("Close")}"><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>${body}`)
 			.removeClass("hidden");
+		if (key.startsWith("p:")) this.load_days(id);
 	}
 
 	seat_list(seats) {
@@ -673,8 +817,25 @@ class OrgChart {
 				<dt>${__("Company")}</dt><dd>${esc(p.company)}</dd>
 				<dt>${__("Team")}</dt><dd>${__("{0} direct, {1} in all", [direct, p.team])}</dd>
 			</dl>
+			${this.att_on ? this.person_days(id) : ""}
 			${this.seat_list(this.seats_by_person[id] || [])}
 			<div class="oc-actions">${actions.join("")}</div>`;
+	}
+
+	person_days(id) {
+		const s = this.att && this.att.people[id];
+		if (!s) return "";
+		const esc = frappe.utils.escape_html;
+		const [text] = this.day_label(s) || ["-"];
+		const shift = s.shift ? __("{0}, starts {1}", [s.shift, s.starts]) : __("No shift: punches do not become attendance");
+		return `<h6>${__("Attendance")}</h6>
+			<dl class="oc-facts">
+				<dt>${this.att.today ? __("Today") : frappe.datetime.str_to_user(this.att.date)}</dt><dd>${esc(text)}${s.punches ? ` <small class="text-muted">(${s.punches === 1 ? __("1 punch") : __("{0} punches", [s.punches])})</small>` : ""}</dd>
+				${this.att.today ? `<dt>${__("Shift")}</dt><dd>${esc(shift)}</dd>` : ""}
+			</dl>
+			<div class="oc-days-caption">${__("Last 14 days, today last. Point at a day for details.")}</div>
+			<div class="oc-days" data-id="${esc(id)}"><span class="text-muted small">${__("Loading...")}</span></div>
+			<a class="small" href="/desk/attendance?employee=${encodeURIComponent(id)}">${__("All attendance of this person")}</a>`;
 	}
 
 	dept_panel(name) {

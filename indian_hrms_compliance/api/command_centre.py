@@ -413,6 +413,30 @@ def _actions(scope):
 		where({"docstatus": 0}, company=None),
 		age_field="creation",
 	)
+	# attendance (SOP HR-03): pay is worked out from attendance, and punches become
+	# attendance only for people with a shift
+	_names_action(
+		actions,
+		_("People with no shift"),
+		"Employee",
+		_without_shift(scope),
+		tone="red",
+		hint=_("Their punches never become attendance. Set a default shift on the employee."),
+	)
+	_names_action(
+		actions,
+		_("One punch only, last 7 days"),
+		"Employee Checkin",
+		_single_punches(scope),
+		hint=_("A missed punch in or out: the day turns Absent. Ask for an attendance request now."),
+	)
+	_names_action(
+		actions,
+		_("Late three times or more in {0}").format(scope.month_label),
+		"Employee",
+		_late_often(scope),
+		tone="blue",
+	)
 
 	# money
 	add(
@@ -733,6 +757,89 @@ def _taxed_on_part_of_year(scope):
 		if on_whole - calculate_tax_by_tax_slab(held, slab, None, dict(context))[0] >= 1:
 			names.add(employee)
 	return names
+
+
+def _active_people(scope):
+	return frappe.get_all(
+		"Employee",
+		filters=_employees(scope, {"status": "Active", "date_of_joining": ("<=", scope.today)}),
+		fields=["name", "default_shift"],
+	)
+
+
+def _without_shift(scope):
+	"""Active people with neither a default shift nor a shift assigned for today."""
+	people = [p.name for p in _active_people(scope) if not p.default_shift]
+	if not people:
+		return []
+	assigned = frappe.db.sql(
+		"""select distinct employee from `tabShift Assignment`
+		where docstatus = 1 and status = 'Active' and employee in %(people)s
+		and start_date <= %(today)s and (end_date is null or end_date >= %(today)s)""",
+		{"people": tuple(people), "today": scope.today},
+		pluck=True,
+	)
+	return sorted(set(people) - set(assigned))
+
+
+def _single_punches(scope):
+	"""The lone check-ins of the last seven days (not today): a day with one punch has no hours
+	and turns Absent, unless an attendance request or a leave covers it."""
+	from indian_hrms_compliance.hr.doctype.employee_checkin.employee_checkin import dedupe_rapid_checkins
+
+	people = [p.name for p in _active_people(scope)]
+	if not people:
+		return []
+	start, end = add_days(scope.today, -7), getdate(scope.today)
+	logs = {}
+	for row in frappe.get_all(
+		"Employee Checkin",
+		filters=[["employee", "in", people], ["time", ">=", start], ["time", "<", end]],
+		fields=["name", "employee", "time"],
+		order_by="employee, time",
+	):
+		logs.setdefault((row.employee, getdate(row.time)), []).append(row)
+	window = frappe.db.get_single_value("HR Settings", "duplicate_checkin_window_minutes")
+	lone = {key: rows[0].name for key, rows in logs.items() if len(dedupe_rapid_checkins(rows, window)) == 1}
+	if not lone:
+		return []
+	covered = set()
+	for doctype, extra in (
+		("Attendance Request", {"docstatus": ("<", 2)}),
+		("Leave Application", {"docstatus": ("<", 2), "status": ("in", ("Open", "Approved"))}),
+	):
+		for row in frappe.get_all(
+			doctype,
+			filters={
+				"employee": ("in", sorted({e for e, _d in lone})),
+				"from_date": ("<", end),
+				"to_date": (">=", start),
+				**extra,
+			},
+			fields=["employee", "from_date", "to_date"],
+		):
+			for employee, day in lone:
+				if employee == row.employee and getdate(row.from_date) <= day <= getdate(row.to_date):
+					covered.add((employee, day))
+	return sorted(name for key, name in lone.items() if key not in covered)
+
+
+def _late_often(scope):
+	"""People marked late three times or more in the month shown."""
+	rows = frappe.get_all(
+		"Attendance",
+		filters=_where(
+			scope,
+			{
+				"docstatus": 1,
+				"late_entry": 1,
+				"attendance_date": ("between", [scope.month_start, scope.month_end]),
+			},
+		),
+		fields=["employee", agg("COUNT", "name", "times")],
+		group_by="employee",
+	)
+	return sorted(row.employee for row in rows if row.times >= 3)
 
 
 def _leaving_without_replacement(scope):

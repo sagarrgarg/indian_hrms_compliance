@@ -369,6 +369,10 @@
 	background: var(--bg-red, #fde8e8);
 	color: var(--text-on-red, #9b1c1c);
 }
+.oc-badge-green {
+	background: var(--bg-green, #e4f5e9);
+	color: var(--text-on-green, #16794c);
+}
 .oc-badge-grey {
 	background: var(--bg-gray, #f0f1f2);
 	color: var(--text-on-gray, #4c5a67);
@@ -602,4 +606,67 @@
 	color: var(--primary, #2490ef);
 	border-color: var(--primary, #2490ef);
 	outline: none;
+}
+
+/* attendance (SOP HR-03) --------------------------------------------------- */
+.oc-att-btn.active {
+	background: var(--gray-900, #1f272e);
+	color: var(--white, #fff);
+	border-color: var(--gray-900, #1f272e);
+}
+.oc-att-date {
+	width: 130px;
+	display: inline-block;
+}
+.oc-att-legend {
+	display: inline-flex;
+	gap: 4px;
+	flex-wrap: wrap;
+}
+.oc-days-caption {
+	margin-top: 8px;
+	font-size: var(--text-xs, 11px);
+	color: var(--text-muted);
+}
+.oc-days {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px;
+	margin: 4px 0 6px;
+}
+.oc-day {
+	width: 18px;
+	height: 20px;
+	border-radius: 4px;
+	font-size: 10px;
+	font-weight: 600;
+	line-height: 20px;
+	text-align: center;
+	cursor: default;
+}
+.oc-day-green {
+	background: var(--bg-green, #e4f5e9);
+	color: var(--text-on-green, #16794c);
+}
+.oc-day-orange {
+	background: var(--bg-orange, #fff0e0);
+	color: var(--text-on-orange, #9b4d00);
+}
+.oc-day-blue {
+	background: var(--bg-blue, #e6f2fe);
+	color: var(--text-on-blue, #0b5394);
+}
+.oc-day-red {
+	background: var(--bg-red, #fde8e8);
+	color: var(--text-on-red, #9b1c1c);
+}
+.oc-day-grey {
+	background: var(--bg-gray, #f0f1f2);
+	color: var(--text-on-gray, #4c5a67);
+}
+@media print {
+	.oc-att-btn,
+	.oc-att-date {
+		display: none;
+	}
 }
