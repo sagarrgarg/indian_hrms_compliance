@@ -4,7 +4,7 @@
 """Employees on Probation — HR tracker.
 
 Lists every Active employee whose confirmation_status is 'Probation' (the state
-the New Employee Setup page and the probation-schedule hook set), and works out
+Create Employee on the onboarding application and the probation-schedule hook set), and works out
 how far through probation each one is. The probation window runs from
 date_of_joining to scheduled_confirmation_date (the app's probation-end field),
 so HR can see at a glance who is due — or overdue — for a confirmation decision.

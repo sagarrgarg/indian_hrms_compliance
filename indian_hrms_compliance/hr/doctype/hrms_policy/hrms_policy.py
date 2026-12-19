@@ -113,7 +113,7 @@ def create_acknowledgements_for_employee(employee_name, only_policies=None):
 	so new joiners pick up policies published before they joined.
 
 	``only_policies`` (optional) restricts enrolment to that subset of policy
-	names — used by New Employee Setup where HR curates which company policies
+	names — used by new employee setup where HR curates which company policies
 	the joiner acknowledges. The subset is still intersected with the Active,
 	acknowledgement-requiring, same-Company set, so a caller can never enrol an
 	employee in a policy they're out of scope for."""

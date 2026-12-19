@@ -33,16 +33,6 @@
   {
    "hidden": 0,
    "is_query_report": 0,
-   "label": "New Employee Setup",
-   "link_count": 0,
-   "link_to": "new-employee-setup",
-   "link_type": "Page",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
    "label": "Job Requisition",
    "link_count": 0,
    "link_to": "Job Requisition",
@@ -835,7 +825,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-16 16:30:00.000000",
+ "modified": "2026-12-19 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HR",

@@ -79,11 +79,6 @@
   "invite_token",
   "invite_expires_on",
   "col_review_1",
-  "target_company",
-  "target_department",
-  "target_branch",
-  "target_designation",
-  "employment_type",
   "offer_letter",
   "verification_checklist_section",
   "pan_verified",
@@ -98,7 +93,37 @@
   "verified_by",
   "verified_on",
   "job_applicant",
-  "linked_employee"
+  "linked_employee",
+  "employee_setup_tab",
+  "setup_checks",
+  "setup_job_section",
+  "target_company",
+  "target_branch",
+  "target_department",
+  "col_setup_job",
+  "target_designation",
+  "employment_type",
+  "grade",
+  "date_of_joining",
+  "setup_reporting_section",
+  "reports_to",
+  "leave_approver",
+  "col_setup_reporting",
+  "expense_approver",
+  "shift_request_approver",
+  "setup_pay_section",
+  "shift_type",
+  "salary_structure",
+  "base",
+  "income_tax_slab",
+  "col_setup_pay",
+  "leave_policy",
+  "leave_period",
+  "probation_months",
+  "setup_login_section",
+  "create_user",
+  "col_setup_login",
+  "send_welcome_email"
  ],
  "fields": [
   {
@@ -507,7 +532,9 @@
    "default": "Pending Verification",
    "reqd": 1,
    "in_list_view": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "description": "Set by the buttons: Mark Verified, Reject and Create Employee."
   },
   {
    "fieldname": "invited",
@@ -542,37 +569,6 @@
   {
    "fieldname": "col_review_1",
    "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "target_company",
-   "fieldtype": "Link",
-   "label": "Target Company",
-   "options": "Company"
-  },
-  {
-   "fieldname": "target_department",
-   "fieldtype": "Link",
-   "label": "Target Department",
-   "options": "Department"
-  },
-  {
-   "description": "Branch the joiner will be posted to. Carried to the New Employee Setup page, where it is mandatory.",
-   "fieldname": "target_branch",
-   "fieldtype": "Link",
-   "label": "Target Branch",
-   "options": "Branch"
-  },
-  {
-   "fieldname": "target_designation",
-   "fieldtype": "Link",
-   "label": "Target Designation",
-   "options": "Designation"
-  },
-  {
-   "fieldname": "employment_type",
-   "fieldtype": "Link",
-   "label": "Employment Type",
-   "options": "Employment Type"
   },
   {
    "fieldname": "offer_letter",
@@ -663,11 +659,181 @@
    "label": "Linked Employee",
    "options": "Employee",
    "read_only": 1
+  },
+  {
+   "fieldname": "employee_setup_tab",
+   "fieldtype": "Tab Break",
+   "label": "Employee Setup"
+  },
+  {
+   "fieldname": "setup_checks",
+   "fieldtype": "HTML",
+   "label": "Checks"
+  },
+  {
+   "fieldname": "setup_job_section",
+   "fieldtype": "Section Break",
+   "label": "Job"
+  },
+  {
+   "fieldname": "target_company",
+   "fieldtype": "Link",
+   "label": "Target Company",
+   "options": "Company"
+  },
+  {
+   "description": "Branch the joiner will be posted to. Needed for Create Employee.",
+   "fieldname": "target_branch",
+   "fieldtype": "Link",
+   "label": "Target Branch",
+   "options": "Branch"
+  },
+  {
+   "fieldname": "target_department",
+   "fieldtype": "Link",
+   "label": "Target Department",
+   "options": "Department"
+  },
+  {
+   "fieldname": "col_setup_job",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "target_designation",
+   "fieldtype": "Link",
+   "label": "Target Designation",
+   "options": "Designation"
+  },
+  {
+   "fieldname": "employment_type",
+   "fieldtype": "Link",
+   "label": "Employment Type",
+   "options": "Employment Type"
+  },
+  {
+   "fieldname": "grade",
+   "fieldtype": "Link",
+   "label": "Grade",
+   "options": "Employee Grade"
+  },
+  {
+   "fieldname": "date_of_joining",
+   "fieldtype": "Date",
+   "label": "Date of Joining"
+  },
+  {
+   "fieldname": "setup_reporting_section",
+   "fieldtype": "Section Break",
+   "label": "Reporting and Approvers"
+  },
+  {
+   "fieldname": "reports_to",
+   "fieldtype": "Link",
+   "label": "Reports To",
+   "options": "Employee"
+  },
+  {
+   "fieldname": "leave_approver",
+   "fieldtype": "Link",
+   "label": "Leave Approver",
+   "options": "Employee"
+  },
+  {
+   "fieldname": "col_setup_reporting",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "expense_approver",
+   "fieldtype": "Link",
+   "label": "Expense Approver",
+   "options": "Employee"
+  },
+  {
+   "fieldname": "shift_request_approver",
+   "fieldtype": "Link",
+   "label": "Shift Request Approver",
+   "options": "Employee"
+  },
+  {
+   "fieldname": "setup_pay_section",
+   "fieldtype": "Section Break",
+   "label": "Shift, Pay and Leave"
+  },
+  {
+   "fieldname": "shift_type",
+   "fieldtype": "Link",
+   "label": "Shift",
+   "options": "Shift Type",
+   "description": "A Shift Assignment is made from the joining date. Holidays follow the shift's holiday list."
+  },
+  {
+   "fieldname": "salary_structure",
+   "fieldtype": "Link",
+   "label": "Salary Structure",
+   "options": "Salary Structure"
+  },
+  {
+   "fieldname": "base",
+   "fieldtype": "Currency",
+   "label": "Base Amount",
+   "depends_on": "salary_structure"
+  },
+  {
+   "fieldname": "income_tax_slab",
+   "fieldtype": "Link",
+   "label": "Income Tax Slab",
+   "options": "Income Tax Slab",
+   "depends_on": "salary_structure",
+   "description": "Leave blank to use the latest slab of the company."
+  },
+  {
+   "fieldname": "col_setup_pay",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "leave_policy",
+   "fieldtype": "Link",
+   "label": "Leave Policy",
+   "options": "Leave Policy"
+  },
+  {
+   "fieldname": "leave_period",
+   "fieldtype": "Link",
+   "label": "Leave Period",
+   "options": "Leave Period"
+  },
+  {
+   "fieldname": "probation_months",
+   "fieldtype": "Int",
+   "label": "Probation (Months)",
+   "description": "0 means confirmed on the date of joining."
+  },
+  {
+   "fieldname": "setup_login_section",
+   "fieldtype": "Section Break",
+   "label": "Login"
+  },
+  {
+   "fieldname": "create_user",
+   "fieldtype": "Check",
+   "label": "Create app login with the candidate's email",
+   "default": "1"
+  },
+  {
+   "fieldname": "col_setup_login",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "send_welcome_email",
+   "fieldtype": "Check",
+   "label": "Send welcome email",
+   "default": "1",
+   "depends_on": "create_user"
   }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-11-01 12:00:00.000000",
+ "modified": "2026-12-19 21:30:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Employee Onboarding Application",

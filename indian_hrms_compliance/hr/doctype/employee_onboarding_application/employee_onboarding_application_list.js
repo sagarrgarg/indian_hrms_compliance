@@ -10,8 +10,8 @@
 const APP_DOCTYPE = "Employee Onboarding Application";
 const INVITE_FULL_METHOD =
 	"indian_hrms_compliance.hr.doctype.employee_onboarding_application.employee_onboarding_application.generate_invite_link_full";
-const RESEND_METHOD =
-	"indian_hrms_compliance.hr.doctype.employee_onboarding_application.employee_onboarding_application.resend_invite_link";
+const EMAIL_LINK_METHOD =
+	"indian_hrms_compliance.hr.doctype.employee_onboarding_application.employee_onboarding_application.email_invite_link";
 const HR_ROLES = ["HR Manager", "HR User", "System Manager"];
 
 function user_is_hr() {
@@ -154,7 +154,8 @@ function show_link_dialog(payload) {
 		},
 		secondary_action_label: __("Email it Now"),
 		secondary_action() {
-			frappe.call({ method: RESEND_METHOD, args: { email: payload.email, validity_days: payload.validity_days } }).then(
+			// Email the same link that is shown here, so the copied and the emailed link match.
+			frappe.call({ method: EMAIL_LINK_METHOD, args: { email: payload.email, url: payload.url, expires_on: payload.expires_on } }).then(
 				(r) => {
 					if (!r.message) return;
 					frappe.show_alert({ message: __("Email queued to {0}.", [r.message.email]), indicator: "green" });

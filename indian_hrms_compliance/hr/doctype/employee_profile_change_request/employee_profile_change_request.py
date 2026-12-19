@@ -94,6 +94,10 @@ class EmployeeProfileChangeRequest(Document):
 					_("Field {0} is not on the self-editable list — request rejected.").format(ch.fieldname)
 				)
 			_validate_field_value(ch.fieldname, ch.new_value)
+			if ch.fieldname == "image" and ch.new_value:
+				from indian_hrms_compliance.hr.self_photo import validate_change_photo
+
+				validate_change_photo(self.employee, ch.new_value)
 
 		if self.status == "Rejected" and not self.review_notes:
 			frappe.throw(_("Add a Review Note before rejecting — the employee will see it."))
@@ -235,6 +239,13 @@ def apply_changes(req: "EmployeeProfileChangeRequest"):
 	if not changed_fields:
 		return []
 
+	# A new photo comes from the app's one-face check and HR has now seen it,
+	# so it counts as the employee's self photo (see hr/self_photo.py).
+	photo_changed = "image" in changed_fields and emp.meta.has_field("self_photo_checked")
+	if photo_changed:
+		emp.self_photo_checked = 1
+		frappe.flags.self_photo_ok = True
+
 	# Employee.validate (the canonical hook chain — statutory ID formats,
 	# person consistency, etc.) will still run and can throw. We catch the
 	# person-consistency error specifically and reword it; everything else
@@ -251,6 +262,8 @@ def apply_changes(req: "EmployeeProfileChangeRequest"):
 				title=_("Person-level Mismatch"),
 			)
 		raise
+	finally:
+		frappe.flags.self_photo_ok = False
 	return changed_fields
 
 

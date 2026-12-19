@@ -13,6 +13,7 @@ export default defineConfig({
 		allowedHosts: true,
 	},
 	plugins: [
+		copyFaceRuntime(),
 		vue(),
 		frappeui(),
 		VitePWA({
@@ -89,6 +90,27 @@ export default defineConfig({
 		],
 	},
 })
+
+// The face detector used by the self photo check (public/face/face_check.mjs)
+// is served from the app's public folder, so the employee app and the public
+// onboarding form load the same files. They come from @mediapipe/tasks-vision
+// and are copied there on every build (they are not kept in git).
+function copyFaceRuntime() {
+	const from = path.resolve(__dirname, "node_modules/@mediapipe/tasks-vision")
+	const to = path.resolve(__dirname, "../indian_hrms_compliance/public/face")
+	const files = [
+		["vision_bundle.mjs", "vision_bundle.mjs"],
+		["wasm/vision_wasm_internal.js", "vision_wasm_internal.js"],
+		["wasm/vision_wasm_internal.wasm", "vision_wasm_internal.wasm"],
+	]
+	return {
+		name: "copy-face-runtime",
+		buildStart() {
+			fs.mkdirSync(to, { recursive: true })
+			for (const [src, dest] of files) fs.copyFileSync(path.join(from, src), path.join(to, dest))
+		},
+	}
+}
 
 function getProxyOptions() {
 	const config = getCommonSiteConfig()

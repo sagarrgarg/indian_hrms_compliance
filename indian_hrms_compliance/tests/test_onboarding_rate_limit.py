@@ -29,6 +29,20 @@ REQUIRED_DOCS = [
 ]
 
 
+# What a candidate's own submission must carry besides the documents: Form 11
+# answers, PAN, the bank account and a photo.
+CANDIDATE_EXTRA = {
+	"father_spouse_relation": "Father",
+	"father_or_spouse_name": "Test Father",
+	"has_previous_pf": "No",
+	"is_international_worker": "No",
+	"prior_employment": "Fresher",
+	"bank_ac_no": "123456789012",
+	"ifsc_code": "HDFC0001234",
+	"photo": "/files/candidate-photo.jpg",
+}
+
+
 def _clear_keys(email, ip="203.0.113.150"):
 	frappe.cache.delete_value(f"onboarding-rl:email:{email}")
 	frappe.cache.delete_value(f"onboarding-rl:ip:{ip}")
@@ -49,6 +63,7 @@ def _payload(email, pan, **kw):
 		"status": "Pending Verification",
 		"is_fresher": 1,
 		"documents": REQUIRED_DOCS,
+		**CANDIDATE_EXTRA,
 	}
 	d.update(kw)
 	return d
@@ -106,9 +121,9 @@ class TestGuestRateLimit(FrappeTestCase):
 		frappe.local.request_ip = "203.0.113.150"
 
 		# Despite the exhausted counter, the invited submission goes through.
-		doc = frappe.get_doc(
-			_payload(email, "RLDPD4444R", invite_token=token)
-		).insert(ignore_permissions=True)
+		doc = frappe.get_doc(_payload(email, "RLDPD4444R", invite_token=token)).insert(
+			ignore_permissions=True
+		)
 		self.assertEqual(doc.invited, 1)
 		_clear_keys(email)
 
@@ -134,7 +149,5 @@ class TestGuestRateLimit(FrappeTestCase):
 		frappe.local.request_ip = ip
 
 		with self.assertRaises(ValidationError):
-			frappe.get_doc(_payload(email, "RLEPD5555R", invite_token=token)).insert(
-				ignore_permissions=True
-			)
+			frappe.get_doc(_payload(email, "RLEPD5555R", invite_token=token)).insert(ignore_permissions=True)
 		frappe.cache.delete_value(f"onboarding-rl:ip:{ip}")

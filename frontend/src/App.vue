@@ -2,6 +2,7 @@
 	<ion-app>
 		<ion-router-outlet id="main-content" />
 		<Toasts />
+		<SelfPhotoGate />
 
 		<InstallPrompt />
 	</ion-app>
@@ -14,6 +15,7 @@ import { IonApp, IonRouterOutlet } from "@ionic/vue"
 import { Toasts } from "frappe-ui"
 
 import InstallPrompt from "@/components/InstallPrompt.vue"
+import SelfPhotoGate from "@/components/SelfPhotoGate.vue"
 import { showNotification } from "@/utils/pushNotifications"
 
 onMounted(() => {

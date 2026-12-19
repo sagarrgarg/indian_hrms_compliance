@@ -68,8 +68,17 @@
 						{{ __("On file: not set") }}
 					</div>
 
+					<!-- A new photo must show one face (same check as the self photo popup);
+					     it is uploaded now and used only when HR approves the request. -->
+					<div v-if="f.fieldname === 'image'" class="flex flex-col gap-2">
+						<SelfPhotoPicker :busy="photoUploading" @checked="uploadPhoto" />
+						<div v-if="photoUploading" class="text-xs text-gray-500">{{ __("Uploading the photo…") }}</div>
+						<div v-else-if="proposed.image" class="text-xs text-green-700">
+							{{ __("The new photo goes to HR with this request.") }}
+						</div>
+					</div>
 					<input
-						v-if="!isSelect(f) && !isTextarea(f)"
+						v-else-if="!isSelect(f) && !isTextarea(f)"
 						:type="inputType(f)"
 						v-model="proposed[f.fieldname]"
 						:placeholder="f.sensitive ? __('Leave blank to keep') : __('New value (leave blank to keep)')"
@@ -126,10 +135,12 @@
 import { computed, inject, reactive, ref, onMounted, onBeforeUnmount } from "vue"
 import { useRouter } from "vue-router"
 import { IonPage, IonHeader, IonContent } from "@ionic/vue"
-import { Button, FeatherIcon, toast } from "frappe-ui"
+import { Button, FeatherIcon, call, toast } from "frappe-ui"
 
 import EmptyState from "@/components/EmptyState.vue"
+import SelfPhotoPicker from "@/components/SelfPhotoPicker.vue"
 import { editableProfileFields, submitProfileChange } from "@/data/profileChange"
+import { blobToBase64 } from "@/utils/faceCheck"
 
 const __ = inject("$translate")
 const router = useRouter()
@@ -138,6 +149,29 @@ const socket = inject("$socket")
 // Reactive map of fieldname → new value the user has typed.
 const proposed = reactive({})
 const consent = ref(false)
+const photoUploading = ref(false)
+
+// The checked photo is stored with the employee's files; the request carries its URL.
+async function uploadPhoto(photo) {
+	photoUploading.value = true
+	proposed.image = ""
+	try {
+		const out = await call("indian_hrms_compliance.hr.self_photo.upload_photo_for_change", {
+			content: await blobToBase64(photo),
+		})
+		proposed.image = out.file_url
+	} catch (e) {
+		toast({
+			title: __("Photo Not Uploaded"),
+			text: (e.messages && e.messages.join(", ")) || e.message || "",
+			icon: "alert-circle",
+			position: "bottom-center",
+			iconClasses: "text-red-500",
+		})
+	} finally {
+		photoUploading.value = false
+	}
+}
 
 function onEmployeeUpdate(d) {
 	// HR may have just approved a request; reload to refresh "On file" values.

@@ -1,7 +1,7 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
-"""Tests for the New Employee Setup orchestration
+"""Tests for the new employee setup orchestration
 (indian_hrms_compliance.hr.employee_setup.setup_new_employee).
 
 Covers the guided-onboarding wiring added for the convert-from-application flow:
@@ -235,22 +235,3 @@ class TestNewEmployeeSetup(FrappeTestCase):
 			self._run(salary_structure=structure)
 		self.assertIn("not applicable", str(ctx.exception))
 		self.assertEqual(frappe.db.count("Employee"), before)
-
-	def test_application_target_branch_prefills_setup(self):
-		from indian_hrms_compliance.hr.doctype.employee_onboarding_application.employee_onboarding_application import (
-			get_application_for_setup,
-		)
-
-		name = frappe.generate_hash(length=10)
-		frappe.get_doc(
-			{
-				"doctype": "Employee Onboarding Application",
-				"name": name,
-				"first_name": "Prefill",
-				"personal_email": "prefill.branch@example.com",
-				"status": "Verified",
-				"target_company": self.company,
-				"target_branch": self.branch,
-			}
-		).db_insert()
-		self.assertEqual(get_application_for_setup(name)["branch"], self.branch)

@@ -21,7 +21,6 @@ from indian_hrms_compliance.hr.doctype.employee_onboarding_application.employee_
 	_resolve_invite_draft,
 	_sign,
 	_verify_invite_token,
-	generate_invite_link,
 	generate_invite_link_full,
 	get_invite_prefill,
 )
@@ -44,6 +43,20 @@ REQUIRED_DOCS = [
 	{"document_type": "Aadhaar Card", "document": "/files/aadhaar.pdf"},
 	{"document_type": "Signed Offer Letter", "document": "/files/offer-signed.pdf"},
 ]
+
+
+# What a candidate's own submission must carry besides the documents: Form 11
+# answers, PAN, the bank account and a photo.
+CANDIDATE_EXTRA = {
+	"father_spouse_relation": "Father",
+	"father_or_spouse_name": "Test Father",
+	"has_previous_pf": "No",
+	"is_international_worker": "No",
+	"prior_employment": "Fresher",
+	"bank_ac_no": "123456789012",
+	"ifsc_code": "HDFC0001234",
+	"photo": "/files/candidate-photo.jpg",
+}
 
 
 class TestDraftInvites(FrappeTestCase):
@@ -149,6 +162,7 @@ class TestDraftInvites(FrappeTestCase):
 				"invite_token": token,
 				"is_fresher": 1,
 				"documents": REQUIRED_DOCS,
+				**CANDIDATE_EXTRA,
 			}
 		).insert(ignore_permissions=True)
 
@@ -191,6 +205,7 @@ class TestDraftInvites(FrappeTestCase):
 			"invite_token": token,
 			"prior_employment": "Fresher",
 			"documents": REQUIRED_DOCS,
+			**CANDIDATE_EXTRA,
 		}
 		frappe.set_user("Guest")
 		try:
@@ -239,6 +254,7 @@ class TestDraftInvites(FrappeTestCase):
 					"invite_token": token,
 					"is_fresher": 1,
 					"documents": REQUIRED_DOCS,
+					**CANDIDATE_EXTRA,
 				}
 			).insert(ignore_permissions=True)
 		finally:
@@ -255,7 +271,13 @@ class TestLegacyTokens(FrappeTestCase):
 	"""Links issued before the draft flow must keep working until expiry."""
 
 	def test_v2_roundtrip_and_tamper(self):
-		payload = {"e": "legacy.v2@example.com", "x": str(add_days(getdate(), 5)), "f": "Leg", "c": "X", "d": "Y"}
+		payload = {
+			"e": "legacy.v2@example.com",
+			"x": str(add_days(getdate(), 5)),
+			"f": "Leg",
+			"c": "X",
+			"d": "Y",
+		}
 		token = _build_v2_token(payload)
 		parsed = _verify_invite_token(token)
 		self.assertEqual(parsed["email"], "legacy.v2@example.com")
@@ -269,12 +291,13 @@ class TestLegacyTokens(FrappeTestCase):
 			_verify_invite_token(token)
 
 	def test_email_expiry_sig_roundtrip(self):
-		frappe.set_user("Administrator")
-		link = generate_invite_link("legacy@example.com", validity_days=10)
-		token = _token_from_url(link["url"])
-		self.assertEqual(token.count("|"), 2)
+		# Links of this shape are no longer issued, but one already sent keeps
+		# working until it expires.
+		expires_on = add_days(getdate(), 10).isoformat()
+		token = f"legacy@example.com|{expires_on}|{_sign(f'legacy@example.com|{expires_on}')}"
 		payload = _verify_invite_token(token)
 		self.assertEqual(payload["email"], "legacy@example.com")
+		self.assertEqual(str(payload["expires_on"]), expires_on)
 
 	def test_old_email_sig_format_verifies(self):
 		email = "very.old@example.com"

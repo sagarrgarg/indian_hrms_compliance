@@ -175,7 +175,7 @@ frappe.pages["payroll-control"].on_page_load = function (wrapper) {
 
 	function renderLinks() {
 		const links = [
-			["New Employee", "/app/new-employee-setup"],
+			["New Employee", "/app/employee-onboarding-application"],
 			["Salary Structures", "/app/salary-structure"],
 			["Salary Assignments", "/app/salary-structure-assignment"],
 			["Income Tax Slab", "/app/income-tax-slab"],

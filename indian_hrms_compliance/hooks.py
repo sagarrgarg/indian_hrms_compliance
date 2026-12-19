@@ -336,6 +336,8 @@ doc_events = {
 			# 'Attendance not tracked' pays a full month without attendance: HR Manager only
 			"indian_hrms_compliance.hr.untracked.guard_employee",
 			"indian_hrms_compliance.overrides.org_tree.validate_reports_to_company",
+			# a photo changed outside the self photo flows must be taken again in the app
+			"indian_hrms_compliance.hr.self_photo.reset_on_image_change",
 		],
 		"on_update": [
 			"indian_hrms_compliance.overrides.employee_master.update_approver_role",

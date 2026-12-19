@@ -1,0 +1,214 @@
+// Self photo check: the photo must show exactly one human face, large enough
+// to know the person by. It runs in the browser with MediaPipe's face detector
+// (Apache-2.0); the photo is not sent anywhere to be checked.
+//
+// The detector's runtime (vision_bundle.mjs and vision_wasm_internal.*) is
+// copied here from @mediapipe/tasks-vision when the app is built (see
+// frontend/vite.config.js); the model file is kept in this folder.
+//
+// Used by the employee app (self photo popup, photo change request) and by the
+// public onboarding form, so the rule is the same everywhere.
+
+const BASE = new URL("./", import.meta.url).href
+
+// A detection counts as a face from this score up: on the whole photo, and
+// (stricter, since a crop of a small photo gives the model little to go on) in a crop.
+const MIN_SCORE = 0.6
+const MIN_SCORE_IN_CROP = 0.75
+// A crop is checked only when its shorter side has at least this many pixels.
+const MIN_CROP_SIDE = 256
+// The face must be at least this share of the photo's width.
+const MIN_FACE_SHARE = 0.18
+// Longest side of the photo that is checked and of the photo that is kept.
+const CHECK_SIDE = 1280
+const KEEP_SIDE = 800
+// The crops checked besides the whole photo, as a share of its width and height.
+const TILE_SHARES = [0.6, 0.4]
+
+export const MESSAGES = {
+	not_image: "This file is not a photo. Choose a JPG or PNG photo.",
+	load_failed: "The face check could not start on this device. Update the browser, or use another phone.",
+	no_face: "No face found. Face the camera in good light and take the photo again.",
+	many_faces: "{0} faces found. Only you should be in the photo.",
+	too_small: "Your face is too small in the photo. Come closer to the camera.",
+}
+
+let detectorPromise = null
+
+function loadDetector() {
+	if (!detectorPromise) {
+		detectorPromise = (async () => {
+			const vision = await import(BASE + "vision_bundle.mjs")
+			return vision.FaceDetector.createFromOptions(
+				{
+					wasmLoaderPath: BASE + "vision_wasm_internal.js",
+					wasmBinaryPath: BASE + "vision_wasm_internal.wasm",
+				},
+				{
+					baseOptions: { modelAssetPath: BASE + "blaze_face_short_range.tflite", delegate: "CPU" },
+					runningMode: "IMAGE",
+					minDetectionConfidence: 0.5,
+				}
+			)
+		})().catch((error) => {
+			detectorPromise = null
+			throw error
+		})
+	}
+	return detectorPromise
+}
+
+// Start loading the detector early (for example when a popup opens), so the
+// check is quick when the person picks a photo.
+export function warmUp() {
+	return loadDetector().then(
+		() => true,
+		() => false
+	)
+}
+
+async function loadImage(blob) {
+	const url = URL.createObjectURL(blob)
+	try {
+		const img = new Image()
+		img.src = url
+		await img.decode()
+		return img
+	} finally {
+		// The decoded image stays usable after the URL is released.
+		setTimeout(() => URL.revokeObjectURL(url), 0)
+	}
+}
+
+// Draws the photo upright (browsers apply the camera's EXIF rotation when an
+// <img> is drawn) at most `side` pixels on its longest side.
+function drawScaled(img, side) {
+	const scale = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight))
+	const canvas = document.createElement("canvas")
+	canvas.width = Math.max(1, Math.round(img.naturalWidth * scale))
+	canvas.height = Math.max(1, Math.round(img.naturalHeight * scale))
+	canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height)
+	return canvas
+}
+
+function score(d) {
+	return (d.categories && d.categories[0] && d.categories[0].score) || 0
+}
+
+function overlap(a, b) {
+	const x = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x))
+	const y = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y))
+	const inter = x * y
+	return inter / Math.min(a.w * a.h, b.w * b.h)
+}
+
+// The short-range face model sees only faces that fill a good part of the
+// frame. To catch a second, smaller face (someone behind the person), the
+// photo is also checked in overlapping crops: four corners at 60% and a 3 x 3
+// grid at 40% of the photo, each making the faces in it bigger to the model.
+// A face cut by a crop's inner edge is ignored there (a whole view has it), and
+// the same face found in several views is counted once.
+function views(W, H) {
+	const out = [{ x: 0, y: 0, w: W, h: H }]
+	for (const share of TILE_SHARES) {
+		const w = Math.round(W * share)
+		const h = Math.round(H * share)
+		if (Math.min(w, h) < MIN_CROP_SIDE) continue
+		const steps = share > 0.5 ? [0, 1] : [0, 0.5, 1]
+		for (const sx of steps) for (const sy of steps) out.push({ x: Math.round((W - w) * sx), y: Math.round((H - h) * sy), w, h })
+	}
+	return out
+}
+
+function cutByCrop(b, v, W, H) {
+	const m = 0.02 * Math.max(v.w, v.h)
+	return (
+		(v.x > 0 && b.originX < m) ||
+		(v.y > 0 && b.originY < m) ||
+		(v.x + v.w < W && b.originX + b.width > v.w - m) ||
+		(v.y + v.h < H && b.originY + b.height > v.h - m)
+	)
+}
+
+function findFaces(detector, canvas) {
+	const W = canvas.width
+	const H = canvas.height
+	const faces = []
+	for (const v of views(W, H)) {
+		let source = canvas
+		if (v.w !== W || v.h !== H) {
+			source = document.createElement("canvas")
+			source.width = v.w
+			source.height = v.h
+			source.getContext("2d").drawImage(canvas, v.x, v.y, v.w, v.h, 0, 0, v.w, v.h)
+		}
+		for (const d of detector.detect(source).detections || []) {
+			const inCrop = source !== canvas
+			if (score(d) < (inCrop ? MIN_SCORE_IN_CROP : MIN_SCORE) || !d.boundingBox) continue
+			const b = d.boundingBox
+			if (inCrop && cutByCrop(b, v, W, H)) continue
+			const box = { x: v.x + b.originX, y: v.y + b.originY, w: b.width, h: b.height }
+			const same = faces.find((f) => overlap(f, box) > 0.3)
+			if (same) {
+				if (box.w * box.h > same.w * same.h) Object.assign(same, box)
+			} else {
+				faces.push(box)
+			}
+		}
+	}
+	return faces
+}
+
+function toJpeg(canvas) {
+	return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob), "image/jpeg", 0.85))
+}
+
+function result(code, extra = {}) {
+	return { ok: code === "ok", code, message: MESSAGES[code] || "", args: [], ...extra }
+}
+
+// Checks a photo (File or Blob). Resolves to
+//   { ok, code, message, args, faces, photo }
+// where `photo` is the upright JPEG to upload when ok, and `message` with
+// `args` is the reason (English, to be passed through __()) when not.
+export async function checkFace(file) {
+	if (!file || !(file.type || "").startsWith("image/")) return result("not_image")
+
+	let img
+	try {
+		img = await loadImage(file)
+	} catch (e) {
+		return result("not_image")
+	}
+
+	let detector
+	try {
+		detector = await loadDetector()
+	} catch (e) {
+		console.error("Face check could not load", e)
+		return result("load_failed")
+	}
+
+	const canvas = drawScaled(img, CHECK_SIDE)
+	const found = findFaces(detector, canvas)
+
+	if (!found.length) return result("no_face", { faces: 0 })
+	if (found.length > 1) return result("many_faces", { faces: found.length, args: [found.length] })
+
+	if (found[0].w / canvas.width < MIN_FACE_SHARE) return result("too_small", { faces: 1 })
+
+	const photo = await toJpeg(drawScaled(img, KEEP_SIDE))
+	return result("ok", { faces: 1, photo })
+}
+
+// Checks a photo already on the server (for example the employee's current
+// photo), fetched with the person's own login.
+export async function checkFaceAtUrl(url) {
+	try {
+		const response = await fetch(url, { credentials: "include" })
+		if (!response.ok) return result("not_image")
+		return checkFace(await response.blob())
+	} catch (e) {
+		return result("not_image")
+	}
+}

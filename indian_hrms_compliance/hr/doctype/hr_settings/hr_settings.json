@@ -13,6 +13,7 @@
   "standard_working_hours",
   "column_break_9",
   "retirement_age",
+  "self_photo_required",
   "reminders_section",
   "column_break_11",
   "send_work_anniversary_reminders",
@@ -239,6 +240,13 @@
    "fieldtype": "Int",
    "label": "Retirement Age (In Years)",
    "description": "Used for the retirement date on the employee and in the appointment letter. Blank means 60."
+  },
+  {
+   "default": "0",
+   "description": "When ticked, the employee app opens only after the employee takes or uploads a photo of their own face. The photo must show exactly one face. A phone punch is refused until the photo is in.",
+   "fieldname": "self_photo_required",
+   "fieldtype": "Check",
+   "label": "Self photo required in the app"
   },
   {
    "collapsible": 1,
@@ -1390,7 +1398,7 @@
  "idx": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-17 17:30:00.000000",
+ "modified": "2026-12-19 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HR Settings",

@@ -439,7 +439,7 @@ def auto_set_primary_employer(doc, method=None):
 	A person who rejoins after leaving (the old record now Inactive) correctly
 	gets the new Active job ticked.
 
-	Runs only on insert or when a User first gets linked — the New Employee Setup
+	Runs only on insert or when a User first gets linked — the new employee setup
 	flow inserts the Employee, then links the User on a follow-up save — never on
 	ordinary later saves, so an explicit HR untick is respected. No-ops without a
 	``user_id`` (no person key) or when the record isn't Active.
@@ -831,7 +831,7 @@ def auto_assign_leave_policy_on_activation(doc, method=None):
 	"""
 	if doc.status != "Active":
 		return
-	# The New Employee Setup page assigns the Leave Policy HR explicitly chose,
+	# New employee setup assigns the Leave Policy HR explicitly chose,
 	# so don't also fire the company-default auto-assignment underneath it.
 	if frappe.flags.get("in_new_employee_setup"):
 		return
@@ -916,8 +916,8 @@ def enroll_in_active_policies_on_activation(doc, method=None):
 	blocks the Employee save."""
 	if doc.status != "Active":
 		return
-	# During New Employee Setup, HR curates exactly which policies the new joiner
-	# acknowledges, so the page enrols that subset itself — don't blanket-enrol here.
+	# During new employee setup, HR curates exactly which policies the new joiner
+	# acknowledges, so the setup enrols that subset itself — don't blanket-enrol here.
 	if frappe.flags.get("in_new_employee_setup"):
 		return
 	previous = doc.get_doc_before_save()

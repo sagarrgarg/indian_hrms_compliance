@@ -23,6 +23,8 @@ import frappe
 from frappe import _
 from frappe.utils import add_to_date, cint, flt, format_datetime, get_datetime, getdate, now_datetime
 
+from indian_hrms_compliance.hr import self_photo
+
 # who may record a punch for anyone: HR, and the account a punch machine posts with
 TRUSTED_ROLES = frozenset({"System Manager", "HR Manager", "HR User"})
 # how far a phone punch may sit from the server's clock: the app takes the time when its
@@ -72,6 +74,8 @@ def guard_checkin(doc, method=None):
 		refuse(_("You can punch only for yourself."))
 	if doc.device_id or doc.attendance:
 		refuse(_("A punch from the phone cannot name a punch machine or an attendance."))
+	if self_photo.required() and not self_photo.has_checked_photo(doc.employee):
+		refuse(_("Add your photo first: open the app and take your photo when it asks."))
 
 	when, now = get_datetime(doc.time), now_datetime()
 	if not add_to_date(now, minutes=-MINUTES_BEFORE) <= when <= add_to_date(now, minutes=MINUTES_AFTER):

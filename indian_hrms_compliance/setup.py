@@ -816,6 +816,23 @@ def get_custom_fields():
 				),
 			},
 			{
+				# Set when the employee's photo passed the one-face check (self photo
+				# popup in the app, or the onboarding form with HR's photo tick);
+				# cleared when the photo is changed any other way. Read by
+				# indian_hrms_compliance.hr.self_photo.
+				"fieldname": "self_photo_checked",
+				"fieldtype": "Check",
+				"label": _("Self photo checked"),
+				"insert_after": "attendance_not_tracked",
+				"default": "0",
+				"read_only": 1,
+				"no_copy": 1,
+				"description": _(
+					"The photo shows one face and came from the employee's own app or onboarding form. "
+					"Changing the photo here clears it, and the app asks the employee for a new one."
+				),
+			},
+			{
 				"collapsible": 1,
 				"fieldname": "health_insurance_section",
 				"fieldtype": "Section Break",

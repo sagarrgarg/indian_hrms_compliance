@@ -1,7 +1,8 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
-"""New Employee Setup — guided onboarding orchestration (page-driven).
+"""New employee setup — onboarding orchestration, run by Create Employee on an
+Employee Onboarding Application.
 
 setup_new_employee(data) creates, in one go:
   1. Employee (Active) with statutory IDs, reporting manager and approvers.
@@ -11,7 +12,8 @@ setup_new_employee(data) creates, in one go:
   4. Leave Policy auto-assignment fires via the Employee activation hook.
 
 Employee + User creation is atomic; salary is best-effort (logged, not fatal).
-Backed by the "New Employee Setup" Desk page (no per-run doctype record).
+Run from the Employee Setup tab of an Employee Onboarding Application
+(create_employee there), so every new employee comes through an application.
 """
 
 import json
@@ -248,6 +250,9 @@ def _apply_confirmation(emp, d):
 
 
 def _create_user(d, emp, state):
+	# HR Manager and HR User cannot create a User on their own. setup_new_employee
+	# is already limited to SETUP_ROLES, and the login gets only ESS_ROLES, so the
+	# User insert and the role add skip the User permission check.
 	if frappe.db.exists("User", d.user_email):
 		user = frappe.get_doc("User", d.user_email)
 	else:
@@ -265,7 +270,14 @@ def _create_user(d, emp, state):
 				"birth_date": d.date_of_birth,
 			}
 		)
-		user.insert()
+		before = len(frappe.local.message_log)
+		user.insert(ignore_permissions=True)
+		# Frappe warns that the new login has no roles. ESS_ROLES are added below,
+		# once the employee is linked, so that warning would only mislead HR.
+		no_roles = _("Newly created user {0} has no roles enabled.").format(frappe.bold(user.name))
+		frappe.local.message_log[before:] = [
+			m for m in frappe.local.message_log[before:] if m.get("message") != no_roles
+		]
 
 	# Link the employee FIRST: validate_employee_role strips Employee/ESS roles
 	# from any User not mapped to an Employee. Linking also adds the native
@@ -276,6 +288,7 @@ def _create_user(d, emp, state):
 	roles = [r for r in ESS_ROLES if frappe.db.exists("Role", r)]
 	if roles:
 		user.reload()
+		user.flags.ignore_permissions = True
 		user.add_roles(*roles)
 
 	if cint(d.send_welcome_email):
@@ -360,7 +373,7 @@ def _default_income_tax_slab(company, on_date):
 
 @frappe.whitelist()
 def get_setup_defaults(company: str | None = None) -> dict:
-	"""Per-company defaults the New Employee Setup page prefills: the company's
+	"""Per-company defaults the Employee Setup tab prefills: the company's
 	default Leave Policy + Leave Period, a suggested probation length (from HR
 	Settings), and the company's Active acknowledgement-requiring policies to
 	offer (pre-checked) for the new joiner."""

@@ -4,12 +4,13 @@
 """Self-service onboarding intake.
 
 A candidate fills the public/invite Web Form (guest), which lands here as an
-Employee Onboarding Application in 'Pending Verification'. HR verifies, then
-'Convert to Employee' pre-fills the New Employee Setup page (reusing the
-setup_new_employee orchestration) and stamps this application 'Converted'.
+Employee Onboarding Application in 'Pending Verification'. HR verifies, fills
+the Employee Setup tab, then Create Employee (create_employee) runs the
+setup_new_employee orchestration once every setup check passes and stamps this
+application 'Converted'.
 
 This module is the compliance-lock surface for onboarding:
-  * Statutory IDs are format-validated at insert (PAN, IFSC, UAN, Aadhaar last-4).
+  * Statutory IDs are format-validated at insert (PAN, IFSC, UAN, Aadhaar).
   * Date-of-birth is range-checked against the minimum employment age.
   * DPDP consent is mandatory for guest submissions and the timestamp + source
     IP + consent-text version are stamped on insert (audit trail).
@@ -32,6 +33,7 @@ from frappe.utils import (
 	add_days,
 	cint,
 	date_diff,
+	flt,
 	get_datetime,
 	getdate,
 	now_datetime,
@@ -93,7 +95,6 @@ PAYSLIP_DOCUMENT_TYPE = "Previous Payslip"
 # to sign, they must return the signed copy. Plain/open submissions skip it.
 SIGNED_OFFER_LETTER_DOCUMENT_TYPE = "Signed Offer Letter"
 
-# Fields safe to hand to the New Employee Setup page (no HR-review/internal fields).
 # Form 11 blocks that only apply when their Yes/No switch is on.
 PREVIOUS_PF_FIELDS = (
 	"earlier_eps_member", "previous_pf_account_number", "previous_employment_doj",
@@ -101,10 +102,13 @@ PREVIOUS_PF_FIELDS = (
 )
 INTERNATIONAL_WORKER_FIELDS = ("country_of_origin", "passport_number", "passport_valid_from", "passport_valid_upto")
 
-SETUP_FIELDS = (
-	"first_name", "middle_name", "last_name", "date_of_birth", "gender",
-	"pan_number", "aadhaar_number", "aadhaar_last_4", "uan_number",
-	"bank_name", "bank_ac_no", "ifsc_code",
+# What a candidate must give before the form is accepted: payroll cannot run
+# without PAN, the bank account and IFSC, and the employee needs a photo.
+CANDIDATE_REQUIRED_FIELDS = (
+	("pan_number", "PAN"),
+	("bank_ac_no", "Bank Account Number"),
+	("ifsc_code", "IFSC Code"),
+	("photo", "Photo"),
 )
 
 
@@ -114,6 +118,7 @@ class EmployeeOnboardingApplication(Document):
 		self._normalise()
 		self._validate_statutory_ids()
 		self._validate_form_11()
+		self._validate_candidate_submission()
 		validate_family_members(self)
 		self._validate_dob()
 		self._validate_required_documents()
@@ -121,6 +126,49 @@ class EmployeeOnboardingApplication(Document):
 
 	def on_update(self):
 		self._link_document_files()
+		if self.status == "Rejected" and self.has_value_changed("status"):
+			self._send_rejection_email()
+
+	def _validate_candidate_submission(self):
+		"""PAN, bank account, IFSC and a photo are needed on a candidate's own
+		submission. HR drafts and applications already received stay editable."""
+		if self.status == "Draft" or not self.is_new():
+			return
+		missing = [_(label) for field, label in CANDIDATE_REQUIRED_FIELDS if not self.get(field)]
+		if missing:
+			frappe.throw(_("Please fill {0}.").format(", ".join(missing)), title=_("Missing Detail"))
+
+	def _send_rejection_email(self):
+		"""Tell the candidate the application was not accepted, with HR's reason."""
+		if not self.personal_email:
+			return
+		company = self.target_company or _("the company")
+		message = _("""
+			<p>Hello {name},</p>
+			<p>Your onboarding form for <b>{company}</b> was not accepted.</p>
+			<p>Reason: {reason}</p>
+			<p>Please contact HR if you have any questions.</p>
+		""").format(
+			name=frappe.utils.escape_html(self.first_name or _("Candidate")),
+			company=frappe.utils.escape_html(company),
+			reason=frappe.utils.escape_html(self.rejection_reason or ""),
+		)
+		try:
+			frappe.sendmail(
+				recipients=[self.personal_email],
+				subject=_("Your onboarding form for {0}").format(company),
+				message=message,
+				reference_doctype=self.doctype,
+				reference_name=self.name,
+				now=False,
+			)
+		except frappe.OutgoingEmailError:
+			# No outgoing email account: the rejection still stands, HR is told.
+			frappe.msgprint(
+				_("The candidate was not emailed: no outgoing email account is set up."),
+				indicator="orange",
+				title=_("Email Not Sent"),
+			)
 
 	def _link_document_files(self):
 		"""Anchor each uploaded document File to THIS application.
@@ -137,12 +185,13 @@ class EmployeeOnboardingApplication(Document):
 		after_insert will move) is left untouched."""
 		if not self.name:
 			return
-		for row in self.documents or []:
-			if not row.document:
-				continue
+		urls = [row.document for row in self.documents or [] if row.document]
+		if self.photo:
+			urls.append(self.photo)
+		for file_url in urls:
 			for f in frappe.get_all(
 				"File",
-				filters={"file_url": row.document},
+				filters={"file_url": file_url},
 				fields=["name", "attached_to_doctype", "attached_to_name"],
 			):
 				if f.attached_to_doctype or f.attached_to_name:
@@ -392,7 +441,7 @@ class EmployeeOnboardingApplication(Document):
 				label
 				for field, label in (
 					("pan_verified", _("PAN")),
-					("aadhaar_verified", _("Aadhaar last-4")),
+					("aadhaar_verified", _("Aadhaar")),
 					("bank_verified", _("Bank A/C + IFSC")),
 					("photo_verified", _("Photo")),
 				)
@@ -411,6 +460,16 @@ class EmployeeOnboardingApplication(Document):
 		if self.status == "Rejected" and not self.rejection_reason:
 			frappe.throw(_("Provide a Rejection Reason before rejecting an application."))
 
+		# Converted is stamped only by Create Employee, which links the employee.
+		before = self.get_doc_before_save()
+		if self.status == "Converted" and not self.linked_employee:
+			frappe.throw(
+				_("Use Create Employee on the Employee Setup tab. An application becomes Converted only when its employee is made."),
+				title=_("Not Allowed"),
+			)
+		if before and before.status == "Converted" and self.status != "Converted":
+			frappe.throw(_("This application is already Converted; its status cannot change."), title=_("Not Allowed"))
+
 	def _check_duplicates(self):
 		# PAN must be unique to a person, so an Active Employee already holding
 		# this PAN is almost always a duplicate intake — stop the bleed at the door.
@@ -426,6 +485,19 @@ class EmployeeOnboardingApplication(Document):
 				frappe.throw(
 					_("PAN {0} is already used by Employee {1}. If this is a re-hire, please uninstall the old record or use a different PAN.").format(
 						self.pan_number, existing_emp
+					)
+				)
+
+		# Aadhaar belongs to one person, the same as PAN.
+		if self.aadhaar_number:
+			existing_emp = frappe.db.exists(
+				"Employee",
+				{"aadhaar_number": self.aadhaar_number, "status": ("!=", "Left")},
+			)
+			if existing_emp and existing_emp != self.linked_employee:
+				frappe.throw(
+					_("Aadhaar {0} is already used by Employee {1}.").format(
+						"XXXX-XXXX-" + self.aadhaar_number[-4:], existing_emp
 					)
 				)
 
@@ -757,21 +829,6 @@ def _verify_invite_token(token: str):
 
 
 @frappe.whitelist()
-def generate_invite_link(email: str, validity_days: int | None = None) -> dict:
-	"""HR-only: produce a signed, time-bound, shareable onboarding link."""
-	frappe.only_for(HR_ROLES)
-	email = (email or "").strip().lower()
-	if not email or not EMAIL_RE.match(email):
-		frappe.throw(_("A valid candidate email is required to generate an invite link."))
-
-	days = cint(validity_days) or _validity_days()
-	expires_on = add_days(getdate(), days).isoformat()
-	token = f"{email}|{expires_on}|{_sign(f'{email}|{expires_on}')}"
-	url = frappe.utils.get_url(f"/onboarding/new?invite_token={frappe.utils.quote(token)}")
-	return {"email": email, "url": url, "expires_on": expires_on, "validity_days": days}
-
-
-@frappe.whitelist()
 def get_applicant_onboarding_prefill(job_applicant: str) -> dict:
 	"""HR-only: resolve an Accepted Job Applicant into the fields the onboarding
 	invite needs. Company / designation / employment type are pulled from the
@@ -1060,63 +1117,127 @@ def email_invite_link(email: str, url: str, expires_on: str | None = None) -> di
 	return {"sent": True, "email": email}
 
 
-@frappe.whitelist()
-def resend_invite_link(email: str, validity_days: int | None = None) -> dict:
-	"""HR-only: regenerate the link and email it directly to the candidate."""
-	frappe.only_for(HR_ROLES)
-	link = generate_invite_link(email, validity_days)
-	subject = _("Complete your onboarding form")
-	message = _("""
-		<p>Hello,</p>
-		<p>Please use the link below to fill in your onboarding details. The link is valid through <b>{0}</b>.</p>
-		<p><a href="{1}">{1}</a></p>
-		<p>If you have already submitted, you can ignore this email.</p>
-	""").format(link["expires_on"], link["url"])
-	frappe.sendmail(recipients=[link["email"]], subject=subject, message=message, now=False)
-	link["sent"] = True
-	return link
-
-
 # --------------------------------------------------------------- convert glue
+def setup_checks(doc) -> list[dict]:
+	"""What must be true before Create Employee runs, in the order HR fixes it.
+	Each row: label, ok, and what to do when it is not ok."""
+
+	def row(label, ok, fix):
+		return {"label": label, "ok": bool(ok), "fix": "" if ok else fix}
+
+	return [
+		row(
+			_("Application Verified"),
+			doc.status == "Verified",
+			_("Tick the four checks on the HR Review tab, then click Mark Verified."),
+		),
+		row(_("Photo attached"), doc.photo, _("The candidate's photo is missing.")),
+		row(
+			_("PAN, Aadhaar, bank account and IFSC"),
+			doc.pan_number and doc.aadhaar_number and doc.bank_ac_no and doc.ifsc_code,
+			_("Fill the missing IDs on the first tab."),
+		),
+		row(_("Company and branch"), doc.target_company and doc.target_branch, _("Set the company and the branch.")),
+		row(_("Date of joining"), doc.date_of_joining, _("Set the date of joining.")),
+		row(_("Reports to"), doc.reports_to, _("Set who the employee reports to.")),
+		row(_("Shift"), doc.shift_type, _("Set the shift.")),
+		row(
+			_("Salary structure and base amount"),
+			doc.salary_structure and flt(doc.base) > 0,
+			_("Set the salary structure and the base amount."),
+		),
+		row(_("Leave policy"), doc.leave_policy, _("Set the leave policy.")),
+	]
+
+
 @frappe.whitelist()
-def get_application_for_setup(name: str) -> dict:
-	"""HR-only: payload the New Employee Setup page pre-fills from."""
+def get_setup_checks(name: str) -> dict:
+	"""HR-only: the checklist shown on the Employee Setup tab."""
 	frappe.only_for(HR_ROLES)
 	doc = frappe.get_doc("Employee Onboarding Application", name)
+	doc.check_permission("read")
+	checks = setup_checks(doc)
+	return {"checks": checks, "ready": all(c["ok"] for c in checks), "status": doc.status}
+
+
+@frappe.whitelist()
+def create_employee(name: str) -> dict:
+	"""HR-only: make the Employee from a verified application, with the login,
+	salary, shift, leave policy and policy acknowledgements, in one go. Refused
+	until every setup check passes."""
+	from indian_hrms_compliance.hr.employee_setup import get_setup_defaults, setup_new_employee
+
+	frappe.only_for(HR_ROLES)
+	doc = frappe.get_doc("Employee Onboarding Application", name)
+	doc.check_permission("write")
 	if doc.status == "Converted":
-		frappe.throw(_("This application has already been converted to Employee {0}.").format(doc.linked_employee))
+		frappe.throw(_("This application is already Converted to Employee {0}.").format(doc.linked_employee))
 	if doc.status == "Rejected":
-		frappe.throw(_("This application has been Rejected and cannot be converted."))
-	if doc.status == "Pending Verification":
-		frappe.msgprint(
-			_("Heads-up: this application has not been Verified yet. Verify before converting if your policy requires it."),
-			indicator="orange",
-			title=_("Not Verified"),
+		frappe.throw(_("This application was Rejected."))
+	failing = [c for c in setup_checks(doc) if not c["ok"]]
+	if failing:
+		frappe.throw(
+			_("Fix these first:") + "<br>" + "<br>".join(f"{c['label']}: {c['fix']}" for c in failing),
+			title=_("Not Ready"),
 		)
 
-	data = {f: doc.get(f) for f in SETUP_FIELDS}
-	data["onboarding_application"] = doc.name
-	data["company"] = doc.target_company
-	data["department"] = doc.target_department
-	data["branch"] = doc.get("target_branch")
-	data["designation"] = doc.target_designation
-	data["employment_type"] = doc.employment_type
-	data["user_email"] = doc.personal_email
-	# Carry the originating applicant (links the Employee back to it on create).
-	data["job_applicant"] = doc.job_applicant
-	# Default the Employee's Confirmation Date to when the candidate submitted —
-	# HR can still place them on probation instead on the setup page.
-	data["final_confirmation_date"] = getdate(doc.submitted_on) if doc.submitted_on else None
-	return data
+	months = cint(doc.probation_months)
+	policies = [p.name for p in get_setup_defaults(doc.target_company).get("policies") or []]
+	data = {
+		"first_name": doc.first_name,
+		"middle_name": doc.middle_name,
+		"last_name": doc.last_name,
+		"company": doc.target_company,
+		"department": doc.target_department,
+		"branch": doc.target_branch,
+		"designation": doc.target_designation,
+		"grade": doc.grade,
+		"employment_type": doc.employment_type,
+		"date_of_joining": doc.date_of_joining,
+		"date_of_birth": doc.date_of_birth,
+		"gender": doc.gender,
+		"pan_number": doc.pan_number,
+		"aadhaar_number": doc.aadhaar_number,
+		"aadhaar_last_4": doc.aadhaar_last_4,
+		"uan_number": doc.uan_number,
+		"esic_ip_number": doc.esic_ip_number,
+		"bank_name": doc.bank_name,
+		"bank_ac_no": doc.bank_ac_no,
+		"ifsc_code": doc.ifsc_code,
+		"reports_to": doc.reports_to,
+		"leave_approver": doc.leave_approver,
+		"expense_approver": doc.expense_approver,
+		"shift_request_approver": doc.shift_request_approver,
+		"default_shift": doc.shift_type,
+		"salary_structure": doc.salary_structure,
+		"base": doc.base,
+		"income_tax_slab": doc.income_tax_slab,
+		"payroll_effective_date": doc.date_of_joining,
+		"leave_policy": doc.leave_policy,
+		"leave_period": doc.leave_period,
+		# On probation the confirmation is due after the months HR set; with no
+		# probation the employee is confirmed on the joining date.
+		"place_on_probation": 1 if months > 0 else 0,
+		"probation_months": months,
+		"final_confirmation_date": None if months > 0 else doc.date_of_joining,
+		"create_user": cint(doc.create_user),
+		"user_email": doc.personal_email,
+		"send_welcome_email": cint(doc.send_welcome_email),
+		"create_user_permission": 1,
+		"policies_to_ack": policies,
+		"job_applicant": doc.job_applicant,
+		"onboarding_application": doc.name,
+	}
+	return setup_new_employee(data)
 
 
 def mark_converted(application: str, employee: str):
 	"""Stamp the application Converted, link the created Employee, carry over
-	application-only fields the setup page doesn't show (emergency contact,
+	application-only fields setup_new_employee doesn't take (emergency contact,
 	address, photo), re-attach uploaded documents to the Employee, and write
 	the DPDP consent row that closes the audit loop.
 
-	Called by setup_new_employee when launched from an application.
+	Called by setup_new_employee when run from an application (create_employee).
 	"""
 	if not application or not frappe.db.exists("Employee Onboarding Application", application):
 		return
@@ -1143,6 +1264,10 @@ def mark_converted(application: str, employee: str):
 		emp_updates["permanent_address"] = app.permanent_address
 	if app.photo:
 		emp_updates["image"] = app.photo
+		# HR ticked "Photo is recent + clear" before verifying, and the form
+		# checked the face, so this counts as the employee's self photo.
+		if app.photo_verified and frappe.get_meta("Employee").has_field("self_photo_checked"):
+			emp_updates["self_photo_checked"] = 1
 	# mobile_no is captured on the application but the setup page never carried it,
 	# so it was being dropped on conversion — persist to Employee.cell_number (the
 	# field Travel Request, Job Offer, the profile-change flow and PWA Profile read).
@@ -1211,14 +1336,17 @@ def _form_11_employee_values(app) -> dict:
 def _attach_documents_to_employee(app, employee: str):
 	"""Each row in app.documents points at a File. Clone the File against the
 	Employee so the candidate's uploads survive even if the application is
-	purged (DPDP retention) and so HR sees them on the Employee form."""
-	for row in app.get("documents") or []:
-		if not row.document:
-			continue
+	purged (DPDP retention) and so HR sees them on the Employee form. The photo
+	is cloned too: it becomes the Employee's image, which the employee can open
+	only through a File attached to their own Employee record."""
+	urls = [row.document for row in app.get("documents") or [] if row.document]
+	if app.get("photo"):
+		urls.append(app.photo)
+	for file_url in urls:
 		try:
 			source = frappe.db.get_value(
 				"File",
-				{"file_url": row.document},
+				{"file_url": file_url},
 				["name", "file_name", "is_private"],
 				as_dict=True,
 			)
@@ -1230,15 +1358,15 @@ def _attach_documents_to_employee(app, employee: str):
 				{
 					"attached_to_doctype": "Employee",
 					"attached_to_name": employee,
-					"file_url": row.document,
+					"file_url": file_url,
 				},
 			):
 				continue
 			frappe.get_doc(
 				{
 					"doctype": "File",
-					"file_url": row.document,
-					"file_name": source.file_name or (row.document.rsplit("/", 1)[-1]),
+					"file_url": file_url,
+					"file_name": source.file_name or (file_url.rsplit("/", 1)[-1]),
 					"attached_to_doctype": "Employee",
 					"attached_to_name": employee,
 					"is_private": source.is_private or 0,

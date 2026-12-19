@@ -2,21 +2,35 @@
 // License: GNU General Public License v3. See license.txt
 
 const APP_DOCTYPE = "Employee Onboarding Application";
-const INVITE_METHOD =
-	"indian_hrms_compliance.hr.doctype.employee_onboarding_application.employee_onboarding_application.generate_invite_link";
-const RESEND_METHOD =
-	"indian_hrms_compliance.hr.doctype.employee_onboarding_application.employee_onboarding_application.resend_invite_link";
+const APP_MODULE = "indian_hrms_compliance.hr.doctype.employee_onboarding_application.employee_onboarding_application";
 
 frappe.ui.form.on(APP_DOCTYPE, {
+	setup(frm) {
+		const company = () => ({ filters: { company: frm.doc.target_company } });
+		const active_in_company = () => ({ filters: { company: frm.doc.target_company, status: "Active" } });
+		const approver = () => ({
+			filters: { company: frm.doc.target_company, status: "Active", user_id: ["is", "set"] },
+		});
+		frm.set_query("target_department", company);
+		frm.set_query("reports_to", active_in_company);
+		["leave_approver", "expense_approver", "shift_request_approver"].forEach((f) => frm.set_query(f, approver));
+		// Leave periods follow the fiscal year; they carry no company.
+		frm.set_query("leave_period", () => ({ filters: { is_active: 1 } }));
+		frm.set_query("salary_structure", () => ({
+			// Same search as Salary Structure Assignment: active, this company's,
+			// and allowed for the chosen branch.
+			query: "indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure.salary_structure_query",
+			filters: { company: frm.doc.target_company, branch: frm.doc.target_branch },
+		}));
+	},
+
 	refresh(frm) {
 		render_status_indicator(frm);
 		if (frm.is_new()) return;
 
-		if (!["Converted", "Rejected"].includes(frm.doc.status)) {
-			frm.add_custom_button(__("Generate Invite Link"), () => generate_invite(frm.doc.personal_email));
-			if (frm.doc.personal_email) {
-				frm.add_custom_button(__("Resend Invite by Email"), () => resend_invite(frm.doc.personal_email));
-			}
+		// An invite belongs to a Draft: the candidate has not filled the form yet.
+		if (frm.doc.status === "Draft") {
+			frm.add_custom_button(__("Invite Link"), () => make_invite(frm));
 		}
 
 		if (frm.doc.status === "Pending Verification") {
@@ -25,10 +39,7 @@ frappe.ui.form.on(APP_DOCTYPE, {
 		}
 
 		if (["Pending Verification", "Verified"].includes(frm.doc.status)) {
-			frm.add_custom_button(__("Convert to Employee"), () => {
-				frappe.route_options = { application: frm.doc.name };
-				frappe.set_route("new-employee-setup");
-			}).addClass("btn-primary").each(indian_hrms_compliance.es_button_style);
+			frm.add_custom_button(__("Create Employee"), () => create_employee(frm)).addClass("btn-primary").each(indian_hrms_compliance.es_button_style);
 		}
 
 		if (frm.doc.status === "Converted" && frm.doc.linked_employee) {
@@ -39,6 +50,11 @@ frappe.ui.form.on(APP_DOCTYPE, {
 
 		render_consent_panel(frm);
 		render_checklist_progress(frm);
+		render_setup_checks(frm);
+	},
+
+	target_company(frm) {
+		load_company_defaults(frm);
 	},
 
 	status(frm) {
@@ -61,6 +77,92 @@ frappe.ui.form.on(APP_DOCTYPE, {
 		}
 	},
 });
+
+// The company's leave policy and period, and the probation length from HR
+// Settings, filled in where HR has not chosen yet.
+function load_company_defaults(frm) {
+	if (!frm.doc.target_company || ["Converted", "Rejected"].includes(frm.doc.status)) return;
+	frappe
+		.call({ method: "indian_hrms_compliance.hr.employee_setup.get_setup_defaults", args: { company: frm.doc.target_company } })
+		.then((r) => {
+			const m = r.message || {};
+			if (m.leave_policy && !frm.doc.leave_policy) frm.set_value("leave_policy", m.leave_policy);
+			if (m.leave_period && !frm.doc.leave_period) frm.set_value("leave_period", m.leave_period);
+			if (m.probation_months && !frm.doc.probation_months) frm.set_value("probation_months", m.probation_months);
+		});
+}
+
+// The checklist at the top of the Employee Setup tab: what Create Employee needs.
+function render_setup_checks(frm) {
+	const field = frm.get_field("setup_checks");
+	if (!field) return;
+	if (["Converted", "Rejected", "Draft"].includes(frm.doc.status)) {
+		const note =
+			frm.doc.status === "Converted"
+				? __("Employee {0} was created from this application.", [frappe.utils.escape_html(frm.doc.linked_employee || "")])
+				: frm.doc.status === "Rejected"
+				? __("This application was rejected.")
+				: __("The candidate has not sent the form yet.");
+		field.$wrapper.html(`<div class="text-muted" style="margin-bottom:12px;">${note}</div>`);
+		return;
+	}
+	frappe.call({ method: `${APP_MODULE}.get_setup_checks`, args: { name: frm.doc.name } }).then((r) => {
+		const m = r.message;
+		if (!m) return;
+		const rows = m.checks
+			.map(
+				(c) => `<tr>
+					<td style="width:28px;font-size:15px;color:${c.ok ? "#0d6e3f" : "#c0392b"};">${c.ok ? "&#10003;" : "&#10007;"}</td>
+					<td>${frappe.utils.escape_html(c.label)}</td>
+					<td class="text-muted">${frappe.utils.escape_html(c.fix || "")}</td>
+				</tr>`
+			)
+			.join("");
+		const head = m.ready
+			? `<div style="color:#0d6e3f;font-weight:600;margin-bottom:6px;">${__("All checks pass. Click Create Employee.")}</div>`
+			: `<div style="color:#c0392b;font-weight:600;margin-bottom:6px;">${__("Create Employee works when every check passes.")}</div>`;
+		field.$wrapper.html(`${head}<table class="table table-sm" style="margin-bottom:12px;">${rows}</table>`);
+	});
+}
+
+function create_employee(frm) {
+	const run = () =>
+		frappe.call({ method: `${APP_MODULE}.get_setup_checks`, args: { name: frm.doc.name } }).then((r) => {
+			const m = r.message;
+			if (!m) return;
+			if (!m.ready) {
+				const items = m.checks
+					.filter((c) => !c.ok)
+					.map((c) => `<li><b>${frappe.utils.escape_html(c.label)}</b>: ${frappe.utils.escape_html(c.fix)}</li>`)
+					.join("");
+				frappe.msgprint({ title: __("Not Ready"), message: `<ul>${items}</ul>`, indicator: "red" });
+				frm.scroll_to_field("setup_checks");
+				return;
+			}
+			frappe.confirm(__("Create the employee, the login, salary, shift and leave now?"), () => {
+				frappe.dom.freeze(__("Creating the employee…"));
+				frappe
+					.call({ method: `${APP_MODULE}.create_employee`, args: { name: frm.doc.name } })
+					.then((res) => {
+						frappe.dom.unfreeze();
+						const out = res.message;
+						if (!out) return;
+						const items = (out.log || []).map((l) => `<li>${frappe.utils.escape_html(l)}</li>`).join("");
+						frappe.msgprint({
+							title: __("Employee {0} Created", [frappe.utils.escape_html(out.employee)]),
+							message: `<ul>${items}</ul>`,
+							indicator: "green",
+						});
+						frm.reload_doc();
+					})
+					.catch(() => frappe.dom.unfreeze());
+			});
+		});
+	// Unsaved edits on the Employee Setup tab are saved first, so the checks
+	// and the employee use what HR sees.
+	if (frm.is_dirty()) frm.save().then(run);
+	else run();
+}
 
 function render_status_indicator(frm) {
 	const map = {
@@ -138,69 +240,33 @@ function reject(frm) {
 	);
 }
 
-function generate_invite(default_email) {
-	frappe.prompt(
-		[
-			{
-				fieldname: "email",
-				fieldtype: "Data",
-				label: __("Candidate Email"),
-				options: "Email",
-				reqd: 1,
-				default: default_email,
+// The invite for this Draft: a fresh private link (the old one stops working)
+// with the details HR set here. Copy it, or email that same link.
+function make_invite(frm) {
+	if (frm.is_dirty()) {
+		frappe.msgprint(__("Save the application first."));
+		return;
+	}
+	frappe
+		.call({
+			method: `${APP_MODULE}.generate_invite_link_full`,
+			args: {
+				first_name: frm.doc.first_name,
+				middle_name: frm.doc.middle_name,
+				last_name: frm.doc.last_name,
+				personal_email: frm.doc.personal_email,
+				target_company: frm.doc.target_company,
+				target_designation: frm.doc.target_designation,
+				employment_type: frm.doc.employment_type,
+				offer_letter: frm.doc.offer_letter,
+				job_applicant: frm.doc.job_applicant,
 			},
-			{
-				fieldname: "validity_days",
-				fieldtype: "Int",
-				label: __("Valid for (days)"),
-				default: 30,
-				description: __("Leave blank to use the HR Settings default."),
-			},
-		],
-		({ email, validity_days }) => {
-			frappe.call({ method: INVITE_METHOD, args: { email, validity_days } }).then((r) => {
-				if (!r.message) return;
-				show_link_dialog(r.message);
-			});
-		},
-		__("Generate Invite Link"),
-		__("Generate")
-	);
-}
-
-function resend_invite(default_email) {
-	frappe.prompt(
-		[
-			{
-				fieldname: "email",
-				fieldtype: "Data",
-				label: __("Candidate Email"),
-				options: "Email",
-				reqd: 1,
-				default: default_email,
-			},
-			{
-				fieldname: "validity_days",
-				fieldtype: "Int",
-				label: __("Valid for (days)"),
-				default: 30,
-			},
-		],
-		({ email, validity_days }) => {
-			frappe.call({ method: RESEND_METHOD, args: { email, validity_days } }).then((r) => {
-				if (!r.message) return;
-				frappe.show_alert({
-					message: __("Invite email queued to {0} — valid through {1}.", [
-						r.message.email,
-						r.message.expires_on,
-					]),
-					indicator: "green",
-				});
-			});
-		},
-		__("Resend Invite by Email"),
-		__("Send")
-	);
+		})
+		.then((r) => {
+			if (!r.message) return;
+			show_link_dialog(r.message);
+			frm.reload_doc();
+		});
 }
 
 function show_link_dialog(payload) {
@@ -214,7 +280,7 @@ function show_link_dialog(payload) {
 				fieldname: "html",
 				options: `
 					<div style="margin-bottom:8px;">${__("Share this link with the candidate. It is valid through")} <b>${expiry}</b>.</div>
-					<div id="onboard-invite-url" style="word-break:break-all;padding:10px;background:#f4f5f6;border-radius:6px;font-family:monospace;font-size:12px;">${safe_url}</div>
+					<div style="word-break:break-all;padding:10px;background:#f4f5f6;border-radius:6px;font-family:monospace;font-size:12px;">${safe_url}</div>
 				`,
 			},
 		],
@@ -229,13 +295,16 @@ function show_link_dialog(payload) {
 		},
 		secondary_action_label: __("Email it Now"),
 		secondary_action() {
-			frappe.call({ method: RESEND_METHOD, args: { email: payload.email, validity_days: payload.validity_days } }).then(
-				(r) => {
+			frappe
+				.call({
+					method: `${APP_MODULE}.email_invite_link`,
+					args: { email: payload.email, url: payload.url, expires_on: payload.expires_on },
+				})
+				.then((r) => {
 					if (!r.message) return;
 					frappe.show_alert({ message: __("Email queued to {0}.", [r.message.email]), indicator: "green" });
 					d.hide();
-				}
-			);
+				});
 		},
 	});
 	d.show();
