@@ -397,6 +397,21 @@ def _actions(scope):
 		age_field="creation",
 	)
 	add(
+		_("Onboarding tasks overdue"),
+		"Task",
+		{
+			"project": ("in", _onboarding_projects(scope)),
+			"status": ("not in", ("Completed", "Cancelled")),
+			"exp_end_date": ("<", today),
+		},
+		tone="red",
+		age_field="exp_end_date",
+		hint=_(
+			"Each task is with the person its rule found (assigned on the task). Someone who "
+			"cannot do it hands it to HR from the app's Approvals."
+		),
+	)
+	add(
 		_("Job offers awaiting a reply"),
 		"Job Offer",
 		where({"docstatus": ("<", 2), "status": "Awaiting Response"}, employee=None, branch="branch"),
@@ -689,6 +704,21 @@ def _checks_not_enforced(actions):
 			"route": list_route("Salary Structure Validation Log", let_through),
 		}
 	)
+
+
+def _onboarding_projects(scope):
+	"""The projects of the onboardings in progress in view: one per accepted offer."""
+	filters = _where(scope, {"docstatus": 1, "project": ("is", "set")}, employee=None)
+	if scope.branch:
+		# the onboarding carries no branch: the offer it came from does
+		filters["job_offer"] = (
+			"in",
+			frappe.get_all(
+				"Job Offer", filters=_where(scope, {}, employee=None, branch="branch"), pluck="name"
+			)
+			or NOBODY,
+		)
+	return frappe.get_all("Employee Onboarding", filters=filters, pluck="project") or NOBODY
 
 
 def _without_salary_structure(scope):

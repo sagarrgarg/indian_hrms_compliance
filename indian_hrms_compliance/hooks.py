@@ -252,6 +252,8 @@ doc_events = {
 			"erpnext.setup.doctype.employee.employee.validate_employee_role",
 			"indian_hrms_compliance.overrides.employee_master.update_approver_user_roles",
 		],
+		# a disabled login hands its onboarding tasks on
+		"on_update": "indian_hrms_compliance.hr.onboarding_hub.on_user_update",
 	},
 	"Company": {
 		"validate": "indian_hrms_compliance.overrides.company.validate_default_accounts",
@@ -323,7 +325,8 @@ doc_events = {
 		"validate": [
 			# a virtual record is its real employee's person: identity copied, link fixed
 			"indian_hrms_compliance.hr.virtual_employee.keep_virtual_identity",
-			"indian_hrms_compliance.overrides.employee_master.validate_onboarding_process",
+			# the onboarding's tasks required before the employee is made (hr/onboarding_hub.py)
+			"indian_hrms_compliance.hr.onboarding_hub.check_before_joining",
 			"indian_hrms_compliance.overrides.employee_master.validate_statutory_id_formats",
 			"indian_hrms_compliance.overrides.employee_master.validate_unique_statutory_person",
 			"indian_hrms_compliance.overrides.employee_master.validate_person_data_consistency",
@@ -353,6 +356,8 @@ doc_events = {
 			"indian_hrms_compliance.overrides.employee_master.auto_assign_leave_policy_on_activation",
 			"indian_hrms_compliance.overrides.employee_master.enroll_in_active_policies_on_activation",
 			"indian_hrms_compliance.overrides.employee_master.publish_update",
+			# someone who stops being active hands their onboarding tasks on
+			"indian_hrms_compliance.hr.onboarding_hub.on_employee_update",
 		],
 		"after_insert": [
 			"indian_hrms_compliance.overrides.employee_master.update_job_applicant_and_offer",
@@ -524,6 +529,8 @@ scheduler_events = {
 		"indian_hrms_compliance.hr.doctype.interview.interview.send_daily_feedback_reminder",
 		# offers nobody answered by their valid-till date lapse and free the position
 		"indian_hrms_compliance.hr.offer_flow.lapse_offers",
+		# onboarding tasks held by someone who left or lost their login go on
+		"indian_hrms_compliance.hr.onboarding_hub.reassign_orphaned",
 		"indian_hrms_compliance.hr.doctype.shift_assignment.shift_assignment.mark_expired_shift_assignments_as_inactive",
 		"indian_hrms_compliance.hr.doctype.job_opening.job_opening.close_expired_job_openings",
 		"indian_hrms_compliance.hr.doctype.probation_review.probation_review.create_probation_review_reminders",

@@ -725,25 +725,6 @@ def auto_set_probation_schedule(doc, method=None):
 	doc.scheduled_confirmation_date = add_days(getdate(doc.date_of_joining), int(days))
 
 
-def validate_onboarding_process(doc, method=None):
-	"""Validates Employee Creation for linked Employee Onboarding"""
-	if not doc.job_applicant:
-		return
-
-	employee_onboarding = frappe.get_all(
-		"Employee Onboarding",
-		filters={
-			"job_applicant": doc.job_applicant,
-			"docstatus": 1,
-			"boarding_status": ("!=", "Completed"),
-		},
-	)
-	if employee_onboarding:
-		onboarding = frappe.get_doc("Employee Onboarding", employee_onboarding[0].name)
-		onboarding.validate_employee_creation()
-		onboarding.db_set("employee", doc.name)
-
-
 def publish_update(doc, method=None):
 	import indian_hrms_compliance
 

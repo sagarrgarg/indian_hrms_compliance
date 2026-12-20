@@ -4,13 +4,13 @@
 
 import frappe
 from frappe import _
-from frappe.model.mapper import get_mapped_doc
 
 from indian_hrms_compliance.controllers.employee_boarding_controller import EmployeeBoardingController
+from indian_hrms_compliance.hr import onboarding_hub
 
 
-class IncompleteTaskError(frappe.ValidationError):
-	pass
+# kept here for code that imports it from the doctype
+IncompleteTaskError = onboarding_hub.IncompleteTaskError
 
 
 class EmployeeOnboarding(EmployeeBoardingController):
@@ -34,26 +34,37 @@ class EmployeeOnboarding(EmployeeBoardingController):
 				)
 			)
 
-	def validate_employee_creation(self):
-		if self.docstatus != 1:
-			frappe.throw(_("Submit this to create the Employee record"))
-		else:
-			for activity in self.activities:
-				if not activity.required_for_employee_creation:
-					continue
-				else:
-					task_status = frappe.db.get_value("Task", activity.task, "status")
-					if task_status not in ["Completed", "Cancelled"]:
-						frappe.throw(
-							_("All the mandatory tasks for employee creation are not completed yet."),
-							IncompleteTaskError,
-						)
-
 	def on_submit(self):
-		super().on_submit()
+		"""Frappe HR starts the project on the joining date; tasks before the joining date
+		then break ERPNext's rule that a task starts within its project. Here the project
+		starts when the onboarding does."""
+		project = frappe.get_doc(
+			{
+				"doctype": "Project",
+				"project_name": _(self.doctype) + " : " + self.job_applicant,
+				"expected_start_date": self.boarding_begins_on or self.date_of_joining,
+				"department": self.department,
+				"company": self.company,
+			}
+		).insert(ignore_permissions=True, ignore_mandatory=True)
+		self.db_set("project", project.name)
+		self.db_set("boarding_status", "Pending")
+		self.reload()
+		self.create_task_and_notify_user()
 
 	def on_update_after_submit(self):
 		self.create_task_and_notify_user()
+
+	def create_task_and_notify_user(self):
+		# each task goes to whoever its row's rule finds for this hire (hr/onboarding_hub.py)
+		onboarding_hub.create_tasks(self)
+
+	def get_holiday_list(self):
+		"""Before the employee exists: the company's holiday list, if it has one. Without
+		one the task dates are not moved off holidays."""
+		if self.employee:
+			return super().get_holiday_list()
+		return self.holiday_list
 
 	def on_cancel(self):
 		super().on_cancel()
@@ -66,29 +77,3 @@ class EmployeeOnboarding(EmployeeBoardingController):
 		self.boarding_status = "Completed"
 		self.save()
 
-
-@frappe.whitelist()
-def make_employee(source_name, target_doc=None):
-	doc = frappe.get_doc("Employee Onboarding", source_name)
-	doc.validate_employee_creation()
-
-	def set_missing_values(source, target):
-		target.personal_email = frappe.db.get_value("Job Applicant", source.job_applicant, "email_id")
-		target.status = "Active"
-
-	doc = get_mapped_doc(
-		"Employee Onboarding",
-		source_name,
-		{
-			"Employee Onboarding": {
-				"doctype": "Employee",
-				"field_map": {
-					"first_name": "employee_name",
-					"employee_grade": "grade",
-				},
-			}
-		},
-		target_doc,
-		set_missing_values,
-	)
-	return doc

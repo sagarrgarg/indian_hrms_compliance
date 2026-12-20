@@ -12,7 +12,7 @@
 					{{ dayjs(item.date).format("D MMM YYYY") }}
 				</div>
 			</div>
-			<ion-badge color="medium">{{ __(item.category) }}</ion-badge>
+			<ion-badge class="shrink-0" color="medium">{{ __(item.category) }}</ion-badge>
 		</div>
 
 		<div class="flex flex-row items-center gap-2">
@@ -33,7 +33,7 @@
 				<template #prefix>
 					<FeatherIcon name="x" class="w-4" />
 				</template>
-				{{ __("Reject") }}
+				{{ item.reject_label || __("Reject") }}
 			</Button>
 			<Button
 				class="w-full py-4"
@@ -45,7 +45,7 @@
 				<template #prefix>
 					<FeatherIcon name="check" class="w-4" />
 				</template>
-				{{ __("Approve") }}
+				{{ item.approve_label || __("Approve") }}
 			</Button>
 		</div>
 
@@ -86,10 +86,14 @@ const emit = defineEmits(["actioned"])
 const busy = ref(false)
 
 async function promptComment({ required }) {
+	// an item with its own labels (an onboarding task: Done / Hand to HR) asks plainly
+	const own = props.item.reject_label
 	const alert = await alertController.create({
-		header: required ? __("Reason for rejection") : __("Add a comment"),
+		header: required ? (own ? __("Why?") : __("Reason for rejection")) : __("Add a comment"),
 		message: required
-			? __("A comment is required when rejecting.")
+			? own
+				? __("Say why, for the record.")
+				: __("A comment is required when rejecting.")
 			: __("Optional — visible on the document timeline."),
 		inputs: [
 			{
@@ -128,7 +132,7 @@ async function onApprove() {
 		{
 			onSuccess() {
 				busy.value = false
-				showToast(__("Approved successfully!"))
+				showToast(props.item.approve_label ? __("Saved") : __("Approved successfully!"))
 				emit("actioned")
 			},
 			onError(err) {
@@ -152,7 +156,7 @@ async function onReject() {
 		{
 			onSuccess() {
 				busy.value = false
-				showToast(__("Rejected successfully!"))
+				showToast(props.item.reject_label ? __("Handed on") : __("Rejected successfully!"))
 				emit("actioned")
 			},
 			onError(err) {

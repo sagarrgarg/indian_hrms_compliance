@@ -53,7 +53,7 @@ from indian_hrms_compliance.overrides.employee_master import (
 	verhoeff_check_aadhaar,
 )
 
-from indian_hrms_compliance.hr import offer_flow
+from indian_hrms_compliance.hr import offer_flow, onboarding_hub
 from indian_hrms_compliance.hr.doctype.employee_family_member.employee_family_member import (
 	validate_family_members,
 )
@@ -127,6 +127,7 @@ HR_DRAFT_FIELDS = (
 	"offer_letter",
 	"job_applicant",
 	"job_offer",
+	"employee_onboarding",
 	"target_branch",
 	"target_department",
 	"grade",
@@ -739,6 +740,11 @@ class EmployeeOnboardingApplication(Document):
 					{"attached_to_doctype": self.doctype, "attached_to_name": self.name},
 					update_modified=False,
 				)
+			# the onboarding of the offer now points at this form, not the draft
+			if self.get("employee_onboarding"):
+				frappe.db.set_value(
+					"Employee Onboarding", self.employee_onboarding, "onboarding_application", self.name
+				)
 			frappe.delete_doc(
 				"Employee Onboarding Application",
 				draft_name,
@@ -1017,7 +1023,10 @@ def start_onboarding_from_offer(job_offer: str) -> str:
 		frappe.throw(_("Start onboarding from a submitted Job Offer that the candidate accepted."))
 	if not (offer.applicant_email or "").strip():
 		frappe.throw(_("The offer has no candidate email: add it to the Job Applicant first."))
-	return offer_flow.joining_form_for(offer).name
+	application = offer_flow.joining_form_for(offer).name
+	# an offer accepted before the onboarding hub existed gets one now
+	onboarding_hub.start(offer, application)
+	return application
 
 
 @frappe.whitelist()
@@ -1296,6 +1305,22 @@ def setup_checks(doc) -> list[dict]:
 		),
 		row(_("Leave policy"), doc.leave_policy, _("Set the leave policy.")),
 		earlier_pay_check(doc, row),
+		*before_joining_check(doc, row),
+	]
+
+
+def before_joining_check(doc, row):
+	"""The onboarding's tasks marked required before the employee is created."""
+	hub = doc.get("employee_onboarding")
+	if not hub:
+		return []
+	still_open = onboarding_hub.open_before_joining(hub)
+	return [
+		row(
+			_("Before-joining tasks done"),
+			not still_open,
+			_("Still open on Employee Onboarding {0}: {1}.").format(hub, ", ".join(still_open)),
+		)
 	]
 
 
@@ -1492,6 +1517,7 @@ def mark_converted(application: str, employee: str):
 	)
 
 	_record_dpdp_consent(app, employee)
+	onboarding_hub.employee_joined(app.get("employee_onboarding"), employee)
 
 
 def _form_11_employee_values(app) -> dict:

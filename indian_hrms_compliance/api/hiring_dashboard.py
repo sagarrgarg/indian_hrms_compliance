@@ -484,8 +484,11 @@ def _step_tasks(scope):
 		"Task",
 		_tasks(scope, {"status": ("not in", TASK_CLOSED)}),
 		_(
-			"Laptop, email, ID card, induction: each task has an owner and a due date. Mark "
-			"each one Completed when it is done."
+			"Accepting the offer starts the Employee Onboarding: the company's onboarding "
+			"template gives the tasks (laptop, email, ID card, induction), each sent to the "
+			"person its rule finds, such as the reporting manager or IT in the branch. They "
+			"close it from Approvals in the app, or hand it to HR. Someone who leaves hands "
+			"theirs on."
 		),
 		age_field="exp_end_date",
 		late=True,
@@ -501,8 +504,9 @@ def _step_employee(scope):
 		"Employee Onboarding Application",
 		_forms(scope, {"status": "Verified"}),
 		_(
-			"Open the verified form and press Create Employee. It makes the employee, the "
-			"login and the salary structure assignment."
+			"Open the verified form and press Create Employee, once the tasks marked required "
+			"before joining are done. It makes the employee, the login and the salary "
+			"structure assignment."
 		),
 		age_field="verified_on",
 	)

@@ -161,6 +161,8 @@ def get_onboarding_details(parent, parenttype):
 		"Employee Boarding Activity",
 		fields=[
 			"activity_name",
+			# who does it for each hire (hr/onboarding_hub.py)
+			"assign_to",
 			"role",
 			"user",
 			"required_for_employee_creation",

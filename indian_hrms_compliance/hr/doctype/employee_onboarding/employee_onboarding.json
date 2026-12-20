@@ -8,6 +8,7 @@
  "field_order": [
   "job_applicant",
   "job_offer",
+  "onboarding_application",
   "employee_onboarding_template",
   "column_break_7",
   "company",
@@ -42,6 +43,14 @@
    "label": "Job Offer",
    "options": "Job Offer",
    "reqd": 1
+  },
+  {
+   "fieldname": "onboarding_application",
+   "fieldtype": "Link",
+   "label": "Joining Form",
+   "no_copy": 1,
+   "options": "Employee Onboarding Application",
+   "read_only": 1
   },
   {
    "fetch_from": "job_applicant.applicant_name",
@@ -93,6 +102,7 @@
   },
   {
    "fetch_from": "employee_onboarding_template.company",
+   "fetch_if_empty": 1,
    "fieldname": "company",
    "fieldtype": "Link",
    "label": "Company",
@@ -101,6 +111,7 @@
   },
   {
    "fetch_from": "employee_onboarding_template.department",
+   "fetch_if_empty": 1,
    "fieldname": "department",
    "fieldtype": "Link",
    "in_list_view": 1,
@@ -109,6 +120,7 @@
   },
   {
    "fetch_from": "employee_onboarding_template.designation",
+   "fetch_if_empty": 1,
    "fieldname": "designation",
    "fieldtype": "Link",
    "in_list_view": 1,
@@ -117,6 +129,7 @@
   },
   {
    "fetch_from": "employee_onboarding_template.employee_grade",
+   "fetch_if_empty": 1,
    "fieldname": "employee_grade",
    "fieldtype": "Link",
    "label": "Employee Grade",
@@ -174,7 +187,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-16 12:00:00.000000",
+ "modified": "2026-12-21 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Employee Onboarding",

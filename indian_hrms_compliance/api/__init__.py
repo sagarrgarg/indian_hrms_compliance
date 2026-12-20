@@ -4083,6 +4083,27 @@ def _pending_additional_salary_approvals(user: str) -> list[dict]:
 	return out
 
 
+def _pending_onboarding_tasks(user: str) -> list[dict]:
+	"""Onboarding tasks the user holds (hr/onboarding_hub.py): Approve marks the task
+	done, Reject hands it to HR with the reason."""
+	from indian_hrms_compliance.hr.onboarding_hub import inbox_items
+
+	return inbox_items(user)
+
+
+def _decide_onboarding_task(task: str, done: bool, comment: str | None) -> dict:
+	from indian_hrms_compliance.hr import onboarding_hub
+
+	if done:
+		out = onboarding_hub.complete_task(task, comment)
+	else:
+		out = onboarding_hub.hand_to_hr(task, comment)
+	frappe.db.commit()
+	_pwa_refetch(list(_INBOX_CACHE_KEYS), user=frappe.session.user)
+	_broadcast_hr_inbox_refresh()
+	return {"doctype": "Task", **out}
+
+
 _APPROVAL_PROVIDERS = (
 	_pending_leave_approvals,
 	_pending_expense_approvals,
@@ -4094,6 +4115,7 @@ _APPROVAL_PROVIDERS = (
 	_pending_clearance_approvals,
 	_pending_profile_change_approvals,
 	_pending_onboarding_approvals,
+	_pending_onboarding_tasks,
 	_pending_grievance_approvals,
 	_pending_additional_salary_approvals,
 )
@@ -4757,6 +4779,8 @@ _APPROVAL_DOCTYPES = (
 	"Employee Onboarding Application",
 	"Employee Grievance",
 	"Additional Salary",
+	# onboarding tasks: done, or handed to HR
+	"Task",
 )
 
 # Inbox doctypes whose own controllers already raise a PWA Notification to the
@@ -4897,6 +4921,8 @@ def approve_request(doctype: str, name: str, comment: str | None = None) -> dict
 		frappe.throw(_("Unsupported approval document type: {0}").format(doctype))
 	if doctype == "Employee No Dues Item":
 		return _decide_clearance(name, "Cleared", comment)
+	if doctype == "Task":
+		return _decide_onboarding_task(name, True, comment)
 
 	doc = frappe.get_doc(doctype, name)
 	_validate_approver(doc)
@@ -5080,6 +5106,8 @@ def reject_request(doctype: str, name: str, comment: str | None = None) -> dict:
 		frappe.throw(_("Unsupported approval document type: {0}").format(doctype))
 	if doctype == "Employee No Dues Item":
 		return _decide_clearance(name, "Held", comment)
+	if doctype == "Task":
+		return _decide_onboarding_task(name, False, comment)
 
 	doc = frappe.get_doc(doctype, name)
 	_validate_approver(doc)

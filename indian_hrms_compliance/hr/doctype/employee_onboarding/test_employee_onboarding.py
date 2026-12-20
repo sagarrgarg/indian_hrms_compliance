@@ -5,10 +5,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, getdate
 
-from indian_hrms_compliance.hr.doctype.employee_onboarding.employee_onboarding import (
-	IncompleteTaskError,
-	make_employee,
-)
+from indian_hrms_compliance.hr.onboarding_hub import open_before_joining
 from indian_hrms_compliance.hr.doctype.job_offer.test_job_offer import create_job_offer
 from indian_hrms_compliance.payroll.doctype.salary_slip.test_salary_slip import make_holiday_list
 from indian_hrms_compliance.tests.test_utils import create_company
@@ -30,8 +27,8 @@ class TestEmployeeOnboarding(FrappeTestCase):
 		project_name = frappe.db.get_value("Project", onboarding.project, "project_name")
 		self.assertEqual(project_name, "Employee Onboarding : test@researcher.com")
 
-		# don't allow making employee if onboarding is not complete
-		self.assertRaises(IncompleteTaskError, make_employee, onboarding.name)
+		# the employee is made from the joining form once the required tasks are done
+		self.assertEqual(open_before_joining(onboarding.name), ["Assign ID Card"])
 
 		# boarding status
 		self.assertEqual(onboarding.boarding_status, "Pending")
@@ -58,15 +55,7 @@ class TestEmployeeOnboarding(FrappeTestCase):
 		onboarding.reload()
 		self.assertEqual(onboarding.boarding_status, "Completed")
 
-		# make employee
-		onboarding.reload()
-		employee = make_employee(onboarding.name)
-		employee.first_name = employee.employee_name
-		employee.date_of_joining = getdate()
-		employee.date_of_birth = "1990-05-08"
-		employee.gender = "Female"
-		employee.insert()
-		self.assertEqual(employee.employee_name, "Test Researcher")
+		self.assertEqual(open_before_joining(onboarding.name), [])
 
 	def test_mark_onboarding_as_completed(self):
 		onboarding = create_employee_onboarding()

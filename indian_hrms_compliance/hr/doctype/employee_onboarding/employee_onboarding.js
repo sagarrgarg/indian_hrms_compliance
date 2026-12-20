@@ -32,6 +32,20 @@ frappe.ui.form.on("Employee Onboarding", {
 			);
 			frm.trigger("render_setup_status");
 		}
+		if (frm.doc.onboarding_application) {
+			frm.add_custom_button(
+				__("Joining Form"),
+				() => frappe.set_route("Form", "Employee Onboarding Application", frm.doc.onboarding_application),
+				__("View"),
+			);
+		}
+		if (frm.doc.job_offer) {
+			frm.add_custom_button(
+				__("Job Offer"),
+				() => frappe.set_route("Form", "Job Offer", frm.doc.job_offer),
+				__("View"),
+			);
+		}
 		if (frm.doc.project) {
 			frm.add_custom_button(
 				__("Project"),
@@ -48,19 +62,14 @@ frappe.ui.form.on("Employee Onboarding", {
 				__("View"),
 			);
 		}
-		// Only a System Manager adds an employee directly (hr/joiner_gate.py).
-		if (!frm.doc.employee && frm.doc.docstatus === 1 && frappe.model.can_create("Employee")) {
-			frm.add_custom_button(
-				__("Employee"),
-				function () {
-					frappe.model.open_mapped_doc({
-						method: "indian_hrms_compliance.hr.doctype.employee_onboarding.employee_onboarding.make_employee",
-						frm: frm,
-					});
-				},
-				__("Create"),
+		// The employee is created from the joining form, once the tasks marked
+		// "Required for Employee Creation" are done (hr/onboarding_hub.py).
+		if (!frm.doc.employee && frm.doc.docstatus === 1) {
+			frm.dashboard.add_comment(
+				__("Create the employee from the joining form, once the tasks required before it are done."),
+				"blue",
+				true,
 			);
-			frm.page.set_inner_btn_group_as_primary(__("Create"));
 		}
 		if (
 			frm.doc.docstatus === 1 &&

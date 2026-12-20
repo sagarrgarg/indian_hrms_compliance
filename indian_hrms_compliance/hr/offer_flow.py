@@ -38,6 +38,8 @@ from frappe.utils import (
 	today,
 )
 
+from indian_hrms_compliance.hr import onboarding_hub
+
 HR_HEAD = "HR Manager"
 MD = "Hiring Approver"
 HR_ROLES = ("HR Manager", "HR User", "System Manager")
@@ -467,6 +469,8 @@ def accept(offer, via: str, signed_offer: str | None = None):
 	offer.db_set(values)
 	offer.add_comment("Info", _("Accepted {0}.").format(via.lower()))
 	application = joining_form_for(offer)
+	# the onboarding of the hire: its tasks go out now (hr/onboarding_hub.py)
+	onboarding_hub.start(offer, application.name)
 	_tell_hr(offer, _("{0} accepted the offer for {1}.").format(offer.applicant_name, offer.designation))
 	return application
 
@@ -686,6 +690,8 @@ def mark_did_not_join(job_offer: str, reason: str) -> str:
 			name,
 			{"status": "Rejected", "rejection_reason": _("Did not join: {0}").format(reason[:400])},
 		)
+	# the onboarding and its tasks stop
+	onboarding_hub.stop(offer.name, reason)
 	offer.add_comment("Info", _("Did not join: {0}").format(reason))
 	return offer.status
 

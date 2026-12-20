@@ -18,7 +18,7 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, getdate, today
 
-from indian_hrms_compliance.hr import offer_flow
+from indian_hrms_compliance.hr import offer_flow, onboarding_hub
 from indian_hrms_compliance.hr.doctype.employee_onboarding_application import (
 	employee_onboarding_application as eoa,
 )
@@ -385,6 +385,14 @@ class TestOfferFlow(HiringFixtures):
 		# the name is the candidate's, as on their PAN
 		self.assertEqual((submitted.first_name, submitted.last_name), ("Asha", "As On Pan"))
 		self.assertEqual((submitted.salary_structure, submitted.base), (self.structure, 20000))
+		# the offer's onboarding follows the form that replaced the draft
+		hub = onboarding_hub.hub_of(offer.name)
+		self.assertTrue(hub)
+		self.assertEqual(submitted.employee_onboarding, hub)
+		self.assertEqual(
+			frappe.db.get_value("Employee Onboarding", hub, "onboarding_application"), submitted.name
+		)
+		self.assertFalse(frappe.db.exists("Employee Onboarding Application", draft.name))
 
 	def test_hr_starts_the_joining_form_only_for_an_accepted_offer(self):
 		offer = self.offer(submit=True)

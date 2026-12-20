@@ -101,6 +101,7 @@
   "verified_on",
   "job_applicant",
   "job_offer",
+  "employee_onboarding",
   "linked_employee",
   "employee_setup_tab",
   "setup_checks",
@@ -722,6 +723,14 @@
    "read_only": 1
   },
   {
+   "fieldname": "employee_onboarding",
+   "fieldtype": "Link",
+   "label": "Employee Onboarding",
+   "no_copy": 1,
+   "options": "Employee Onboarding",
+   "read_only": 1
+  },
+  {
    "fieldname": "linked_employee",
    "fieldtype": "Link",
    "label": "Linked Employee",
@@ -917,7 +926,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-20 19:00:00.000000",
+ "modified": "2026-12-20 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Employee Onboarding Application",

@@ -4,6 +4,31 @@
 const APP_DOCTYPE = "Employee Onboarding Application";
 const APP_MODULE = "indian_hrms_compliance.hr.doctype.employee_onboarding_application.employee_onboarding_application";
 
+// What an accepted Job Offer fixes (offer_flow.offer_fixed_values): changed on the offer,
+// not here. The server keeps them anyway (offer_flow.keep_offer_values).
+const OFFER_FIXED = [
+	"target_company",
+	"target_designation",
+	"target_department",
+	"target_branch",
+	"reports_to",
+	"date_of_joining",
+	"salary_structure",
+	"base",
+];
+
+function lock_offer_values(frm) {
+	if (!frm.doc.job_offer) return;
+	OFFER_FIXED.forEach((field) => {
+		frm.set_df_property(field, "read_only", 1);
+		frm.set_df_property(
+			field,
+			"description",
+			__("From Job Offer {0}: change it on the offer.", [frm.doc.job_offer]),
+		);
+	});
+}
+
 frappe.ui.form.on(APP_DOCTYPE, {
 	setup(frm) {
 		const company = () => ({ filters: { company: frm.doc.target_company } });
@@ -36,7 +61,14 @@ frappe.ui.form.on(APP_DOCTYPE, {
 		// signs the printed consent page instead (Consent taken in person).
 		frm.set_df_property("dpdp_consent", "read_only", 1);
 		setup_photo_check(frm);
+		lock_offer_values(frm);
 		if (frm.is_new()) return;
+
+		if (frm.doc.employee_onboarding) {
+			frm.add_custom_button(__("Onboarding Tasks"), () =>
+				frappe.set_route("Form", "Employee Onboarding", frm.doc.employee_onboarding),
+			);
+		}
 
 		// A Draft: send the candidate the invite link, or, for a walk-in, fill it
 		// here with them and send it for verification.
