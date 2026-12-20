@@ -71,6 +71,11 @@ class OrgChart {
 			},
 		});
 		this.page.set_secondary_action(__("Refresh"), () => this.load(), "refresh");
+		if (frappe.user.has_role(["HR Manager", "HR User", "System Manager"])) {
+			this.page.add_inner_button(__("Hiring and Onboarding"), () =>
+				frappe.set_route("hiring-and-onboarding"),
+			);
+		}
 	}
 
 	make_body() {

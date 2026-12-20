@@ -32,6 +32,8 @@ from frappe.utils import (
 )
 
 from indian_hrms_compliance.compat import agg
+from indian_hrms_compliance.hr.pay_assignment import without_working_assignment
+from indian_hrms_compliance.hr.statutory_ids import pf_ceiling_today, without_esi_number, without_uan
 from indian_hrms_compliance.hr.untracked import untracked
 from indian_hrms_compliance.overrides.salary_structure_validator import enforcement_level
 
@@ -311,6 +313,38 @@ def _actions(scope):
 	onboarding = partial(_where, scope, company="target_company", employee=None, branch="target_branch")
 	today, soon = scope.today, add_days(scope.today, 30)
 
+	# pay and statutory registration of the people working now: red, so they lead the list
+	people = _where(scope, {}, employee=None, branch="branch")
+	_names_action(
+		actions,
+		_("Active without a salary structure in force"),
+		"Employee",
+		_without_salary_structure(scope),
+		tone="red",
+		hint=_(
+			"No assignment on an active salary structure, so their pay is not worked out. "
+			"Make a salary structure assignment on an active structure."
+		),
+	)
+	_names_action(
+		actions,
+		_("No UAN, basic pay within the PF wage ceiling ({0})").format(_money(pf_ceiling_today())),
+		"Employee",
+		without_uan(people),
+		tone="red",
+		hint=_(
+			"PF is due on them from the day they joined. Get the UAN, or generate one on the EPFO portal."
+		),
+	)
+	_names_action(
+		actions,
+		_("No ESI number, basic pay within the ESI wage ceiling"),
+		"Employee",
+		without_esi_number(people),
+		tone="red",
+		hint=_("Register them with ESIC: it expects the declaration within 10 days of joining."),
+	)
+
 	# hiring (SOP HR-01): each step has its time limit, the age shows who is late
 	requisitions = partial(where, employee=None, branch="branch")
 	add(
@@ -367,13 +401,6 @@ def _actions(scope):
 		"Job Offer",
 		where({"docstatus": ("<", 2), "status": "Awaiting Response"}, employee=None, branch="branch"),
 		tone="blue",
-	)
-	_names_action(
-		actions,
-		_("Active employees without a salary structure"),
-		"Employee",
-		_without_salary_structure(scope),
-		hint=_("They are left out of the payroll run."),
 	)
 	add(
 		_("Profile changes to review"),
@@ -665,23 +692,14 @@ def _checks_not_enforced(actions):
 
 
 def _without_salary_structure(scope):
-	active = set(
-		frappe.get_all(
-			"Employee",
-			filters=_employees(scope, {"status": "Active", "date_of_joining": ("<=", scope.today)}),
-			pluck="name",
-		)
+	"""Active people (not virtual records) whose current assignment is missing or on a
+	structure that is no longer active (hr/pay_assignment.py)."""
+	active = frappe.get_all(
+		"Employee",
+		filters=_employees(scope, {"status": "Active", "date_of_joining": ("<=", scope.today)}),
+		pluck="name",
 	)
-	if not active:
-		return set()
-	assigned = set(
-		frappe.get_all(
-			"Salary Structure Assignment",
-			filters={"docstatus": 1, "employee": ("in", list(active))},
-			pluck="employee",
-		)
-	)
-	return active - assigned
+	return without_working_assignment(active, scope.today)
 
 
 def _taxed_on_part_of_year(scope):
@@ -1041,6 +1059,10 @@ def _hire(scope):
 	return {
 		"key": "hire",
 		"title": _("Hire and onboard"),
+		"link": {
+			"label": _("Hiring and Onboarding, step by step"),
+			"route": {"type": "Page", "page": "hiring-and-onboarding"},
+		},
 		"tiles": [
 			_tile(
 				_("Job requisitions open"),

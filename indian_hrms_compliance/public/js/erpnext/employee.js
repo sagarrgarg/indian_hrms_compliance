@@ -13,6 +13,107 @@ frappe.ui.form.on("Employee", {
 	is_virtual_employee(frm) {
 		frm.trigger("toggle_branch_reqd");
 	},
+	// A virtual record: the person's standing in another company of the group, made from
+	// their real record by an HR Manager (hr/virtual_employee.py). Its person is the real
+	// record's and cannot be changed here.
+	virtual_record_actions(frm) {
+		if (frm.is_new()) return;
+		const maker = frappe.user.has_role("HR Manager") || frappe.user.has_role("System Manager");
+		if (frm.doc.is_virtual_employee && frm.doc.virtual_of) {
+			frm.set_intro(
+				__("Virtual record of {0}: no salary, attendance or leave here. Name, user, IDs and photo come from {0}.", [
+					`<a href="/app/employee/${encodeURIComponent(frm.doc.virtual_of)}">${frappe.utils.escape_html(frm.doc.virtual_of)}</a>`,
+				]),
+				"blue"
+			);
+			const meta = frappe.get_meta("Employee");
+			[
+				"salutation", "first_name", "middle_name", "last_name", "gender", "date_of_birth", "user_id",
+				"image", "cell_number", "personal_email", "marital_status", "blood_group", "pan_number",
+				"uan_number", "esic_ip_number", "aadhaar_number", "aadhaar_last_4", "nps_pran",
+				"differently_abled", "is_virtual_employee",
+			]
+				.filter((f) => meta.fields.some((d) => d.fieldname === f))
+				.forEach((f) => frm.set_df_property(f, "read_only", 1));
+			if (maker && frm.doc.status !== "Left") {
+				frm.add_custom_button(__("Close Virtual Record"), () =>
+					frappe.confirm(__("Close this virtual record? The person keeps their real employment."), () =>
+						frappe
+							.call({
+								method: "indian_hrms_compliance.hr.virtual_employee.close_virtual_record",
+								args: { employee: frm.doc.name },
+								freeze: true,
+							})
+							.then(() => frm.reload_doc())
+					)
+				);
+			}
+			return;
+		}
+		if (!maker || frm.doc.is_virtual_employee || frm.doc.status !== "Active") return;
+		frm.add_custom_button(
+			__("Virtual Record"),
+			() => {
+				const d = new frappe.ui.Dialog({
+					title: __("Virtual record of {0} in another company", [frm.doc.employee_name]),
+					fields: [
+						{
+							fieldtype: "HTML",
+							options: `<p class="text-muted small">${__(
+								"For a person who manages or approves in another company of the group without being paid there. Name, user, IDs and photo come from this record."
+							)}</p>`,
+						},
+						{
+							fieldname: "company",
+							fieldtype: "Link",
+							options: "Company",
+							label: __("Company"),
+							reqd: 1,
+							get_query: () => ({ filters: { name: ["!=", frm.doc.company] } }),
+						},
+						{ fieldname: "designation", fieldtype: "Link", options: "Designation", label: __("Designation"), reqd: 1 },
+						{
+							fieldname: "department",
+							fieldtype: "Link",
+							options: "Department",
+							label: __("Department"),
+							get_query: () => ({ filters: { company: d.get_value("company") } }),
+						},
+						{ fieldname: "branch", fieldtype: "Link", options: "Branch", label: __("Branch") },
+						{
+							fieldname: "reports_to",
+							fieldtype: "Link",
+							options: "Employee",
+							label: __("Reports To"),
+							get_query: () => ({ filters: { company: d.get_value("company"), status: "Active" } }),
+						},
+						{
+							fieldname: "date_of_joining",
+							fieldtype: "Date",
+							label: __("From"),
+							default: frappe.datetime.get_today(),
+							reqd: 1,
+						},
+					],
+					primary_action_label: __("Create"),
+					primary_action(values) {
+						frappe
+							.call({
+								method: "indian_hrms_compliance.hr.virtual_employee.create_virtual_record",
+								args: { employee: frm.doc.name, ...values },
+								freeze: true,
+							})
+							.then((r) => {
+								d.hide();
+								if (r.message) frappe.set_route("Form", "Employee", r.message);
+							});
+					},
+				});
+				d.show();
+			},
+			__("Create")
+		);
+	},
 	refresh: function (frm) {
 		if (!frm.is_new() && frm.doc.relieving_date && frappe.model.can_create("Full and Final Statement")) {
 			frm.add_custom_button(__("Full and Final Statement"), () =>
@@ -34,8 +135,14 @@ frappe.ui.form.on("Employee", {
 				__("Create")
 			);
 		}
+		frm.trigger("virtual_record_actions");
 		// One place to start (or reopen) the exit: resignation, termination, retirement.
-		if (!frm.is_new() && frm.doc.status === "Active" && frappe.model.can_create("Exit Request")) {
+		if (
+			!frm.is_new() &&
+			frm.doc.status === "Active" &&
+			!frm.doc.is_virtual_employee &&
+			frappe.model.can_create("Exit Request")
+		) {
 			frm.add_custom_button(
 				__("Exit Request"),
 				() =>

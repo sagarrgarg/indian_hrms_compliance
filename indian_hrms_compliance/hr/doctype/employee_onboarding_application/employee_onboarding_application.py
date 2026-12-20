@@ -152,6 +152,7 @@ class EmployeeOnboardingApplication(Document):
 		self._validate_candidate_submission()
 		validate_family_members(self)
 		self._validate_dob()
+		self._validate_earlier_pay()
 		self._validate_required_documents()
 		self._validate_status_transitions()
 
@@ -195,6 +196,19 @@ class EmployeeOnboardingApplication(Document):
 		self.consent_text_version = (
 			frappe.db.get_single_value("HR Settings", "employee_consent_text_version") or "1.0"
 		)
+
+	def _validate_earlier_pay(self):
+		"""Salary from an earlier employer this tax year: the candidate gives the salary,
+		HR adds the tax that employer deducted. With no earlier salary nothing is kept."""
+		if self.earlier_pay_this_year != "Yes":
+			self.earlier_taxable_earnings = 0
+			self.earlier_tax_deducted = 0
+			self.earlier_pay_checked = 0
+			return
+		if flt(self.earlier_taxable_earnings) < 0 or flt(self.earlier_tax_deducted) < 0:
+			frappe.throw(_("The earlier salary and the tax deducted cannot be below zero."))
+		if flt(self.earlier_tax_deducted) > flt(self.earlier_taxable_earnings):
+			frappe.throw(_("The tax deducted by the earlier employer cannot be more than the salary paid there."))
 
 	def _validate_candidate_submission(self):
 		"""The details the web form asks for and a photo are needed when the form
@@ -1308,7 +1322,38 @@ def setup_checks(doc) -> list[dict]:
 			_("Set the salary structure and the base amount."),
 		),
 		row(_("Leave policy"), doc.leave_policy, _("Set the leave policy.")),
+		earlier_pay_check(doc, row),
 	]
+
+
+def tax_year_start(day):
+	"""1 April of the Indian tax year the day falls in."""
+	day = getdate(day)
+	return getdate(f"{day.year if day.month >= 4 else day.year - 1}-04-01")
+
+
+def earlier_pay_check(doc, row):
+	"""Salary from an earlier employer since 1 April counts towards this year's tax, so it
+	is asked of everyone joining after 1 April: the candidate answers on the form, HR
+	enters the tax deducted and ticks that it was checked."""
+	label = _("Earlier salary this tax year")
+	if doc.date_of_joining and getdate(doc.date_of_joining) == tax_year_start(doc.date_of_joining):
+		return row(label, True, "")
+	if doc.earlier_pay_this_year == "No":
+		return row(label, True, "")
+	if doc.earlier_pay_this_year == "Yes":
+		if flt(doc.earlier_taxable_earnings) <= 0:
+			return row(label, False, _("Enter the salary the earlier employer paid since 1 April."))
+		return row(
+			label,
+			doc.earlier_pay_checked,
+			_("Enter the tax the earlier employer deducted (0 if none) and tick Earlier pay checked."),
+		)
+	return row(
+		label,
+		False,
+		_("Answer 'Salary from another employer since 1 April?' on the first tab (ask the candidate)."),
+	)
 
 
 @frappe.whitelist()
@@ -1375,6 +1420,11 @@ def create_employee(name: str) -> dict:
 		"base": doc.base,
 		"income_tax_slab": doc.income_tax_slab,
 		"payroll_effective_date": doc.date_of_joining,
+		# this tax year's salary and tax from the earlier employer, as opening figures
+		"taxable_earnings_till_date": flt(doc.earlier_taxable_earnings)
+		if doc.earlier_pay_this_year == "Yes"
+		else 0,
+		"tax_deducted_till_date": flt(doc.earlier_tax_deducted) if doc.earlier_pay_this_year == "Yes" else 0,
 		"leave_policy": doc.leave_policy,
 		"leave_period": doc.leave_period,
 		# On probation the confirmation is due after the months HR set; with no

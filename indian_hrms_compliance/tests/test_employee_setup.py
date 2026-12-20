@@ -21,6 +21,8 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_months, getdate
 
+from indian_hrms_compliance.tests.pay_fixture import active_structure
+
 
 def _first(doctype, filters=None):
 	return frappe.db.get_value(doctype, filters or {}, "name")
@@ -66,6 +68,9 @@ class TestNewEmployeeSetup(FrappeTestCase):
 		# or create minimal ones so the tests run on an empty test site too.
 		cls.leave_policy = _first("Leave Policy", {"docstatus": 1}) or _make_leave_policy()
 		cls.shift = _first("Shift Type") or _make_shift()
+		# every employee is paid through an active structure (hr/pay_assignment.py)
+		cls.structure = active_structure(cls.company)
+		frappe.db.commit()
 
 	def tearDown(self):
 		frappe.db.rollback()
@@ -82,6 +87,8 @@ class TestNewEmployeeSetup(FrappeTestCase):
 			date_of_birth="1995-05-05",
 			date_of_joining="2026-01-01",
 			pan_number="ABCPK1234K",
+			salary_structure=self.structure,
+			base=25000,
 			create_user=0,
 			send_welcome_email=0,
 			create_user_permission=0,
@@ -216,7 +223,7 @@ class TestNewEmployeeSetup(FrappeTestCase):
 
 	def test_salary_structure_of_another_branch_is_rejected(self):
 		# Only the structure's Applicable Branches rows are read by the check.
-		structure = "NES Branch-Locked Structure"
+		structure = self.structure
 		other = "NES Other Branch"
 		if not frappe.db.exists("Branch", other):
 			frappe.get_doc({"doctype": "Branch", "branch": other}).insert(ignore_permissions=True)

@@ -104,6 +104,10 @@ def resolve_employee_approver(value):
 	return value
 
 
+def _has_virtual_link() -> bool:
+	return frappe.get_meta("Employee").has_field("virtual_of")
+
+
 def employee_has_virtual_field() -> bool:
 	"""Whether the self-healing is_virtual_employee Custom Field exists yet (may be
 	absent on a fresh/drifted site until after_migrate syncs it)."""
@@ -357,8 +361,11 @@ def validate_person_data_consistency(doc, method=None):
 	others = frappe.get_all(
 		"Employee",
 		filters={"user_id": doc.user_id, "name": ("!=", doc.name or "")},
-		fields=["name", *PERSON_LEVEL_FIELDS],
+		fields=["name", *PERSON_LEVEL_FIELDS, *(["virtual_of"] if _has_virtual_link() else [])],
 	)
+	# a virtual record copies this record's person after the save (hr/virtual_employee.py),
+	# and a virtual record itself was just given its real employee's details
+	others = [o for o in others if o.get("virtual_of") != doc.name and doc.get("virtual_of") != o.name]
 	if not others:
 		return
 
@@ -829,7 +836,7 @@ def auto_assign_leave_policy_on_activation(doc, method=None):
 	if an overlapping assignment exists) and never blocks the Employee
 	save — failures are logged, not raised.
 	"""
-	if doc.status != "Active":
+	if doc.status != "Active" or doc.get("is_virtual_employee"):
 		return
 	# New employee setup assigns the Leave Policy HR explicitly chose,
 	# so don't also fire the company-default auto-assignment underneath it.
@@ -914,7 +921,7 @@ def enroll_in_active_policies_on_activation(doc, method=None):
 	active policy the new employee is in scope for — closes the gap where joiners
 	added after a policy was published would otherwise never get an ack. Never
 	blocks the Employee save."""
-	if doc.status != "Active":
+	if doc.status != "Active" or doc.get("is_virtual_employee"):
 		return
 	# During new employee setup, HR curates exactly which policies the new joiner
 	# acknowledges, so the setup enrols that subset itself — don't blanket-enrol here.

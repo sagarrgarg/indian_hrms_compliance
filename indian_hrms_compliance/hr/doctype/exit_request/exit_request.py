@@ -48,6 +48,17 @@ class ExitRequest(Document):
 		if before and before.status in CLOSED_STATUSES and not self.flags.status_transition:
 			frappe.throw(_("A {0} exit request cannot be changed.").format(_(before.status)))
 
+		if (
+			self.is_new()
+			and frappe.get_meta("Employee").has_field("is_virtual_employee")
+			and frappe.db.get_value("Employee", self.employee, "is_virtual_employee")
+		):
+			frappe.throw(
+				_(
+					"{0} is a virtual record. It closes with its real employee, or an HR Manager closes it "
+					"with 'Close Virtual Record'."
+				).format(self.employee)
+			)
 		self.validate_editor(before)
 		self.guard_status(before)
 		if self.status in CLOSED_STATUSES:

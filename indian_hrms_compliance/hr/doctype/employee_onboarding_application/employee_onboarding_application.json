@@ -64,6 +64,10 @@
   "prior_employment",
   "is_fresher",
   "documents",
+  "earlier_pay_section",
+  "earlier_pay_this_year",
+  "earlier_taxable_earnings",
+  "earlier_pay_proof",
   "consent_section",
   "dpdp_consent",
   "consent_in_person",
@@ -119,6 +123,8 @@
   "salary_structure",
   "base",
   "income_tax_slab",
+  "earlier_tax_deducted",
+  "earlier_pay_checked",
   "col_setup_pay",
   "leave_policy",
   "leave_period",
@@ -468,6 +474,33 @@
    "description": "Mandatory-document enforcement happens in the controller (_validate_required_documents) so HR invite Drafts can exist without uploads."
   },
   {
+   "fieldname": "earlier_pay_section",
+   "fieldtype": "Section Break",
+   "label": "Earlier Job This Tax Year",
+   "description": "Salary from another employer between 1 April and the joining date counts towards this year's income tax."
+  },
+  {
+   "fieldname": "earlier_pay_this_year",
+   "fieldtype": "Select",
+   "label": "Salary from another employer since 1 April?",
+   "options": "\nYes\nNo",
+   "description": "Between 1 April of this tax year and your joining date."
+  },
+  {
+   "fieldname": "earlier_taxable_earnings",
+   "fieldtype": "Currency",
+   "label": "Total salary there since 1 April",
+   "depends_on": "eval:doc.earlier_pay_this_year=='Yes'",
+   "options": "INR",
+   "description": "Gross salary from 1 April up to your last day there, as on your payslips or Form 12B."
+  },
+  {
+   "fieldname": "earlier_pay_proof",
+   "fieldtype": "Attach",
+   "label": "Proof (Form 12B, Form 16 or last payslip)",
+   "depends_on": "eval:doc.earlier_pay_this_year=='Yes'"
+  },
+  {
    "fieldname": "consent_section",
    "fieldtype": "Section Break",
    "label": "Consent (DPDP Act, 2023)"
@@ -812,6 +845,22 @@
    "description": "Leave blank to use the latest slab of the company."
   },
   {
+   "fieldname": "earlier_tax_deducted",
+   "fieldtype": "Currency",
+   "label": "Tax deducted by the earlier employer",
+   "options": "INR",
+   "depends_on": "eval:doc.earlier_pay_this_year=='Yes'",
+   "description": "HR only. TDS the earlier employer deducted this tax year (Form 12B, Form 16 or payslips). Not shown to the candidate."
+  },
+  {
+   "fieldname": "earlier_pay_checked",
+   "fieldtype": "Check",
+   "label": "Earlier pay checked",
+   "default": "0",
+   "depends_on": "eval:doc.earlier_pay_this_year=='Yes'",
+   "description": "Tick after checking the salary and the tax against the proof. Both go to the salary structure assignment as this year's opening figures."
+  },
+  {
    "fieldname": "col_setup_pay",
    "fieldtype": "Column Break"
   },
@@ -858,7 +907,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-20 10:00:00.000000",
+ "modified": "2026-12-20 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Employee Onboarding Application",

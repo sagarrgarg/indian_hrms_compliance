@@ -8,10 +8,13 @@ setup_new_employee(data) creates, in one go:
   1. Employee (Active) with statutory IDs, reporting manager and approvers.
   2. An enabled User login + Company-scoped User Permission (native
      create_user_permission flag adds Company + Employee permissions).
-  3. Salary Structure Assignment (submitted) with the applicable Income Tax Slab.
+  3. Salary Structure Assignment (submitted) with the applicable Income Tax Slab and
+     this tax year's opening figures from an earlier employer.
   4. Leave Policy auto-assignment fires via the Employee activation hook.
 
-Employee + User creation is atomic; salary is best-effort (logged, not fatal).
+Employee, User and the salary assignment are made together or not at all: an employee
+is never left without pay worked out (hr/pay_assignment.py). Shift, leave policy and
+policy acknowledgements are best-effort (logged, not fatal).
 Run from the Employee Setup tab of an Employee Onboarding Application
 (create_employee there), so every new employee comes through an application.
 """
@@ -42,6 +45,12 @@ def setup_new_employee(data):
 	# here too so HR gets the message before anything is created.
 	if not d.branch:
 		frappe.throw(_("Branch is required."))
+	# every employee but a virtual record is paid through an active salary structure
+	if not d.salary_structure or flt(d.base) <= 0:
+		frappe.throw(_("A salary structure and a base amount are required."))
+	from indian_hrms_compliance.hr.pay_assignment import check_structure_usable
+
+	check_structure_usable(d.salary_structure)
 	if d.salary_structure:
 		from indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure import (
 			structure_allowed_for_branch,
@@ -87,6 +96,8 @@ def setup_new_employee(data):
 				log.append(
 					_("⚠ Welcome email could not be sent (check the sender Email Account / site encryption key).")
 				)
+		ssa = _assign_salary(d, emp)
+		log.append(_("Salary Structure Assignment {0} submitted.").format(ssa))
 	except Exception:
 		try:
 			frappe.db.rollback(save_point=sp_core)
@@ -96,21 +107,6 @@ def setup_new_employee(data):
 		raise
 	finally:
 		frappe.flags.in_new_employee_setup = False
-
-	# --- Best-effort: Salary Structure Assignment ---
-	if d.salary_structure:
-		sp_sal = "nes_salary"
-		frappe.db.savepoint(sp_sal)
-		try:
-			ssa = _assign_salary(d, emp)
-			log.append(_("Salary Structure Assignment {0} submitted.").format(ssa))
-		except Exception:
-			try:
-				frappe.db.rollback(save_point=sp_sal)
-			except Exception:
-				pass
-			frappe.log_error(title="Employee Setup: salary failed", message=frappe.get_traceback())
-			log.append(_("⚠ Salary Structure Assignment failed — assign it manually (see Error Log)."))
 
 	# --- Best-effort: Shift Assignment (shift is assignment-based, not a field) ---
 	if d.default_shift:
@@ -312,6 +308,9 @@ def _assign_salary(d, emp):
 	if d.base:
 		ssa.base = flt(d.base)
 	ssa.income_tax_slab = d.income_tax_slab or _default_income_tax_slab(d.company, from_date)
+	# salary and tax from an earlier employer since 1 April, so this year's tax is right
+	ssa.taxable_earnings_till_date = flt(d.taxable_earnings_till_date)
+	ssa.tax_deducted_till_date = flt(d.tax_deducted_till_date)
 	ssa.insert()
 	ssa.submit()
 	return ssa.name

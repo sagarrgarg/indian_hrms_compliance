@@ -1070,10 +1070,26 @@ def get_custom_fields():
 				),
 			},
 			{
+				# The real employment this virtual record stands for. Set when HR makes the
+				# record from that employee (hr/virtual_employee.py) and never changed: the
+				# person's name, user, IDs and photo are copied from it and kept in step.
+				"fieldname": "virtual_of",
+				"label": _("Virtual Record Of"),
+				"fieldtype": "Link",
+				"options": "Employee",
+				"insert_after": "is_virtual_employee",
+				"read_only": 1,
+				"depends_on": "eval:doc.is_virtual_employee",
+				"description": _(
+					"The employee this record stands for. Name, user, IDs and photo come from there "
+					"and cannot be changed here."
+				),
+			},
+			{
 				"fieldname": "labour_code_uan_section_break",
 				"fieldtype": "Section Break",
 				"label": _("UAN Aadhaar Seeding (SS Code §142)"),
-				"insert_after": "is_virtual_employee",
+				"insert_after": "virtual_of",
 				"collapsible": 1,
 			},
 			{

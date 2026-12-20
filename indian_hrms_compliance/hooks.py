@@ -147,6 +147,8 @@ after_migrate = [
 	"indian_hrms_compliance.setup.seed_governance_profile",
 	"indian_hrms_compliance.setup.seed_backdated_attendance_role",
 	"indian_hrms_compliance.setup.seed_hiring_roles",
+	# old virtual records get their link to the real employee (needs sync_custom_fields first)
+	"indian_hrms_compliance.hr.virtual_employee.link_virtual_records",
 	"indian_hrms_compliance.setup.apply_property_setters",
 	"indian_hrms_compliance.compat.hide_half_day_holidays",
 	"indian_hrms_compliance.compat.prune_missing_workspace_links",
@@ -319,6 +321,8 @@ doc_events = {
 		# a new employee comes only from Create Employee on an onboarding application
 		"before_insert": "indian_hrms_compliance.hr.joiner_gate.guard_employee_insert",
 		"validate": [
+			# a virtual record is its real employee's person: identity copied, link fixed
+			"indian_hrms_compliance.hr.virtual_employee.keep_virtual_identity",
 			"indian_hrms_compliance.overrides.employee_master.validate_onboarding_process",
 			"indian_hrms_compliance.overrides.employee_master.validate_statutory_id_formats",
 			"indian_hrms_compliance.overrides.employee_master.validate_unique_statutory_person",
@@ -344,6 +348,7 @@ doc_events = {
 			"indian_hrms_compliance.hr.self_photo.reset_on_image_change",
 		],
 		"on_update": [
+			"indian_hrms_compliance.hr.virtual_employee.follow_original",
 			"indian_hrms_compliance.overrides.employee_master.update_approver_role",
 			"indian_hrms_compliance.overrides.employee_master.auto_assign_leave_policy_on_activation",
 			"indian_hrms_compliance.overrides.employee_master.enroll_in_active_policies_on_activation",
@@ -459,10 +464,13 @@ doc_events = {
 	},
 	"Salary Structure": {
 		"validate": "indian_hrms_compliance.overrides.salary_structure_validator.validate_salary_structure",
+		# stays active while active employees are paid on it (hr/pay_assignment.py)
+		"before_update_after_submit": "indian_hrms_compliance.hr.pay_assignment.guard_structure_deactivation",
 	},
 	"Salary Structure Assignment": {
 		"validate": [
 			"indian_hrms_compliance.overrides.employee_master.block_salary_for_virtual_employee",
+			"indian_hrms_compliance.hr.pay_assignment.refuse_inactive_structure",
 			"indian_hrms_compliance.overrides.salary_structure_validator.validate_salary_structure_assignment",
 		],
 	},

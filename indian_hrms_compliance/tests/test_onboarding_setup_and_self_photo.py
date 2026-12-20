@@ -35,6 +35,7 @@ from indian_hrms_compliance.hr.doctype.employee_profile_change_request import (
 	employee_profile_change_request as pcr,
 )
 from indian_hrms_compliance.hr.phone_punch import PhonePunchError, guard_checkin
+from indian_hrms_compliance.tests.pay_fixture import active_structure
 from indian_hrms_compliance.tests.utils import HRMSTestSuite
 
 BRANCH = "ZZ OB Branch"
@@ -90,6 +91,7 @@ class TestOnboardingSetupAndSelfPhoto(HRMSTestSuite):
 		# System Manager has no Employee rights of its own: the create right comes
 		# from an HR role, the gate lets only a System Manager use it directly
 		frappe.get_doc("User", SM_USER).add_roles("System Manager", "HR Manager")
+		cls.structure = active_structure(cls.company)
 		cls.manager = cls.employee("ZZ OB Manager")
 		cls.photo_emp = cls.employee("ZZ OB Photo", user_id=PHOTO_USER)
 		cls.other_emp = cls.employee("ZZ OB Other", user_id=OTHER_USER)
@@ -175,7 +177,8 @@ class TestOnboardingSetupAndSelfPhoto(HRMSTestSuite):
 				"date_of_joining": "2026-12-01",
 				"reports_to": self.manager,
 				"shift_type": SHIFT,
-				"salary_structure": "ZZ OB Structure",
+				"salary_structure": self.structure,
+				"earlier_pay_this_year": "No",
 				"base": 25000,
 				"leave_policy": self.leave_policy,
 				"create_user": 0,
