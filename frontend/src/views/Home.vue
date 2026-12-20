@@ -55,6 +55,7 @@ import GrievanceIcon from "@/components/icons/GrievanceIcon.vue"
 import POSHIcon from "@/components/icons/POSHIcon.vue"
 import ApprovalsIcon from "@/components/icons/ApprovalsIcon.vue"
 import CockpitIcon from "@/components/icons/CockpitIcon.vue"
+import TeamIcon from "@/components/icons/TeamIcon.vue"
 import { canViewCockpit } from "@/data/cockpit"
 
 const __ = inject("$translate")
@@ -92,6 +93,12 @@ const allLinks = [
 		title: __("Approvals"),
 		route: "ApprovalsInbox",
 		color: "amber",
+	},
+	{
+		icon: markRaw(TeamIcon),
+		title: __("My Team"),
+		route: "MyTeam",
+		color: "emerald",
 	},
 	{
 		icon: markRaw(AttendanceIcon),

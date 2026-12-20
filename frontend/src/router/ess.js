@@ -37,6 +37,11 @@ const routes = [
 		component: () => import("@/views/MyDepartment.vue"),
 	},
 	{
+		name: "MyTeam",
+		path: "/my-team",
+		component: () => import("@/views/MyTeam.vue"),
+	},
+	{
 		name: "ResignationForm",
 		path: "/exit/resign",
 		component: () => import("@/views/exit/ResignationForm.vue"),

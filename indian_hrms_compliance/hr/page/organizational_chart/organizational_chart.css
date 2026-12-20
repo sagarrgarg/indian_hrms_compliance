@@ -233,11 +233,11 @@
 	padding: 10px 12px 12px;
 	background: var(--card-bg);
 	border: 1px solid var(--border-color);
-	border-radius: 10px;
+	border-radius: 12px;
 	box-shadow: var(--shadow-sm);
 	text-align: left;
 	cursor: pointer;
-	transition: box-shadow 0.15s, border-color 0.15s;
+	transition: box-shadow 0.15s, border-color 0.15s, transform 0.15s;
 }
 .oc-card:hover,
 .oc-card:focus-visible,
@@ -246,6 +246,9 @@
 	border-color: var(--primary, #2490ef);
 	box-shadow: var(--shadow-md);
 	outline: none;
+}
+.oc-card:not(.oc-compact):hover {
+	transform: translateY(-1px);
 }
 .oc-card.selected {
 	border-color: var(--primary, #2490ef);
@@ -289,8 +292,8 @@
 }
 .oc-avatar {
 	flex: none;
-	width: 36px;
-	height: 36px;
+	width: 40px;
+	height: 40px;
 	border-radius: 50%;
 	object-fit: cover;
 	display: inline-flex;
@@ -300,8 +303,8 @@
 	font-weight: 600;
 }
 .oc-compact .oc-avatar {
-	width: 28px;
-	height: 28px;
+	width: 30px;
+	height: 30px;
 	font-size: 11px;
 }
 .oc-initials {
@@ -668,5 +671,232 @@
 	.oc-att-btn,
 	.oc-att-date {
 		display: none;
+	}
+}
+
+/* photos ------------------------------------------------------------------- */
+.oc-ava {
+	flex: none;
+	position: relative;
+	display: inline-flex;
+	border-radius: 50%;
+}
+img.oc-avatar {
+	background: var(--control-bg);
+}
+/* the ring round the photo: the person's day (the same colours as the day's badge) */
+.oc-ring > .oc-avatar {
+	box-shadow: 0 0 0 2px var(--card-bg), 0 0 0 4px var(--oc-ring, var(--gray-400, #c0c6cc));
+}
+.oc-ring-green {
+	--oc-ring: var(--green-500, #30a66d);
+}
+.oc-ring-orange {
+	--oc-ring: var(--orange-500, #f8814f);
+}
+.oc-ring-blue {
+	--oc-ring: var(--blue-500, #2490ef);
+}
+.oc-ring-red {
+	--oc-ring: var(--red-500, #e24c4c);
+}
+.oc-ring-grey {
+	--oc-ring: var(--gray-400, #c0c6cc);
+}
+.oc-compact .oc-ring > .oc-avatar {
+	box-shadow: 0 0 0 1.5px var(--card-bg), 0 0 0 3px var(--oc-ring);
+}
+.oc-ava-lg .oc-avatar {
+	width: 64px;
+	height: 64px;
+	font-size: 20px;
+}
+.oc-ava-lg.oc-ring > .oc-avatar {
+	box-shadow: 0 0 0 3px var(--card-bg), 0 0 0 6px var(--oc-ring);
+}
+
+/* a department as a small coloured tag */
+.oc-tag {
+	display: inline-block;
+	max-width: 100%;
+	margin-top: 4px;
+	padding: 0 7px;
+	border-radius: 6px;
+	font-size: 10.5px;
+	font-weight: 500;
+	line-height: 17px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	background: hsl(var(--oc-hue), 60%, 94%);
+	color: hsl(var(--oc-hue), 45%, 32%);
+}
+[data-theme="dark"] .oc-tag {
+	background: hsl(var(--oc-hue), 25%, 24%);
+	color: hsl(var(--oc-hue), 55%, 82%);
+}
+
+/* a department's people as overlapping faces */
+.oc-faces {
+	display: flex;
+	margin-top: 6px;
+	padding-left: 5px;
+}
+.oc-avatar.oc-face {
+	width: 22px;
+	height: 22px;
+	margin-left: -5px;
+	font-size: 9px;
+	border: 2px solid var(--card-bg);
+	box-sizing: content-box;
+}
+.oc-face-more {
+	background: var(--control-bg);
+	color: var(--text-muted);
+	font-weight: 600;
+}
+
+/* the side panel's person */
+.oc-hero {
+	display: flex;
+	gap: 14px;
+	align-items: center;
+	padding: 2px 28px 6px 4px;
+}
+.oc-hero-name {
+	font-size: var(--text-lg, 16px);
+	font-weight: 600;
+	line-height: 1.25;
+	color: var(--text-color);
+}
+.oc-person-link {
+	display: inline-flex;
+	gap: 6px;
+	align-items: center;
+}
+.oc-person-link .oc-avatar.oc-face,
+.oc-person-chip .oc-avatar.oc-face {
+	margin-left: 0;
+	border: 0;
+	width: 20px;
+	height: 20px;
+}
+.oc-people {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+.oc-person-chip {
+	display: inline-flex;
+	gap: 6px;
+	align-items: center;
+	max-width: 100%;
+	padding: 2px 8px 2px 2px;
+	border: 1px solid var(--border-color);
+	border-radius: 999px;
+	background: var(--card-bg);
+	font-size: var(--text-xs, 11px);
+	cursor: pointer;
+}
+.oc-person-chip:hover,
+.oc-person-chip:focus-visible {
+	border-color: var(--primary, #2490ef);
+	outline: none;
+}
+.oc-person-chip span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.oc-more-note,
+.oc-ring-note {
+	font-size: var(--text-xs, 11px);
+	color: var(--text-muted);
+	align-self: center;
+}
+.oc-ring-note {
+	margin-right: 4px;
+}
+
+/* search results carry the face */
+.oc-result {
+	flex-direction: row;
+	align-items: center;
+	gap: 8px;
+}
+.oc-result > span {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+.oc-avatar.oc-result-face {
+	width: 28px;
+	height: 28px;
+	font-size: 10px;
+}
+
+/* where a focused team sits */
+.oc-crumbs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px 4px;
+	align-items: center;
+}
+.oc-crumb {
+	border: 0;
+	background: transparent;
+	padding: 2px 4px;
+	border-radius: 4px;
+	color: var(--primary, #2490ef);
+	font-size: var(--text-sm, 12px);
+	cursor: pointer;
+}
+button.oc-crumb:hover,
+button.oc-crumb:focus-visible {
+	background: var(--card-bg);
+	outline: none;
+}
+.oc-crumb.current {
+	color: var(--text-color);
+	font-weight: 600;
+	cursor: default;
+}
+.oc-crumb-sep {
+	color: var(--text-muted);
+}
+
+/* found by search: the person, and the managers on the way down to them */
+.oc-card.oc-onpath {
+	border-color: var(--primary, #2490ef);
+	box-shadow: 0 0 0 3px rgba(36, 144, 239, 0.18);
+}
+
+/* a team just opened slides in; the panel too */
+.oc-children.oc-opening > .oc-branch {
+	animation: oc-grow 0.2s ease-out;
+}
+@keyframes oc-grow {
+	from {
+		opacity: 0;
+		transform: translateY(-6px);
+	}
+}
+.oc-panel:not(.hidden) {
+	animation: oc-slide 0.18s ease-out;
+}
+@keyframes oc-slide {
+	from {
+		opacity: 0;
+		transform: translateX(12px);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.oc-children.oc-opening > .oc-branch,
+	.oc-panel:not(.hidden),
+	.oc-card.oc-found {
+		animation: none;
+	}
+	.oc-card:not(.oc-compact):hover {
+		transform: none;
 	}
 }

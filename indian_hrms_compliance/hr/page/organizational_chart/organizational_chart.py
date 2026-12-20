@@ -14,6 +14,7 @@ from indian_hrms_compliance.hr.doctype.job_requisition.job_requisition import (
 	own_employees,
 	team_of,
 )
+from indian_hrms_compliance.hr.people_photos import circle, may_see, photo_urls
 from indian_hrms_compliance.hr.untracked import untracked
 
 # requisitions shown on the chart as seats: asked for and not yet given up
@@ -50,12 +51,22 @@ def get_org_chart(company: str | None = None) -> dict:
 			"reports_to",
 			"image",
 			"relieving_date",
+			"cell_number",
+			"company_email",
+			"date_of_joining",
 		],
 		order_by="employee_name",
 	)
+	# photos and contact details only of the people the user may see (people_photos.circle)
+	allowed = circle(user)
+	photos = photo_urls({p.id: p.image for p in people}, allowed)
 	for person in people:
 		if not hiring or not person.relieving_date or str(person.relieving_date) < today():
 			person.relieving_date = None
+		person.photo = photos.get(person.id)
+		del person["image"]
+		if not may_see(person.id, allowed):
+			person.cell_number = person.company_email = person.date_of_joining = None
 
 	departments = frappe.get_all(
 		"Department",
@@ -388,3 +399,121 @@ def get_person_days(employee: str, days: int = 14) -> list:
 	rows = [{"date": d, **state} for d, state in sorted(past.items())]
 	rows.append({"date": str(end), **_today(people, end)[employee]})
 	return rows
+
+
+# ------------------------------------------------------------------------- my team (app)
+HERE = {"in", "out", "present", "half"}
+AWAY = {"leave", "off", "none", "untracked"}
+
+
+@frappe.whitelist(methods=["GET"])
+def get_my_team(employee: str | None = None) -> dict:
+	"""The app's My Team screen, around one person: the managers above them, the people who share
+	their manager, and the people who report to them, with photos (people_photos.circle).
+
+	Anyone opens their own place and the place of anyone below them; HR opens anyone's. Today's
+	attendance shows as on the chart: HR sees everyone's, anyone else their own team's.
+	"""
+	from indian_hrms_compliance.api import get_current_employee
+
+	user = frappe.session.user
+	me = get_current_employee()
+	center = employee or me
+	hr = is_hr(user)
+
+	rows = frappe.get_all(
+		"Employee",
+		filters={"status": "Active"},
+		fields=[
+			"name",
+			"employee_name",
+			"designation",
+			"department",
+			"branch",
+			"company",
+			"reports_to",
+			"image",
+			"cell_number",
+			"company_email",
+			"date_of_joining",
+		],
+		order_by="employee_name",
+	)
+	people = {row.name: row for row in rows}
+	kids = {}
+	for row in rows:
+		if row.reports_to in people:
+			kids.setdefault(row.reports_to, []).append(row.name)
+
+	def below(x) -> list:
+		out, seen, todo = [], {x}, list(kids.get(x, []))
+		while todo:
+			k = todo.pop()
+			if k not in seen:
+				seen.add(k)
+				out.append(k)
+				todo.extend(kids.get(k, []))
+		return out
+
+	# the places I may open: mine and everyone's below me, on the same tree as drawn here
+	openable = None if hr else {me, *below(me)}
+	if openable is not None and center not in openable:
+		frappe.throw(frappe._("You can open only your own team."), frappe.PermissionError)
+	if center not in people:
+		frappe.throw(frappe._("This person is not working here now."), frappe.DoesNotExistError)
+
+	chain, seen, up = [], {center}, people[center].reports_to
+	while up in people and up not in seen:
+		seen.add(up)
+		chain.insert(0, up)
+		up = people[up].reports_to
+	boss = people[center].reports_to if people[center].reports_to in people else None
+	peers = [x for x in kids.get(boss, []) if x != center] if boss else []
+	reports = sorted(kids.get(center, []), key=lambda x: (-len(below(x)), people[x].employee_name or ""))
+	team = below(center)
+	shown = [*chain, center, *peers, *reports]
+
+	# today, for those whose day the user may see
+	day = getdate(today())
+	wanted = set(shown) | set(team)
+	states = _today([p for p in _attendance_people(None, user) if p.name in wanted], day)
+
+	def here(ids):
+		if not ids or any(x not in states for x in ids):
+			return None
+		expected = [x for x in ids if states[x].get("s") not in AWAY]
+		return [sum(1 for x in expected if states[x].get("s") in HERE), len(expected)] if expected else None
+
+	allowed = circle(user)
+	photos = photo_urls({x: people[x].image for x in shown}, allowed)
+	departments = dict(frappe.get_all("Department", fields=["name", "department_name"], as_list=True))
+
+	def card(x):
+		p = people[x]
+		contact = None
+		if may_see(x, allowed):
+			contact = {"mobile": p.cell_number, "email": p.company_email, "joined": p.date_of_joining}
+		return {
+			"id": x,
+			"name": p.employee_name,
+			"designation": p.designation,
+			"department": departments.get(p.department) or p.department,
+			"branch": p.branch,
+			"company": p.company,
+			"photo": photos.get(x),
+			"direct": len(kids.get(x, [])),
+			"team": len(below(x)),
+			"day": states.get(x),
+			"here": here(below(x)),
+			"contact": contact,
+			"open": x != center and bool(kids.get(x)) and (openable is None or x in openable),
+		}
+
+	return {
+		"me": me,
+		"date": str(day),
+		"center": card(center),
+		"chain": [card(x) for x in chain],
+		"peers": [card(x) for x in peers],
+		"reports": [card(x) for x in reports],
+	}

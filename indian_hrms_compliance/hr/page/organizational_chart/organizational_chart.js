@@ -50,6 +50,7 @@ class OrgChart {
 		this.att_on = localStorage.getItem("oc_att") !== "0"; // attendance shows unless turned off
 		this.att_date = null; // null: today
 		this.att = null;
+		this.broken = new Set(); // photos that did not load
 		this.make_toolbar();
 		this.make_body();
 		this.load();
@@ -104,7 +105,7 @@ class OrgChart {
 					<span><i class="oc-dot oc-dot-orange"></i>${__("Waiting for approval")}</span>
 					<span><i class="oc-dot oc-dot-red"></i>${__("Leaving, sent back or outside plan")}</span>
 					<span><i class="oc-seat-mini"></i>${__("Open seat")}</span>
-					<span class="oc-att-legend"><span class="oc-badge oc-badge-green">${__("In")}</span><span class="oc-badge oc-badge-orange">${__("Late")}</span><span class="oc-badge oc-badge-blue">${__("Leave")}</span><span class="oc-badge oc-badge-red">${__("Not in, absent, no shift")}</span><span class="oc-badge oc-badge-grey">${__("Off or left")}</span></span>
+					<span class="oc-att-legend"><span class="oc-ring-note">${__("Ring round the photo: today's attendance")}</span><span class="oc-badge oc-badge-green">${__("In")}</span><span class="oc-badge oc-badge-orange">${__("Late")}</span><span class="oc-badge oc-badge-blue">${__("Leave")}</span><span class="oc-badge oc-badge-red">${__("Not in, absent, no shift")}</span><span class="oc-badge oc-badge-grey">${__("Off or left")}</span></span>
 				</div>
 				<aside class="oc-panel hidden" aria-live="polite"></aside>
 			</div>`).appendTo(this.page.main);
@@ -119,15 +120,21 @@ class OrgChart {
 		this.$root.on("click", ".oc-toggle", (e) => {
 			e.stopPropagation();
 			const key = $(e.currentTarget).attr("data-key");
-			this.collapsed.has(key) ? this.collapsed.delete(key) : this.collapsed.add(key);
-			this.render();
+			const opening = this.collapsed.has(key);
+			opening ? this.collapsed.delete(key) : this.collapsed.add(key);
+			this.render(opening ? key : null);
 		});
 		this.$root.on("click", ".oc-more", (e) => {
 			e.stopPropagation();
-			this.leaves_shown.add($(e.currentTarget).attr("data-key"));
-			this.render();
+			const key = $(e.currentTarget).attr("data-key");
+			this.leaves_shown.add(key);
+			this.render(key);
 		});
-		this.$canvas.on("click", ".oc-card", (e) => this.open_panel($(e.currentTarget).attr("data-key")));
+		this.$canvas.on("click", ".oc-card", (e) => {
+			// the team's toggle sits on the card: it opens the team, not the panel
+			if ($(e.target).closest(".oc-toggle").length) return;
+			this.open_panel($(e.currentTarget).attr("data-key"));
+		});
 		this.$canvas.on("keydown", ".oc-card, .oc-seat", (e) => {
 			if (e.key !== "Enter" && e.key !== " ") return;
 			e.preventDefault();
@@ -142,6 +149,8 @@ class OrgChart {
 		this.$panel.on("click", "[data-focus]", (e) => {
 			this.focus = $(e.currentTarget).attr("data-focus");
 			this.collapsed.delete(this.focus);
+			// on a phone the panel covers the chart: get it out of the way of the team asked for
+			if (window.matchMedia("(max-width: 768px)").matches) this.close_panel();
 			this.render();
 		});
 		this.$panel.on("click", "[data-goto]", (e) => this.show_node($(e.currentTarget).attr("data-goto")));
@@ -150,9 +159,30 @@ class OrgChart {
 			this.att_date = value && value !== frappe.datetime.get_today() ? value : null;
 			this.reload_attendance();
 		});
-		this.$focus.on("click", ".oc-unfocus", () => {
-			this.focus = null;
+		this.$focus.on("click", ".oc-crumb[data-crumb]", (e) => {
+			this.focus = $(e.currentTarget).attr("data-crumb") || null;
+			if (this.focus) this.collapsed.delete(this.focus);
 			this.render();
+			this.center();
+		});
+		// a photo that does not load turns into the person's initials
+		this.$root[0].addEventListener(
+			"error",
+			(e) => {
+				const img = e.target;
+				if (img.tagName !== "IMG" || !img.classList.contains("oc-avatar")) return;
+				this.broken.add(img.getAttribute("src")); // drawn as initials from now on
+				const span = document.createElement("span");
+				span.className = `${img.className} oc-initials`;
+				span.style.cssText = img.style.cssText;
+				span.setAttribute("aria-hidden", "true");
+				span.textContent = img.dataset.initials || "";
+				img.replaceWith(span);
+			},
+			true,
+		);
+		$(document).on("keydown.oc", (e) => {
+			if (e.key === "Escape" && !this.$panel.hasClass("hidden") && !$(".modal.show").length) this.close_panel();
 		});
 		this.make_search();
 		this.make_pan();
@@ -170,12 +200,22 @@ class OrgChart {
 				const hits = [];
 				this.data.people.forEach((p) => {
 					if (`${p.name} ${p.designation || ""} ${p.id}`.toLowerCase().includes(text)) {
-						hits.push({ key: `p:${p.id}`, label: p.name, sub: p.designation || "" });
+						hits.push({
+							key: `p:${p.id}`,
+							label: p.name,
+							sub: p.designation || "",
+							face: this.face(p.photo, p.name, "oc-result-face"),
+						});
 					}
 				});
 				this.data.departments.forEach((d) => {
 					if ((d.department_name || d.name).toLowerCase().includes(text)) {
-						hits.push({ key: `d:${d.name}`, label: d.department_name || d.name, sub: __("Department") });
+						hits.push({
+							key: `d:${d.name}`,
+							label: d.department_name || d.name,
+							sub: __("Department"),
+							face: `<span class="oc-avatar oc-icon oc-result-face">${frappe.utils.icon("folder-normal", "sm")}</span>`,
+						});
 					}
 				});
 				$results
@@ -183,8 +223,8 @@ class OrgChart {
 						hits
 							.slice(0, 10)
 							.map(
-								(h) => `<button class="oc-result" data-key="${esc(h.key)}">
-									<b>${esc(h.label)}</b><small>${esc(h.sub)}</small></button>`,
+								(h) => `<button class="oc-result" data-key="${esc(h.key)}">${h.face}
+									<span><b>${esc(h.label)}</b><small>${esc(h.sub)}</small></span></button>`,
 							)
 							.join("") || `<div class="oc-result-none">${__("Nothing found")}</div>`,
 					)
@@ -304,7 +344,8 @@ class OrgChart {
 		stage.scrollTop = 0;
 	}
 
-	render() {
+	render(opening = null) {
+		this.opening = opening; // the team just opened, drawn sliding in
 		this.$root.find(".oc-switch-btn").each((_i, b) => {
 			const on = $(b).data("view") === this.view;
 			$(b).toggleClass("active", on).attr("aria-selected", on);
@@ -406,8 +447,10 @@ class OrgChart {
 			id,
 			company: p.company,
 			title: p.name,
-			image: p.image,
-			lines: [p.designation || __("No designation"), p.department ? this.dept_label(p.department) : ""],
+			image: p.photo,
+			ring: day ? day[1] : null,
+			lines: [p.designation || __("No designation")],
+			tag: p.department ? this.dept_label(p.department) : null,
 			badges,
 			team: p.team,
 			children: (this.kids[id] || [])
@@ -461,6 +504,8 @@ class OrgChart {
 			id: name,
 			company: d.company,
 			title: d.department_name || name,
+			head,
+			faces: people,
 			lines: [
 				people.length === 1 ? __("1 person") : __("{0} people", [people.length]),
 				head ? __("Head: {0}", [head.name]) : __("No head set"),
@@ -602,7 +647,7 @@ class OrgChart {
 				leaves.forEach((k) => parts.push(`<div class="oc-branch">${this.render_node(k)}</div>`));
 				seats.forEach((s) => parts.push(`<div class="oc-branch">${this.render_seat(s)}</div>`));
 			}
-			below = `<div class="oc-children">${parts.join("")}</div>`;
+			below = `<div class="oc-children${this.opening === node.key ? " oc-opening" : ""}">${parts.join("")}</div>`;
 		}
 		return `<div class="oc-node">${this.render_card(node, toggle)}${below}</div>`;
 	}
@@ -613,35 +658,66 @@ class OrgChart {
 		return `<div class="oc-stack" style="grid-template-rows: repeat(${rows}, auto)">${items.join("")}</div>`;
 	}
 
+	face(photo, name, cls = "") {
+		// a person's photo, or their initials on a colour of their own; a photo that does not
+		// load turns into the initials (the error listener in make_body)
+		const esc = frappe.utils.escape_html;
+		const initials = esc(frappe.get_abbr(name || "?"));
+		const hue = `--oc-hue:${this.hue(name)}`;
+		if (photo && !this.broken.has(photo)) {
+			return `<img class="oc-avatar ${cls}" src="${esc(photo)}" alt="" loading="lazy" decoding="async" data-initials="${initials}" style="${hue}">`;
+		}
+		return `<span class="oc-avatar oc-initials ${cls}" style="${hue}" aria-hidden="true">${initials}</span>`;
+	}
+
+	faces(people, max = 5) {
+		// a department's people as a row of overlapping faces, those with a photo first
+		if (!people || !people.length) return "";
+		const shown = [...people].sort((a, b) => (b.photo ? 1 : 0) - (a.photo ? 1 : 0)).slice(0, max);
+		const more = people.length - shown.length;
+		return `<div class="oc-faces" aria-hidden="true">${shown.map((p) => this.face(p.photo, p.name, "oc-face")).join("")}${
+			more > 0 ? `<span class="oc-avatar oc-face oc-face-more">+${more}</span>` : ""
+		}</div>`;
+	}
+
+	tag(label) {
+		return label
+			? `<span class="oc-tag" style="--oc-hue:${this.hue(label)}">${frappe.utils.escape_html(label)}</span>`
+			: "";
+	}
+
+	badge_html(badges) {
+		const esc = frappe.utils.escape_html;
+		const html = (badges || []).map(([text, tone]) => `<span class="oc-badge oc-badge-${tone}">${esc(text)}</span>`).join("");
+		return html ? `<div class="oc-badges">${html}</div>` : "";
+	}
+
 	render_card(node, toggle, compact) {
 		const esc = frappe.utils.escape_html;
 		let avatar;
-		if (node.kind === "person" && node.image) {
-			avatar = `<img class="oc-avatar" src="${esc(node.image)}" alt="" loading="lazy">`;
-		} else if (node.kind === "person") {
-			avatar = `<span class="oc-avatar oc-initials" style="--oc-hue:${this.hue(node.title)}">${esc(
-				frappe.get_abbr(node.title),
-			)}</span>`;
+		if (node.kind === "person") {
+			// the ring around the photo: the person's day, when attendance is on
+			const ring = node.ring ? ` oc-ring oc-ring-${node.ring}` : "";
+			avatar = `<span class="oc-ava${ring}">${this.face(node.image, node.title)}</span>`;
+		} else if (node.kind === "dept" && node.head) {
+			avatar = `<span class="oc-ava" title="${esc(__("Head: {0}", [node.head.name]))}">${this.face(node.head.photo, node.head.name)}</span>`;
 		} else {
 			const icon = { company: "organization", dept: "folder-normal" }[node.kind] || "users";
 			avatar = `<span class="oc-avatar oc-icon">${frappe.utils.icon(icon, "sm")}</span>`;
 		}
-		const badges = (node.badges || [])
-			.map(([text, tone]) => `<span class="oc-badge oc-badge-${tone}">${esc(text)}</span>`)
-			.join("");
 		const lines = (node.lines || [])
 			.filter(Boolean)
 			.slice(0, compact ? 1 : 2)
 			.map((line, i) => `<div class="${i ? "oc-meta" : "oc-role"}">${esc(line)}</div>`)
 			.join("");
+		const faces = node.kind === "dept" ? this.faces(node.faces, compact ? 4 : 5) : "";
+		const extra = compact ? faces : this.tag(node.tag) + faces;
 		const classes = ["oc-card", `oc-${node.kind}`];
 		if (compact) classes.push("oc-compact");
 		if (node.tone) classes.push(`oc-tone-${node.tone}`);
 		return `<div class="${classes.join(" ")}" data-key="${esc(node.key)}" tabindex="0" role="button" aria-label="${esc(node.title)}">
 			${avatar}
-			<div class="oc-text"><div class="oc-name">${esc(node.title)}</div>${lines}${
-				badges ? `<div class="oc-badges">${badges}</div>` : ""
-			}</div>
+			<div class="oc-text"><div class="oc-name">${esc(node.title)}</div>${lines}${extra}${this.badge_html(node.badges)}</div>
 			${toggle || ""}
 		</div>`;
 	}
@@ -660,6 +736,15 @@ class OrgChart {
 		</div>`;
 	}
 
+	tenure(date) {
+		const months = Math.max(moment().diff(moment(date), "months"), 0);
+		const years = Math.floor(months / 12);
+		const rest = months % 12;
+		if (!years) return rest === 1 ? __("1 month") : __("{0} months", [rest]);
+		if (!rest) return years === 1 ? __("1 year") : __("{0} years", [years]);
+		return __("{0} yr {1} mo", [years, rest]);
+	}
+
 	hue(text) {
 		let h = 0;
 		for (const ch of text || "") h = (h * 31 + ch.charCodeAt(0)) % 360;
@@ -667,15 +752,51 @@ class OrgChart {
 	}
 
 	render_focus_bar() {
+		// where the focused team sits: the whole chart, then each level down to it
 		if (!this.focus) return this.$focus.addClass("hidden").empty();
-		const id = this.focus.slice(2);
-		const label = this.focus.startsWith("p:") ? (this.people[id] || {}).name : this.dept_label(id);
+		const esc = frappe.utils.escape_html;
+		const crumbs = this.path_to(this.focus).map((key) => [key, this.label_of(key)]);
+		const parts = [`<button class="oc-crumb" data-crumb="">${__("Whole chart")}</button>`].concat(
+			crumbs.map(([key, label], i) =>
+				i === crumbs.length - 1
+					? `<span class="oc-crumb current" aria-current="location">${esc(label)}</span>`
+					: `<button class="oc-crumb" data-crumb="${esc(key)}">${esc(label)}</button>`,
+			),
+		);
 		this.$focus
 			.html(
-				`<span>${__("Showing the team of {0}", [`<b>${frappe.utils.escape_html(label || id)}</b>`])}</span>
-				<button class="btn btn-xs btn-default oc-unfocus">${__("Show the whole chart")}</button>`,
+				`<nav class="oc-crumbs" aria-label="${__("Where this team sits")}">${parts.join(
+					'<span class="oc-crumb-sep" aria-hidden="true">&rsaquo;</span>',
+				)}</nav>`,
 			)
 			.removeClass("hidden");
+	}
+
+	path_to(key) {
+		// the keys from the top of the tree down to this person or department, itself last
+		const out = [];
+		const seen = new Set();
+		if (key.startsWith("p:")) {
+			let p = this.people[key.slice(2)];
+			while (p && !seen.has(p.id)) {
+				seen.add(p.id);
+				out.unshift(`p:${p.id}`);
+				p = p.boss ? this.people[p.boss] : null;
+			}
+		} else if (key.startsWith("d:")) {
+			let d = this.depts[key.slice(2)];
+			while (d && !seen.has(d.name)) {
+				seen.add(d.name);
+				out.unshift(`d:${d.name}`);
+				d = d.parent_department ? this.depts[d.parent_department] : null;
+			}
+		}
+		return out;
+	}
+
+	label_of(key) {
+		const id = key.slice(2);
+		return key.startsWith("p:") ? (this.people[id] || {}).name || id : this.dept_label(id);
 	}
 
 	// ------------------------------------------------------------------- tools
@@ -749,7 +870,18 @@ class OrgChart {
 		if (!$card.length) return;
 		$card[0].scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
 		$card.addClass("oc-found");
-		setTimeout(() => $card.removeClass("oc-found"), 2400);
+		// and the managers above, so the way down to it shows
+		const $path = $(
+			this.path_to(key)
+				.slice(0, -1)
+				.map((k) => this.$canvas.find(`.oc-card[data-key="${CSS.escape(k)}"]`)[0])
+				.filter(Boolean),
+		);
+		$path.addClass("oc-onpath");
+		setTimeout(() => {
+			$card.removeClass("oc-found");
+			$path.removeClass("oc-onpath");
+		}, 2400);
 		this.open_panel(key);
 	}
 
@@ -808,16 +940,38 @@ class OrgChart {
 		}
 		actions.push(`<a class="btn btn-sm btn-default" href="/desk/employee/${encodeURIComponent(id)}">${__("Open profile")}</a>`);
 		const manager = boss
-			? `<a data-goto="p:${esc(boss.id)}">${esc(boss.name)}</a>`
+			? `<a data-goto="p:${esc(boss.id)}" class="oc-person-link">${this.face(boss.photo, boss.name, "oc-face")}${esc(boss.name)}</a>`
 			: `<span class="text-warning">${__("Not set")}</span>`;
+		const node = this.person_node(id);
+		// contact details come only for the people the user may see (people_photos.circle)
+		const contact = [];
+		if (p.cell_number) {
+			contact.push(`<dt>${__("Mobile")}</dt><dd><a href="tel:${esc(p.cell_number.replace(/[^\d+]/g, ""))}">${esc(p.cell_number)}</a></dd>`);
+		}
+		if (p.company_email) {
+			contact.push(`<dt>${__("Email")}</dt><dd><a href="mailto:${esc(p.company_email)}">${esc(p.company_email)}</a></dd>`);
+		}
+		if (p.date_of_joining) {
+			contact.push(
+				`<dt>${__("Joined")}</dt><dd>${frappe.datetime.str_to_user(p.date_of_joining)} <small class="text-muted">(${this.tenure(p.date_of_joining)})</small></dd>`,
+			);
+		}
 		return `
-			<div class="oc-panel-head">${this.render_card(this.person_node(id), "")}</div>
+			<div class="oc-hero">
+				<span class="oc-ava oc-ava-lg${node.ring ? ` oc-ring oc-ring-${node.ring}` : ""}">${this.face(p.photo, p.name)}</span>
+				<div class="oc-text">
+					<div class="oc-hero-name">${esc(p.name)}</div>
+					<div class="oc-role">${esc(p.designation || __("No designation"))}</div>
+					${this.tag(node.tag)}
+					${this.badge_html(node.badges)}
+				</div>
+			</div>
 			<dl class="oc-facts">
 				<dt>${__("Reports to")}</dt><dd>${manager}</dd>
-				<dt>${__("Department")}</dt><dd>${esc(p.department ? this.dept_label(p.department) : "-")}</dd>
 				<dt>${__("Location")}</dt><dd>${esc(p.branch || "-")}</dd>
 				<dt>${__("Company")}</dt><dd>${esc(p.company)}</dd>
 				<dt>${__("Team")}</dt><dd>${__("{0} direct, {1} in all", [direct, p.team])}</dd>
+				${contact.join("")}
 			</dl>
 			${this.att_on ? this.person_days(id) : ""}
 			${this.seat_list(this.seats_by_person[id] || [])}
@@ -889,6 +1043,7 @@ class OrgChart {
 				<dt>${__("Head")}</dt><dd>${head_link}</dd>
 				<dt>${__("Company")}</dt><dd>${esc(d.company)}</dd>
 			</dl>
+			${this.dept_people_list(name)}
 			<h6>${__("Seats by designation")}</h6>
 			<table class="table table-condensed oc-table">
 				<thead><tr><th>${__("Designation")}</th><th>${__("Working")}</th><th>${__("Plan")}</th><th title="${__("Approved, being hired")}">${__("Hiring")}</th><th title="${__("Waiting for approval")}">${__("Asked")}</th></tr></thead>
@@ -896,6 +1051,21 @@ class OrgChart {
 			</table>
 			${this.seat_list(this.seats_by_dept[name] || [])}
 			<div class="oc-actions">${actions.join("")}</div>`;
+	}
+
+	dept_people_list(name) {
+		// the department's people as faces; a click goes to the person on the chart
+		const esc = frappe.utils.escape_html;
+		const people = this.dept_people[name] || [];
+		if (!people.length) return "";
+		const shown = people.slice(0, 24);
+		const more = people.length - shown.length;
+		return `<h6>${__("People")}</h6><div class="oc-people">${shown
+			.map(
+				(p) => `<button class="oc-person-chip" data-goto="p:${esc(p.id)}" title="${esc(p.designation || "")}">
+					${this.face(p.photo, p.name, "oc-face")}<span>${esc(p.name)}</span></button>`,
+			)
+			.join("")}${more > 0 ? `<span class="oc-more-note">${__("and {0} more", [more])}</span>` : ""}</div>`;
 	}
 
 	company_panel(company) {
