@@ -91,6 +91,8 @@ doctype_js["Compliance Return Definition"] = [
 ]
 doctype_js["HRMS Task"] = ["public/js/cadence_schedule.js", "public/js/hrms_task.js"]
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
+# Employee list: HR adds a joiner through an onboarding application (hr/joiner_gate.py)
+doctype_list_js = {"Employee": "public/js/employee_list.js"}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
 
@@ -314,6 +316,8 @@ doc_events = {
 		"on_update": "indian_hrms_compliance.overrides.org_tree.propagate_department_head",
 	},
 	"Employee": {
+		# a new employee comes only from Create Employee on an onboarding application
+		"before_insert": "indian_hrms_compliance.hr.joiner_gate.guard_employee_insert",
 		"validate": [
 			"indian_hrms_compliance.overrides.employee_master.validate_onboarding_process",
 			"indian_hrms_compliance.overrides.employee_master.validate_statutory_id_formats",

@@ -7,8 +7,12 @@ frappe.ui.form.on("Job Offer", {
 		if (frm.doc.__onload && frm.doc.__onload.employee) return;
 		if (frm.doc.status !== "Accepted" || frm.doc.docstatus !== 1) return;
 
+		// Only a System Manager adds an employee directly. HR starts the onboarding
+		// application from the offer: invite link, or filled in with a walk-in.
 		const add_create_button = () =>
-			frm.add_custom_button(__("Create Employee"), () => open_create_employee_dialog(frm), __("Hire"));
+			frappe.model.can_create("Employee")
+				? frm.add_custom_button(__("Create Employee"), () => open_create_employee_dialog(frm), __("Hire"))
+				: frm.add_custom_button(__("Start Onboarding"), () => start_onboarding(frm), __("Hire"));
 
 		// Employees hired before the Job Offer link existed carry only the applicant.
 		if (!frm.doc.job_applicant) return add_create_button();
@@ -25,6 +29,17 @@ frappe.ui.form.on("Job Offer", {
 		});
 	},
 });
+
+// A Draft onboarding application filled from this offer (or the open one).
+function start_onboarding(frm) {
+	frappe
+		.call({
+			method: "indian_hrms_compliance.hr.doctype.employee_onboarding_application.employee_onboarding_application.start_onboarding_from_offer",
+			args: { job_offer: frm.doc.name },
+			freeze: true,
+		})
+		.then((r) => r.message && frappe.set_route("Form", "Employee Onboarding Application", r.message));
+}
 
 function open_create_employee_dialog(frm) {
 	const dialog = new frappe.ui.Dialog({

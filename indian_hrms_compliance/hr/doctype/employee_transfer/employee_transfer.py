@@ -7,6 +7,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import getdate
 
+from indian_hrms_compliance.hr.joiner_gate import approved_path
 from indian_hrms_compliance.hr.utils import update_employee_work_history
 
 
@@ -35,7 +36,9 @@ class EmployeeTransfer(Document):
 			if employee.user_id and not self.validate_user_in_details():
 				new_employee.user_id = employee.user_id
 				employee.db_set("user_id", "")
-			new_employee.insert()
+			# the same person moving company, not a joiner (hr/joiner_gate.py)
+			with approved_path():
+				new_employee.insert()
 			self.db_set("new_employee_id", new_employee.name)
 			# relieve the old employee
 			employee.db_set("relieving_date", self.transfer_date)

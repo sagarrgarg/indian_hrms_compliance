@@ -14,6 +14,12 @@ def extend_bootinfo(bootinfo):
 	When a toggle is off, the corresponding list ships back empty — JS popups
 	check the length and stay silent.
 	"""
+	# Only a System Manager is offered Add on Employee; everyone else adds a
+	# joiner through an Employee Onboarding Application.
+	from indian_hrms_compliance.hr.joiner_gate import hide_direct_add
+
+	hide_direct_add(bootinfo)
+
 	bootinfo.setdefault("indian_hrms_compliance", {})
 	bootinfo["indian_hrms_compliance"]["overdue_policy_acks"] = []
 	bootinfo["indian_hrms_compliance"]["overdue_task_instances"] = []

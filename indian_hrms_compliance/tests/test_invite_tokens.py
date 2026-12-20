@@ -33,6 +33,15 @@ def _company_and_designation():
 	)
 
 
+def _submit_as_candidate(values: dict):
+	"""Insert the way the candidate's web form does (frappe.flags.in_web_form)."""
+	frappe.flags.in_web_form = True
+	try:
+		return frappe.get_doc(values).insert(ignore_permissions=True)
+	finally:
+		frappe.flags.in_web_form = False
+
+
 def _token_from_url(url: str) -> str:
 	q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
 	return q["invite_token"][0]
@@ -146,7 +155,7 @@ class TestDraftInvites(FrappeTestCase):
 		out = self._generate(email="merge.invite@example.com")
 		token = _token_from_url(out["url"])
 		frappe.local.request_ip = "203.0.113.99"
-		doc = frappe.get_doc(
+		doc = _submit_as_candidate(
 			{
 				"doctype": "Employee Onboarding Application",
 				"first_name": "Riya",
@@ -164,7 +173,7 @@ class TestDraftInvites(FrappeTestCase):
 				"documents": REQUIRED_DOCS,
 				**CANDIDATE_EXTRA,
 			}
-		).insert(ignore_permissions=True)
+		)
 
 		self.assertEqual(doc.invited, 1)
 		self.assertEqual(doc.target_company, self.company)
@@ -239,7 +248,7 @@ class TestDraftInvites(FrappeTestCase):
 		old_request = getattr(frappe.local, "request", None)
 		frappe.local.request = fake_request
 		try:
-			doc = frappe.get_doc(
+			doc = _submit_as_candidate(
 				{
 					"doctype": "Employee Onboarding Application",
 					"first_name": "Riya",
@@ -256,7 +265,7 @@ class TestDraftInvites(FrappeTestCase):
 					"documents": REQUIRED_DOCS,
 					**CANDIDATE_EXTRA,
 				}
-			).insert(ignore_permissions=True)
+			)
 		finally:
 			if had_request:
 				frappe.local.request = old_request

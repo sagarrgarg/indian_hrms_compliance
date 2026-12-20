@@ -17,12 +17,14 @@ itself runs in the browser (public/face/face_check.mjs) and is tested there.
 
 import base64
 import io
+import urllib.parse
 from unittest.mock import patch
 
 import frappe
-from frappe.utils import add_months, getdate, now_datetime
+from frappe.utils import add_months, getdate, now_datetime, nowdate
 
-from indian_hrms_compliance.hr import self_photo
+from indian_hrms_compliance.boot import extend_bootinfo
+from indian_hrms_compliance.hr import joiner_gate, self_photo
 from indian_hrms_compliance.hr.doctype.employee_onboarding_application import (
 	employee_onboarding_application as eoa,
 )
@@ -37,6 +39,8 @@ SHIFT = "ZZ OB Shift"
 PHOTO_USER = "ob.photo@example.com"
 OTHER_USER = "ob.other@example.com"
 HR_USER = "ob.hr@example.com"
+SM_USER = "ob.sm@example.com"
+CONSENT_PAGE = "/private/files/ob-signed-consent.pdf"
 AADHAAR = "999999990019"
 
 
@@ -67,7 +71,7 @@ class TestOnboardingSetupAndSelfPhoto(HRMSTestSuite):
 				{"doctype": "Shift Type", "name": SHIFT, "start_time": "09:00:00", "end_time": "18:00:00"}
 			).insert(ignore_permissions=True)
 		cls.leave_policy = _first("Leave Policy", {"docstatus": 1})
-		for email in (PHOTO_USER, OTHER_USER, HR_USER):
+		for email in (PHOTO_USER, OTHER_USER, HR_USER, SM_USER):
 			if not frappe.db.exists("User", email):
 				frappe.get_doc(
 					{
@@ -80,6 +84,9 @@ class TestOnboardingSetupAndSelfPhoto(HRMSTestSuite):
 			frappe.get_doc("User", email).add_roles("Employee")
 		# HR as most offices set it up: HR Manager and HR User, not System Manager
 		frappe.get_doc("User", HR_USER).add_roles("HR Manager", "HR User")
+		# System Manager has no Employee rights of its own: the create right comes
+		# from an HR role, the gate lets only a System Manager use it directly
+		frappe.get_doc("User", SM_USER).add_roles("System Manager", "HR Manager")
 		cls.manager = cls.employee("ZZ OB Manager")
 		cls.photo_emp = cls.employee("ZZ OB Photo", user_id=PHOTO_USER)
 		cls.other_emp = cls.employee("ZZ OB Other", user_id=OTHER_USER)
@@ -114,8 +121,16 @@ class TestOnboardingSetupAndSelfPhoto(HRMSTestSuite):
 		)
 
 	def application(self, **extra):
-		"""A candidate's own submission, with everything the form asks for."""
+		"""A candidate's own submission through the web form, with everything the
+		form asks for (an HR Draft when status="Draft" is passed)."""
 		email = extra.pop("personal_email", f"ob.{frappe.generate_hash(length=6)}@example.com")
+		frappe.flags.in_web_form = extra.get("status") != "Draft"
+		try:
+			return self._application(email, **extra)
+		finally:
+			frappe.flags.in_web_form = False
+
+	def _application(self, email, **extra):
 		return frappe.get_doc(
 			{
 				"doctype": "Employee Onboarding Application",
@@ -271,6 +286,10 @@ class TestOnboardingSetupAndSelfPhoto(HRMSTestSuite):
 		frappe.set_user("Administrator")
 		# no "has no roles" warning: the roles are added in the same step
 		self.assertFalse([m for m in frappe.local.message_log if "has no roles" in str(m)])
+		# Create Employee opened the gate for its own insert only
+		frappe.set_user(HR_USER)
+		with self.assertRaisesRegex(frappe.ValidationError, "Employee Onboarding Application"):
+			self.new_employee("ZZ OB After").insert()
 		self.assertEqual(
 			frappe.db.get_value("Employee", out["employee"], "user_id"), "ob.joiner.login@example.com"
 		)
@@ -315,6 +334,180 @@ class TestOnboardingSetupAndSelfPhoto(HRMSTestSuite):
 		self.assertFalse(hasattr(eoa, "get_application_for_setup"))
 		self.assertFalse(hasattr(eoa, "generate_invite_link"))
 		self.assertFalse(hasattr(eoa, "resend_invite_link"))
+
+	# ------------------------------------------- a joiner only through the application
+
+	def new_employee(self, first_name, **extra):
+		return frappe.get_doc(
+			{
+				"doctype": "Employee",
+				"first_name": first_name,
+				"company": self.company,
+				"branch": BRANCH,
+				"date_of_birth": "1992-03-03",
+				"date_of_joining": "2026-12-01",
+				"gender": self.gender,
+				"status": "Active",
+				"create_user_permission": 0,
+				**extra,
+			}
+		)
+
+	def test_hr_cannot_add_an_employee_directly(self):
+		frappe.set_user(HR_USER)
+		with self.assertRaisesRegex(frappe.ValidationError, "Employee Onboarding Application"):
+			self.new_employee("ZZ OB Direct").insert()
+		# nor by Data Import
+		frappe.flags.in_import = True
+		try:
+			with self.assertRaisesRegex(frappe.ValidationError, "Employee Onboarding Application"):
+				self.new_employee("ZZ OB Imported").insert()
+		finally:
+			frappe.flags.in_import = False
+
+	def test_a_system_manager_can_add_one_directly(self):
+		# for setup, repair and a bulk import
+		frappe.set_user(SM_USER)
+		name = self.new_employee("ZZ OB Direct SM").insert().name
+		self.assertTrue(frappe.db.exists("Employee", name))
+
+	def test_the_desk_offers_add_employee_only_to_a_system_manager(self):
+		def boot(user):
+			info = frappe._dict(
+				user=frappe._dict(
+					name=user,
+					can_create=["Employee", "ToDo"],
+					can_import=["Employee", "ToDo"],
+					in_create=["Employee"],
+				)
+			)
+			extend_bootinfo(info)
+			return info.user
+
+		hr = boot(HR_USER)
+		self.assertNotIn("Employee", hr.can_create + hr.can_import + hr.in_create)
+		self.assertEqual(hr.can_create, ["ToDo"])
+		sm = boot(SM_USER)
+		self.assertIn("Employee", sm.can_create)
+		self.assertIn("Employee", sm.can_import)
+
+	def test_an_employee_transfer_to_a_new_id_still_works(self):
+		# the same person moving company, not a joiner
+		frappe.set_user(HR_USER)
+		transfer = frappe.get_doc(
+			{
+				"doctype": "Employee Transfer",
+				"employee": self.other_emp,
+				"create_new_employee_id": 1,
+				"transfer_date": getdate(),
+				"transfer_details": [
+					{"property": "Branch", "current": BRANCH, "new": BRANCH, "fieldname": "branch"}
+				],
+			}
+		).insert()
+		transfer.submit()
+		self.assertTrue(frappe.db.exists("Employee", transfer.new_employee_id))
+		self.assertFalse(frappe.flags.get(joiner_gate.FLAG))
+
+	def test_hr_cannot_save_a_walk_in_without_the_signed_consent_page(self):
+		frappe.set_user(HR_USER)
+		with self.assertRaisesRegex(frappe.ValidationError, "consent page"):
+			self._application("ob.desk@example.com", dpdp_consent=0)
+		app = self._application(
+			"ob.desk@example.com", dpdp_consent=0, consent_in_person=1, consent_form=CONSENT_PAGE
+		)
+		self.assertEqual((app.dpdp_consent, app.consent_taken_by), (1, HR_USER))
+
+	def test_a_walk_in_goes_for_verification_with_the_signed_consent_page(self):
+		frappe.set_user(HR_USER)
+		app = self.application(status="Draft", dpdp_consent=0)
+		with self.assertRaisesRegex(frappe.ValidationError, "consent page"):
+			eoa.send_for_verification(app.name)
+		app.reload()
+		app.update({"consent_in_person": 1, "consent_form": CONSENT_PAGE})
+		app.save()
+		self.assertEqual(eoa.send_for_verification(app.name), "Pending Verification")
+		app.reload()
+		self.assertEqual(app.status, "Pending Verification")
+		self.assertEqual((app.dpdp_consent, app.consent_taken_by), (1, HR_USER))
+		self.assertTrue(app.consent_timestamp and app.submitted_on)
+		with self.assertRaisesRegex(frappe.ValidationError, "Only a Draft"):
+			eoa.send_for_verification(app.name)
+
+	def test_a_walk_in_needs_the_photo_and_the_form_details(self):
+		frappe.set_user(HR_USER)
+		app = self.application(
+			status="Draft",
+			dpdp_consent=0,
+			gender=None,
+			photo=None,
+			consent_in_person=1,
+			consent_form=CONSENT_PAGE,
+		)
+		with self.assertRaisesRegex(frappe.ValidationError, "Gender, Photo"):
+			eoa.send_for_verification(app.name)
+		self.assertEqual(frappe.db.get_value(app.doctype, app.name, "status"), "Draft")
+
+	def test_a_draft_goes_for_verification_only_through_the_button(self):
+		frappe.set_user(HR_USER)
+		app = self.application(status="Draft", consent_in_person=1, consent_form=CONSENT_PAGE)
+		app.status = "Pending Verification"
+		with self.assertRaisesRegex(frappe.ValidationError, "Send for Verification"):
+			app.save()
+
+	def test_the_invite_keeps_what_hr_set_on_the_draft(self):
+		out = eoa.generate_invite_link_full(
+			first_name="Onboard",
+			personal_email="ob.invited@example.com",
+			target_company=self.company,
+			target_designation=self.designation,
+		)
+		draft = frappe.get_doc("Employee Onboarding Application", out["draft"])
+		draft.update(
+			{"target_branch": BRANCH, "reports_to": self.manager, "date_of_joining": "2026-12-15", "base": 21000}
+		)
+		draft.save()
+		token = urllib.parse.parse_qs(urllib.parse.urlparse(out["url"]).query)["invite_token"][0]
+		app = self.application(personal_email="ob.invited@example.com", invite_token=token, target_branch=None)
+		self.assertEqual(app.invited, 1)
+		self.assertEqual(
+			(app.target_branch, app.reports_to, str(app.date_of_joining), app.base),
+			(BRANCH, self.manager, "2026-12-15", 21000),
+		)
+		self.assertFalse(frappe.db.exists("Employee Onboarding Application", draft.name))
+
+	def test_the_consent_page_prints_the_candidate_safely(self):
+		app = self.application(status="Draft", first_name="Asha<b>X</b>", last_name="Rao")
+		html = frappe.get_print(app.doctype, app.name, "Onboarding Consent")
+		self.assertIn("Consent to Collect and Use Personal Data", html)
+		self.assertIn("Asha&lt;b&gt;X&lt;/b&gt; Rao", html)
+		self.assertNotIn("<b>X</b>", html)
+
+	def test_onboarding_starts_from_an_accepted_job_offer(self):
+		offer = frappe.get_doc(
+			{
+				"doctype": "Job Offer",
+				"applicant_name": "Offer Candidate",
+				"applicant_email": "ob.offer@example.com",
+				"company": self.company,
+				"offer_date": nowdate(),
+				"designation": self.designation,
+			}
+		).insert(ignore_permissions=True)
+		offer.submit()
+		frappe.set_user(HR_USER)
+		with self.assertRaisesRegex(frappe.ValidationError, "accepted"):
+			eoa.start_onboarding_from_offer(offer.name)
+		frappe.db.set_value("Job Offer", offer.name, "status", "Accepted")
+		name = eoa.start_onboarding_from_offer(offer.name)
+		app = frappe.get_doc("Employee Onboarding Application", name)
+		self.assertEqual(
+			(app.status, app.first_name, app.last_name, app.personal_email),
+			("Draft", "Offer", "Candidate", "ob.offer@example.com"),
+		)
+		self.assertEqual((app.target_company, app.target_designation), (self.company, self.designation))
+		# the open application again, not a second one
+		self.assertEqual(eoa.start_onboarding_from_offer(offer.name), name)
 
 	# --------------------------------------------------------------- self photo
 

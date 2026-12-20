@@ -1,0 +1,47 @@
+{#- The consent a walk-in candidate signs on paper. HR fills the onboarding
+    application with them on the desk, prints this page, has it signed and
+    attaches it (Consent taken in person). The wording follows the consent box
+    and the notice on the candidate's web form. -#}
+{%- set company = doc.target_company or _("the Company") -%}
+{%- set full_name = [doc.first_name, doc.middle_name, doc.last_name] | select | join(" ") -%}
+{%- set version = doc.consent_text_version or frappe.db.get_single_value("HR Settings", "employee_consent_text_version") or "1.0" -%}
+<div class="consent-page">
+	<h2>{{ _("Consent to Collect and Use Personal Data") }}</h2>
+	<p class="company">{{ company | e }}</p>
+
+	<table class="who">
+		<tr><td>{{ _("Candidate") }}</td><td><b>{{ full_name | e }}</b></td></tr>
+		<tr><td>{{ _("Email") }}</td><td>{{ (doc.personal_email or "") | e }}</td></tr>
+		<tr><td>{{ _("Mobile") }}</td><td>{{ (doc.mobile_no or "") | e }}</td></tr>
+		<tr><td>{{ _("Application") }}</td><td>{{ doc.name | e }}</td></tr>
+	</table>
+
+	<p>{{ _("I give my consent to {0} to collect and use the personal data in my onboarding form for my employment.").format(company | e) }}</p>
+
+	<p><b>{{ _("The data") }}:</b> {{ _("my name, date of birth, contact details, address, photo, PAN, Aadhaar, bank account, family and nominee details, previous employment and PF details, and the documents I give.") }}</p>
+
+	<p><b>{{ _("What it is used for") }}:</b> {{ _("to set up my employment and payroll, to pay my salary into my bank account, to register me for and file Provident Fund, ESI, income tax and other statutory returns, and to keep the records the labour laws require.") }}</p>
+
+	<p>{{ _("My Aadhaar number is stored securely, used only for statutory PF/ESI registration, and shown masked (XXXX XXXX 1234) everywhere except to authorised HR.") }}</p>
+
+	<p>{{ _("I may ask HR to see or correct my data. I may withdraw this consent at any time by writing to HR; this does not affect what was done before I withdraw it.") }}</p>
+
+	<p class="statement">&#9744; {{ _("I consent to this organisation collecting and processing the details above for employee onboarding, in line with the DPDP Act, 2023.") }}</p>
+
+	<table class="sign">
+		<tr>
+			<td>{{ _("Candidate's signature") }}</td><td class="line"></td>
+			<td>{{ _("Date") }}</td><td class="line short"></td>
+		</tr>
+		<tr>
+			<td>{{ _("Name") }}</td><td class="line">{{ full_name | e }}</td>
+			<td>{{ _("Place") }}</td><td class="line short"></td>
+		</tr>
+		<tr>
+			<td>{{ _("Taken by (HR)") }}</td><td class="line"></td>
+			<td>{{ _("Signature") }}</td><td class="line short"></td>
+		</tr>
+	</table>
+
+	<p class="foot">{{ _("Consent text version {0}").format(version | e) }}</p>
+</div>

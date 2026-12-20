@@ -8,6 +8,8 @@ cur_frm.email_field = "email_id";
 
 frappe.ui.form.on("Job Applicant", {
 	setup: function (frm) {
+		// Only a System Manager adds an employee directly; HR sends the onboarding invite.
+		if (!frappe.model.can_create("Employee")) return;
 		frm.make_methods = {
 			Employee: () =>
 				frappe.model.open_mapped_doc({
@@ -89,7 +91,7 @@ frappe.ui.form.on("Job Applicant", {
 				frm.add_custom_button(__("Show Employee"), function () {
 					frappe.set_route("Form", "Employee", frm.doc.__onload.employee);
 				});
-			} else {
+			} else if (frappe.model.can_create("Employee")) {
 				frm.add_custom_button(__("Create Employee"), function () {
 					frm.make_methods.Employee();
 				});

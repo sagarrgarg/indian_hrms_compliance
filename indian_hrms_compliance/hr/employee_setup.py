@@ -26,7 +26,8 @@ ESS_ROLES = ("Employee", "Employee Self Service")
 SETUP_ROLES = ("HR Manager", "HR User", "System Manager")
 
 
-@frappe.whitelist()
+# Not whitelisted: the only caller is Create Employee on an Employee Onboarding
+# Application (hr/joiner_gate.py), never the browser.
 def setup_new_employee(data):
 	frappe.only_for(SETUP_ROLES)
 	if isinstance(data, str):

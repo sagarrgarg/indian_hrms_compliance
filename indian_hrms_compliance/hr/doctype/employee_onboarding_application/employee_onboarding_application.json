@@ -66,6 +66,9 @@
   "documents",
   "consent_section",
   "dpdp_consent",
+  "consent_in_person",
+  "consent_form",
+  "consent_taken_by",
   "consent_text_version",
   "col_consent_audit",
   "consent_timestamp",
@@ -476,6 +479,28 @@
    "default": "0"
   },
   {
+   "default": "0",
+   "description": "Walk-in: the candidate signs the printed consent page (Print, then Onboarding Consent). Tick this and attach the signed page; Send for Verification needs both.",
+   "fieldname": "consent_in_person",
+   "fieldtype": "Check",
+   "label": "Consent taken in person"
+  },
+  {
+   "depends_on": "eval:doc.consent_in_person",
+   "fieldname": "consent_form",
+   "fieldtype": "Attach",
+   "label": "Signed Consent Page",
+   "mandatory_depends_on": "eval:doc.consent_in_person"
+  },
+  {
+   "depends_on": "eval:doc.consent_in_person",
+   "fieldname": "consent_taken_by",
+   "fieldtype": "Link",
+   "label": "Consent Taken By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
    "fieldname": "consent_text_version",
    "fieldtype": "Data",
    "label": "Consent Text Version",
@@ -833,7 +858,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-19 21:30:00.000000",
+ "modified": "2026-12-20 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Employee Onboarding Application",

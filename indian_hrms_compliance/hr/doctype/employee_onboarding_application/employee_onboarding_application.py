@@ -102,13 +102,44 @@ PREVIOUS_PF_FIELDS = (
 )
 INTERNATIONAL_WORKER_FIELDS = ("country_of_origin", "passport_number", "passport_valid_from", "passport_valid_upto")
 
-# What a candidate must give before the form is accepted: payroll cannot run
-# without PAN, the bank account and IFSC, and the employee needs a photo.
+# What a candidate must give before the form is accepted, whether they fill it
+# from the invite link or HR fills it with a walk-in on the desk: the details the
+# web form asks for, so payroll and the statutory returns can run, and a photo.
 CANDIDATE_REQUIRED_FIELDS = (
+	("mobile_no", "Mobile Number"),
+	("date_of_birth", "Date of Birth"),
+	("gender", "Gender"),
 	("pan_number", "PAN"),
+	("aadhaar_number", "Aadhaar"),
 	("bank_ac_no", "Bank Account Number"),
 	("ifsc_code", "IFSC Code"),
+	("prior_employment", "Employment Background"),
 	("photo", "Photo"),
+)
+
+# What HR sets on a Draft (from a Job Offer or by hand) that the candidate's own
+# submission keeps when it absorbs the Draft: the candidate never sees these.
+HR_DRAFT_FIELDS = (
+	"target_company",
+	"target_designation",
+	"employment_type",
+	"offer_letter",
+	"job_applicant",
+	"target_branch",
+	"target_department",
+	"grade",
+	"date_of_joining",
+	"reports_to",
+	"leave_approver",
+	"expense_approver",
+	"shift_request_approver",
+	"shift_type",
+	"salary_structure",
+	"base",
+	"income_tax_slab",
+	"leave_policy",
+	"leave_period",
+	"probation_months",
 )
 
 
@@ -129,10 +160,46 @@ class EmployeeOnboardingApplication(Document):
 		if self.status == "Rejected" and self.has_value_changed("status"):
 			self._send_rejection_email()
 
+	def _arrives_for_verification(self) -> bool:
+		"""The form reaches HR for verification: a candidate's own submission
+		(new, not a Draft), or a walk-in Draft that HR sends for verification.
+		Applications already received stay editable without these checks."""
+		if self.status == "Draft":
+			return False
+		if self.is_new():
+			return True
+		before = self.get_doc_before_save()
+		return bool(before and before.status == "Draft")
+
+	def _is_candidates_own(self) -> bool:
+		"""Filled by the candidate through the web form, not by HR on the desk."""
+		return frappe.session.user == "Guest" or bool(frappe.flags.in_web_form)
+
+	def take_consent_in_person(self):
+		"""A walk-in candidate cannot tick the consent box on HR's desk: they sign
+		the printed consent page (print format Onboarding Consent) and HR attaches
+		it. HR's name and the time are recorded as the consent trail."""
+		if not (self.consent_in_person and self.consent_form):
+			frappe.throw(
+				_(
+					"Walk-in: print the consent page (Print, then Onboarding Consent), have the candidate sign it, "
+					"tick Consent taken in person and attach the signed page."
+				),
+				title=_("Consent Needed"),
+			)
+		self.dpdp_consent = 1
+		self.consent_taken_by = frappe.session.user
+		self.consent_timestamp = now_datetime()
+		self.consent_ip = ""
+		self.consent_user_agent = ""
+		self.consent_text_version = (
+			frappe.db.get_single_value("HR Settings", "employee_consent_text_version") or "1.0"
+		)
+
 	def _validate_candidate_submission(self):
-		"""PAN, bank account, IFSC and a photo are needed on a candidate's own
-		submission. HR drafts and applications already received stay editable."""
-		if self.status == "Draft" or not self.is_new():
+		"""The details the web form asks for and a photo are needed when the form
+		arrives for verification, from the candidate or from HR for a walk-in."""
+		if not self._arrives_for_verification():
 			return
 		missing = [_(label) for field, label in CANDIDATE_REQUIRED_FIELDS if not self.get(field)]
 		if missing:
@@ -204,7 +271,11 @@ class EmployeeOnboardingApplication(Document):
 				)
 
 	def before_insert(self):
-		# Guest submissions must carry consent; HR-created drafts may skip it.
+		# The candidate ticks the consent box on the web form. HR filling the form
+		# for a walk-in attaches the candidate's signed consent page instead.
+		# HR-created drafts may skip it until they are sent for verification.
+		if self.status != "Draft" and not self._is_candidates_own():
+			self.take_consent_in_person()
 		if self.status != "Draft" and not self.dpdp_consent:
 			frappe.throw(_("Please tick the consent box to submit your details."))
 
@@ -302,7 +373,7 @@ class EmployeeOnboardingApplication(Document):
 			if getdate(self.passport_valid_upto) < getdate(self.passport_valid_from):
 				frappe.throw(_("Passport: Valid Upto cannot be before Valid From."))
 
-		if self.status == "Draft" or not self.is_new():
+		if not self._arrives_for_verification():
 			return
 
 		if not self.father_or_spouse_name:
@@ -462,6 +533,16 @@ class EmployeeOnboardingApplication(Document):
 
 		# Converted is stamped only by Create Employee, which links the employee.
 		before = self.get_doc_before_save()
+		if (
+			before
+			and before.status == "Draft"
+			and self.status not in ("Draft", "Rejected")
+			and not self.flags.sending_for_verification
+		):
+			frappe.throw(
+				_("Use Send for Verification: a Draft goes to HR's checks only with the candidate's signed consent."),
+				title=_("Not Allowed"),
+			)
 		if self.status == "Converted" and not self.linked_employee:
 			frappe.throw(
 				_("Use Create Employee on the Employee Setup tab. An application becomes Converted only when its employee is made."),
@@ -570,7 +651,7 @@ class EmployeeOnboardingApplication(Document):
 				self.invite_token = draft.invite_token
 			self.invite_email = draft.invite_email or draft.personal_email
 			self.invite_expires_on = draft.invite_expires_on
-			for f in ("target_company", "target_designation", "employment_type", "offer_letter"):
+			for f in HR_DRAFT_FIELDS:
 				if draft.get(f):
 					self.set(f, draft.get(f))
 			for f in ("first_name", "middle_name", "last_name"):
@@ -888,6 +969,86 @@ def get_applicant_onboarding_prefill(job_applicant: str) -> dict:
 	}
 
 
+@frappe.whitelist(methods=["POST"])
+def send_for_verification(name: str) -> str:
+	"""Walk-in: HR filled the Draft with the candidate on the desk. With the
+	candidate's signed consent page attached, the application goes to HR's
+	checks like any submitted form."""
+	frappe.only_for(HR_ROLES)
+	doc = frappe.get_doc("Employee Onboarding Application", name)
+	doc.check_permission("write")
+	if doc.status != "Draft":
+		frappe.throw(_("Only a Draft can be sent for verification."))
+	doc.take_consent_in_person()
+	doc.status = "Pending Verification"
+	doc.submitted_on = now_datetime()
+	doc.flags.sending_for_verification = True
+	doc.save()
+	return doc.status
+
+
+@frappe.whitelist(methods=["POST"])
+def start_onboarding_from_offer(job_offer: str) -> str:
+	"""A Draft application for an accepted Job Offer, filled from the offer. HR
+	then sends the invite link from it, or fills it with the candidate if they
+	are in the office. Returns the open application when there already is one."""
+	frappe.only_for(HR_ROLES)
+	offer = frappe.get_doc("Job Offer", job_offer)
+	offer.check_permission("read")
+	if offer.docstatus != 1 or offer.status != "Accepted":
+		frappe.throw(_("Start onboarding from a submitted Job Offer that the candidate accepted."))
+
+	applicant = frappe._dict(applicant_name=offer.applicant_name, email_id=offer.get("applicant_email"))
+	if offer.job_applicant:
+		applicant = (
+			frappe.db.get_value(
+				"Job Applicant",
+				offer.job_applicant,
+				["applicant_name", "email_id", "phone_number"],
+				as_dict=True,
+			)
+			or applicant
+		)
+	email = (applicant.email_id or "").strip().lower()
+	if not email:
+		frappe.throw(_("The offer has no candidate email: add it to the Job Applicant first."))
+
+	existing = frappe.db.get_value(
+		"Employee Onboarding Application",
+		{"personal_email": email, "status": ("in", ("Draft", "Pending Verification", "Verified"))},
+		"name",
+	)
+	if existing:
+		return existing
+
+	parts = (applicant.applicant_name or "").split()
+	doc = frappe.new_doc("Employee Onboarding Application")
+	doc.update(
+		{
+			"status": "Draft",
+			"first_name": parts[0] if parts else email.split("@")[0],
+			"last_name": " ".join(parts[1:]),
+			"personal_email": email,
+			"mobile_no": applicant.get("phone_number"),
+			"job_applicant": offer.job_applicant,
+			"target_company": offer.company,
+			"target_designation": offer.designation,
+			"date_of_joining": offer.get("date_of_joining"),
+		}
+	)
+	for target, source in (
+		("target_department", "department"),
+		("target_branch", "branch"),
+		("employment_type", "employment_type"),
+		("grade", "grade"),
+		("reports_to", "reports_to"),
+	):
+		if offer.get(source):
+			doc.set(target, offer.get(source))
+	doc.insert()
+	return doc.name
+
+
 @frappe.whitelist()
 def generate_invite_link_full(
 	first_name: str,
@@ -1166,6 +1327,7 @@ def create_employee(name: str) -> dict:
 	salary, shift, leave policy and policy acknowledgements, in one go. Refused
 	until every setup check passes."""
 	from indian_hrms_compliance.hr.employee_setup import get_setup_defaults, setup_new_employee
+	from indian_hrms_compliance.hr.joiner_gate import approved_path
 
 	frappe.only_for(HR_ROLES)
 	doc = frappe.get_doc("Employee Onboarding Application", name)
@@ -1228,7 +1390,9 @@ def create_employee(name: str) -> dict:
 		"job_applicant": doc.job_applicant,
 		"onboarding_application": doc.name,
 	}
-	return setup_new_employee(data)
+	# the one way a joiner becomes an Employee (hr/joiner_gate.py)
+	with approved_path():
+		return setup_new_employee(data)
 
 
 def mark_converted(application: str, employee: str):

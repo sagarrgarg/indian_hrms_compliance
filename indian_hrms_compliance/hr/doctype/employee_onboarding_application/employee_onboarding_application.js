@@ -24,12 +24,27 @@ frappe.ui.form.on(APP_DOCTYPE, {
 		}));
 	},
 
+	onload(frm) {
+		// HR's own application starts as a Draft: HR sends the invite link from it,
+		// or fills it with a walk-in candidate and sends it for verification.
+		if (frm.is_new() && frm.doc.status !== "Draft") frm.doc.status = "Draft";
+	},
+
 	refresh(frm) {
 		render_status_indicator(frm);
+		// Only the candidate ticks the consent box, on the web form. A walk-in
+		// signs the printed consent page instead (Consent taken in person).
+		frm.set_df_property("dpdp_consent", "read_only", 1);
+		setup_photo_check(frm);
 		if (frm.is_new()) return;
 
-		// An invite belongs to a Draft: the candidate has not filled the form yet.
+		// A Draft: send the candidate the invite link, or, for a walk-in, fill it
+		// here with them and send it for verification.
 		if (frm.doc.status === "Draft") {
+			frm.add_custom_button(__("Send for Verification"), () => send_for_verification(frm))
+				.addClass("btn-primary")
+				.each(indian_hrms_compliance.es_button_style);
+			frm.add_custom_button(__("Consent Page"), () => print_consent_page(frm));
 			frm.add_custom_button(__("Invite Link"), () => make_invite(frm));
 		}
 
@@ -238,6 +253,114 @@ function reject(frm) {
 		__("Reject Application"),
 		__("Reject")
 	);
+}
+
+// Walk-in: the Draft HR filled with the candidate goes to verification, with the
+// candidate's signed consent page attached.
+function send_for_verification(frm) {
+	const send = () =>
+		frappe
+			.call({ method: `${APP_MODULE}.send_for_verification`, args: { name: frm.doc.name }, freeze: true })
+			.then((r) => {
+				if (!r.message) return;
+				frappe.show_alert({ message: __("Sent for verification."), indicator: "green" });
+				frm.reload_doc();
+			});
+	if (frm.is_dirty()) {
+		frm.save().then(send);
+		return;
+	}
+	send();
+}
+
+// The page a walk-in candidate signs (print format Onboarding Consent).
+function print_consent_page(frm) {
+	const params = new URLSearchParams({
+		doctype: frm.doctype,
+		name: frm.doc.name,
+		format: "Onboarding Consent",
+		trigger_print: 1,
+	});
+	window.open(`/printview?${params.toString()}`, "_blank");
+}
+
+// The photo must show exactly one face: the same check the employee app and the
+// candidate's web form run (/assets/indian_hrms_compliance/face/face_check.mjs).
+// The plain attach button is hidden so a photo cannot skip the check.
+const FACE_CHECK_MODULE = "/assets/indian_hrms_compliance/face/face_check.mjs";
+
+function setup_photo_check(frm) {
+	const field = frm.get_field("photo");
+	if (!field || !field.$wrapper) return;
+	const $w = field.$wrapper;
+	$w.find(".ihc-photo").remove();
+	if (["Converted", "Rejected"].includes(frm.doc.status) || !frm.perm[0]?.write) {
+		$w.find(".control-input-wrapper").show();
+		return;
+	}
+	$w.find(".control-input-wrapper").hide();
+	const $box = $(`
+		<div class="ihc-photo" style="margin-top:6px;">
+			<img class="ihc-photo-preview" alt="" style="display:none;width:120px;height:120px;border-radius:50%;object-fit:cover;margin-bottom:8px;">
+			<div class="ihc-photo-msg" style="font-size:13px;margin:4px 0 8px;"></div>
+			<button type="button" class="btn btn-sm btn-primary ihc-photo-camera">${__("Take Photo")}</button>
+			<button type="button" class="btn btn-sm btn-default ihc-photo-upload" style="margin-left:6px;">${__("Upload Photo")}</button>
+			<input type="file" accept="image/*" capture="user" class="ihc-photo-cam-input" style="display:none;">
+			<input type="file" accept="image/*" class="ihc-photo-file-input" style="display:none;">
+		</div>`);
+	$w.append($box);
+	if (frm.doc.photo) $box.find(".ihc-photo-preview").attr("src", frm.doc.photo).show();
+
+	const say = (text, colour) => $box.find(".ihc-photo-msg").css("color", colour || "#555").text(text);
+	const face_check = () => import(FACE_CHECK_MODULE);
+	face_check()
+		.then((m) => m.warmUp())
+		.catch(() => {});
+
+	const on_file = async (file) => {
+		if (!file) return;
+		say(__("Checking the photo…"));
+		$box.find("button").prop("disabled", true);
+		try {
+			let checked;
+			try {
+				checked = await (await face_check()).checkFace(file);
+			} catch (e) {
+				say(__("The face check could not start in this browser. Update the browser, or use another device."), "#c0392b");
+				return;
+			}
+			if (!checked.ok) {
+				say(__(checked.message, checked.args), "#c0392b");
+				return;
+			}
+			const form = new FormData();
+			form.append("file", new File([checked.photo], "photo.jpg", { type: "image/jpeg" }));
+			form.append("is_private", 1);
+			form.append("folder", "Home");
+			form.append("doctype", frm.doctype);
+			if (!frm.is_new()) form.append("docname", frm.doc.name);
+			form.append("fieldname", "photo");
+			const response = await fetch("/api/method/upload_file", {
+				method: "POST",
+				body: form,
+				headers: { "X-Frappe-CSRF-Token": frappe.csrf_token, Accept: "application/json" },
+			});
+			const out = response.ok ? await response.json() : null;
+			const url = out && out.message && out.message.file_url;
+			if (!url) {
+				say(__("The photo could not be uploaded. Try again."), "#c0392b");
+				return;
+			}
+			await frm.set_value("photo", url);
+			$box.find(".ihc-photo-preview").attr("src", URL.createObjectURL(checked.photo)).show();
+			say(__("One face found. Photo added; save the application."), "#0d6e3f");
+		} finally {
+			$box.find("button").prop("disabled", false);
+		}
+	};
+	$box.find(".ihc-photo-camera").on("click", () => $box.find(".ihc-photo-cam-input").val("").trigger("click"));
+	$box.find(".ihc-photo-upload").on("click", () => $box.find(".ihc-photo-file-input").val("").trigger("click"));
+	$box.find("input[type=file]").on("change", (e) => on_file(e.target.files && e.target.files[0]));
 }
 
 // The invite for this Draft: a fresh private link (the old one stops working)

@@ -48,7 +48,8 @@ frappe.ui.form.on("Employee Onboarding", {
 				__("View"),
 			);
 		}
-		if (!frm.doc.employee && frm.doc.docstatus === 1) {
+		// Only a System Manager adds an employee directly (hr/joiner_gate.py).
+		if (!frm.doc.employee && frm.doc.docstatus === 1 && frappe.model.can_create("Employee")) {
 			frm.add_custom_button(
 				__("Employee"),
 				function () {
