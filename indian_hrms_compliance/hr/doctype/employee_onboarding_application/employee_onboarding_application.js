@@ -327,7 +327,10 @@ function setup_photo_check(frm) {
 	const say = (text, colour) => $box.find(".ihc-photo-msg").css("color", colour || "#555").text(text);
 	const face_check = load_face_check;
 	face_check()
-		.then((m) => m.warmUp())
+		.then((m) => {
+			if (!m.isSupported()) say(__(m.MESSAGES.unsupported), "#c0392b");
+			else return m.warmUp();
+		})
 		.catch(() => {});
 
 	const on_file = async (file) => {

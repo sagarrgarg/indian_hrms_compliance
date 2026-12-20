@@ -543,6 +543,18 @@ class TestOnboardingSetupAndSelfPhoto(HRMSTestSuite):
 					f.write(b"a newer check")
 				self.assertNotIn(self_photo.face_check_version(), (first, second))
 
+	def test_the_face_check_keeps_what_phones_need(self):
+		# tested in iOS (WebKit) and Android (Chromium) browsers; these guard
+		# what broke there
+		path = frappe.get_app_path("indian_hrms_compliance", "public", "face", "face_check.js")
+		with open(path, encoding="utf-8") as f:
+			code = "\n".join(line.split("//")[0] for line in f.read().splitlines())
+		# Chrome's img.decode() refuses big camera photos after a few
+		self.assertNotIn(".decode(", code)
+		# phones without WebAssembly SIMD are told so, not left waiting
+		self.assertIn("export function isSupported()", code)
+		self.assertIn('if (!isSupported()) return result("unsupported")', code)
+
 	def test_no_loader_imports_an_mjs_module(self):
 		# every place that loads the check asks the server for its URL
 		app = frappe.get_app_path("indian_hrms_compliance")

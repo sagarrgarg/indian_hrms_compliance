@@ -1,6 +1,7 @@
 <template>
 	<!-- Install PWA dialog -->
-	<Dialog v-model="showDialog">
+	<!-- Both wait while the self photo popup is open (data/selfPhotoGate.js). -->
+	<Dialog :modelValue="showDialog && !selfPhotoGateOpen" @update:modelValue="(v) => (showDialog = v)">
 		<template #body-title>
 			<h2 class="text-lg font-bold">{{ __("Install Indian HRMS") }} </h2>
 		</template>
@@ -16,7 +17,7 @@
 	</Dialog>
 
 	<!-- iOS installation info message -->
-	<Popover :show="iosInstallMessage" placement="bottom">
+	<Popover :show="iosInstallMessage && !selfPhotoGateOpen" placement="bottom">
 		<template #body>
 			<div
 				class="mt-[calc(100vh-15rem)] flex flex-col gap-3 mx-2 rounded py-5 bg-blue-100 drop-shadow-xl"
@@ -56,6 +57,8 @@
 import { ref } from "vue"
 
 import { Dialog, Popover, FeatherIcon } from "frappe-ui"
+
+import { selfPhotoGateOpen } from "@/data/selfPhotoGate"
 
 // Initialize deferredPrompt for use later to show browser install prompt.
 const deferredPrompt = ref(null)

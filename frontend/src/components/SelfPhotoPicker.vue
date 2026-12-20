@@ -52,9 +52,13 @@ const error = ref("")
 const preview = ref("")
 
 onMounted(() => {
-	// Load the face detector while the person reads the popup.
+	// Load the face detector while the person reads the popup; on a phone that
+	// cannot run it, say so before a photo is taken.
 	loadFaceCheck()
-		.then((m) => m.warmUp())
+		.then((m) => {
+			if (!m.isSupported()) error.value = __(m.MESSAGES.unsupported)
+			else return m.warmUp()
+		})
 		.catch(() => {})
 })
 

@@ -33,6 +33,7 @@ import { session } from "@/data/session"
 import { employeeResource } from "@/data/employee"
 import { userResource } from "@/data/user"
 import { blobToBase64, loadFaceCheck } from "@/utils/faceCheck"
+import { selfPhotoGateOpen } from "@/data/selfPhotoGate"
 
 const M = "indian_hrms_compliance.hr.self_photo"
 const __ = inject("$translate")
@@ -52,6 +53,13 @@ const state = createResource({
 // so an employee with a good photo never sees it.
 const show = computed(
 	() => session.isLoggedIn && !!state.data?.needed && (!state.data.image || checkedCurrent.value)
+)
+// Also while the photo on file is still being checked: no other prompt may
+// open just before the popup does.
+watch(
+	() => show.value || (session.isLoggedIn && !!state.data?.needed),
+	(open) => (selfPhotoGateOpen.value = open),
+	{ immediate: true }
 )
 
 watch(
