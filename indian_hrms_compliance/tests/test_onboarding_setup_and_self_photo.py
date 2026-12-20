@@ -24,7 +24,7 @@ import urllib.parse
 from unittest.mock import patch
 
 import frappe
-from frappe.utils import add_months, getdate, now_datetime, nowdate
+from frappe.utils import add_months, getdate, now_datetime
 
 from indian_hrms_compliance.boot import extend_bootinfo
 from indian_hrms_compliance.hr import joiner_gate, self_photo
@@ -488,32 +488,6 @@ class TestOnboardingSetupAndSelfPhoto(HRMSTestSuite):
 		self.assertIn("Consent to Collect and Use Personal Data", html)
 		self.assertIn("Asha&lt;b&gt;X&lt;/b&gt; Rao", html)
 		self.assertNotIn("<b>X</b>", html)
-
-	def test_onboarding_starts_from_an_accepted_job_offer(self):
-		offer = frappe.get_doc(
-			{
-				"doctype": "Job Offer",
-				"applicant_name": "Offer Candidate",
-				"applicant_email": "ob.offer@example.com",
-				"company": self.company,
-				"offer_date": nowdate(),
-				"designation": self.designation,
-			}
-		).insert(ignore_permissions=True)
-		offer.submit()
-		frappe.set_user(HR_USER)
-		with self.assertRaisesRegex(frappe.ValidationError, "accepted"):
-			eoa.start_onboarding_from_offer(offer.name)
-		frappe.db.set_value("Job Offer", offer.name, "status", "Accepted")
-		name = eoa.start_onboarding_from_offer(offer.name)
-		app = frappe.get_doc("Employee Onboarding Application", name)
-		self.assertEqual(
-			(app.status, app.first_name, app.last_name, app.personal_email),
-			("Draft", "Offer", "Candidate", "ob.offer@example.com"),
-		)
-		self.assertEqual((app.target_company, app.target_designation), (self.company, self.designation))
-		# the open application again, not a second one
-		self.assertEqual(eoa.start_onboarding_from_offer(offer.name), name)
 
 	# --------------------------------------------------------------- face check files
 

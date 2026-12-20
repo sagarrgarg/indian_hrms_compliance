@@ -7,7 +7,8 @@ PORTED_ROLES = {
 	"Interview Type": ["Interviewer"],
 	"Job Applicant": ["HR Manager", "System Manager"],
 	"Job Applicant Source": ["HR Manager", "System Manager"],
-	"Job Offer": ["HR Manager", "System Manager"],
+	# the MD reads the offers whose pay above the band they approve (2026-12-20)
+	"Job Offer": ["HR Manager", "System Manager", "Hiring Approver"],
 	"Job Offer Term Template": ["HR User"],
 	"Job Opening": ["HR Manager", "System Manager"],
 	"Job Opening Template": ["HR Manager", "HR User"],

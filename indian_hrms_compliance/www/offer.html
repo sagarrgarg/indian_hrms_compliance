@@ -1,0 +1,150 @@
+{% extends "templates/web.html" %}
+{% block title %}{{ _("Your Job Offer") }}{% endblock title %}
+
+{% block style %}
+<style>
+	.ofr { max-width: 760px; margin: 0 auto; padding: 8px 0 40px; }
+	.ofr-card { border: 1px solid var(--border-color, #e5e7eb); border-radius: 12px; padding: 20px; margin-bottom: 16px; background: #fff; }
+	.ofr h1 { font-size: 1.5rem; margin: 0 0 4px; }
+	.ofr .ofr-sub { color: #6b7280; margin: 0 0 16px; }
+	.ofr dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
+	.ofr dt { color: #6b7280; font-weight: 400; }
+	.ofr dd { margin: 0; font-weight: 500; }
+	.ofr-ctc { font-size: 1.4rem; font-weight: 600; margin: 4px 0 12px; }
+	.ofr table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+	.ofr th, .ofr td { padding: 6px 8px; border-bottom: 1px solid #f0f0f0; text-align: right; }
+	.ofr th:first-child, .ofr td:first-child { text-align: left; }
+	.ofr tr.ofr-total td { font-weight: 600; background: #fafafa; }
+	.ofr-actions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 8px; }
+	.ofr-actions .btn { min-width: 140px; }
+	.ofr-note { padding: 12px 14px; border-radius: 8px; background: #eef6fc; border-left: 4px solid #2980b9; margin-bottom: 16px; }
+	.ofr-note.ofr-bad { background: #fdf2f2; border-left-color: #c0392b; }
+	.ofr-decline { display: none; margin-top: 12px; }
+	.ofr-decline textarea { width: 100%; min-height: 80px; }
+	.ofr-error { color: #c0392b; margin-top: 10px; display: none; }
+	@media (max-width: 576px) { .ofr dl { grid-template-columns: 1fr; gap: 2px; } .ofr dd { margin-bottom: 8px; } .ofr .ofr-hide-sm { display: none; } }
+</style>
+{% endblock style %}
+
+{% block page_content %}
+<div class="ofr">
+{% if not offer %}
+	<div class="ofr-card">
+		<h1>{{ _("This link is not valid") }}</h1>
+		<p class="ofr-sub">{{ _("The link may be mistyped, or the offer was withdrawn. Ask HR for a new one.") }}</p>
+	</div>
+{% else %}
+	<div class="ofr-card">
+		<h1>{{ _("Your offer from {0}").format(offer.company) | e }}</h1>
+		<p class="ofr-sub">{{ _("Dear {0},").format(offer.applicant_name) | e }} {{ _("we are delighted to offer you this position.") }}</p>
+		<dl>
+			<dt>{{ _("Position") }}</dt><dd>{{ offer.designation | e }}</dd>
+			{% if offer.department %}<dt>{{ _("Department") }}</dt><dd>{{ offer.department | e }}</dd>{% endif %}
+			{% if offer.branch %}<dt>{{ _("Place of work") }}</dt><dd>{{ offer.branch | e }}</dd>{% endif %}
+			<dt>{{ _("Joining date") }}</dt><dd>{{ offer.date_of_joining | e }}</dd>
+			<dt>{{ _("Offer valid till") }}</dt><dd>{{ offer.valid_till | e }}</dd>
+		</dl>
+	</div>
+
+	<div class="ofr-card">
+		<div class="ofr-sub" style="margin:0">{{ _("Cost to company, a year") }}</div>
+		<div class="ofr-ctc">{{ offer.ctc | e }}</div>
+		{% if offer.rows %}
+		<table>
+			<thead><tr><th>{{ _("Pay") }}</th><th>{{ _("A month") }}</th><th class="ofr-hide-sm">{{ _("A year") }}</th></tr></thead>
+			<tbody>
+			{% for row in offer.rows %}
+				<tr class="{{ 'ofr-total' if row.total else '' }}">
+					<td>{{ row.label | e }}</td><td>{{ row.monthly | e }}</td><td class="ofr-hide-sm">{{ row.annual | e }}</td>
+				</tr>
+			{% endfor %}
+			</tbody>
+		</table>
+		{% endif %}
+		<p style="margin:12px 0 0"><a href="/api/method/indian_hrms_compliance.hr.offer_flow.offer_letter?token={{ token | urlencode }}">{{ _("Download the offer letter (PDF)") }}</a></p>
+	</div>
+
+	<div class="ofr-card">
+	{% if offer.can_answer %}
+		<p>{{ _("Read the offer and the pay above. Accept it to fill your joining form next, or decline it.") }}</p>
+		<div class="ofr-actions">
+			<button class="btn btn-primary" data-answer="accept">{{ _("Accept the offer") }}</button>
+			<button class="btn btn-default" data-show="decline">{{ _("Decline") }}</button>
+		</div>
+		<div class="ofr-decline">
+			<label for="ofr-reason">{{ _("Would you tell us why? (optional)") }}</label>
+			<textarea id="ofr-reason" class="form-control" maxlength="500"></textarea>
+			<div class="ofr-actions"><button class="btn btn-danger" data-answer="decline">{{ _("Decline the offer") }}</button></div>
+		</div>
+		<div class="ofr-error"></div>
+	{% elif offer.status == "Accepted" %}
+		<div class="ofr-note">{{ _("You accepted this offer. Thank you!") }}</div>
+		{% if offer.joining_form %}
+			<p>{{ _("Next, fill your joining form: your details, bank account, documents and photo.") }}</p>
+			<a class="btn btn-primary" href="{{ offer.joining_form | e }}">{{ _("Open the joining form") }}</a>
+		{% elif offer.form_with_hr %}
+			<p>{{ _("Your joining form is with HR. They will contact you if anything is missing.") }}</p>
+		{% endif %}
+	{% elif offer.status == "Rejected" %}
+		<div class="ofr-note ofr-bad">{{ _("You declined this offer. Thank you for letting us know.") }}</div>
+	{% elif offer.status == "Lapsed" %}
+		<div class="ofr-note ofr-bad">{{ _("This offer ran out on {0}. Ask HR if you are still interested.").format(offer.valid_till) | e }}</div>
+	{% else %}
+		<div class="ofr-note ofr-bad">{{ _("This offer is closed. Ask HR if you have a question.") }}</div>
+	{% endif %}
+	</div>
+{% endif %}
+</div>
+
+{% if offer and offer.can_answer %}
+<script>
+	(function () {
+		const token = {{ token | tojson }};
+		const csrf = {{ csrf_token | tojson }};
+		const $err = document.querySelector(".ofr-error");
+		const buttons = () => document.querySelectorAll(".ofr button");
+		const show_error = (text) => {
+			$err.textContent = text;
+			$err.style.display = "block";
+		};
+		const message_of = (body) => {
+			try {
+				const msgs = JSON.parse(body._server_messages || "[]").map((m) => JSON.parse(m).message);
+				const div = document.createElement("div");
+				div.innerHTML = msgs.join(" ");
+				return div.textContent || "";
+			} catch (e) {
+				return "";
+			}
+		};
+		document.querySelector('[data-show="decline"]').addEventListener("click", () => {
+			document.querySelector(".ofr-decline").style.display = "block";
+		});
+		document.querySelectorAll("[data-answer]").forEach((btn) =>
+			btn.addEventListener("click", async () => {
+				const answer = btn.dataset.answer;
+				if (answer === "accept" && !confirm({{ _("Accept this offer?") | tojson }})) return;
+				buttons().forEach((b) => (b.disabled = true));
+				$err.style.display = "none";
+				const form = new URLSearchParams({ token, answer, reason: (document.getElementById("ofr-reason") || {}).value || "" });
+				try {
+					const res = await fetch("/api/method/indian_hrms_compliance.hr.offer_flow.answer_offer", {
+						method: "POST",
+						headers: { "X-Frappe-CSRF-Token": csrf, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+						body: form,
+					});
+					const body = await res.json().catch(() => ({}));
+					if (!res.ok) throw new Error(message_of(body) || {{ _("Something went wrong. Please try again.") | tojson }});
+					const out = body.message || {};
+					if (out.url) window.location.href = out.url;
+					else window.location.reload();
+				} catch (e) {
+					show_error(e.message);
+					buttons().forEach((b) => (b.disabled = false));
+				}
+			})
+		);
+	})();
+</script>
+{% endif %}
+{% endblock page_content %}

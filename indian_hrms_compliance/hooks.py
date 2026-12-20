@@ -522,6 +522,8 @@ scheduler_events = {
 		"indian_hrms_compliance.controllers.employee_reminders.send_birthday_reminders",
 		"indian_hrms_compliance.controllers.employee_reminders.send_work_anniversary_reminders",
 		"indian_hrms_compliance.hr.doctype.interview.interview.send_daily_feedback_reminder",
+		# offers nobody answered by their valid-till date lapse and free the position
+		"indian_hrms_compliance.hr.offer_flow.lapse_offers",
 		"indian_hrms_compliance.hr.doctype.shift_assignment.shift_assignment.mark_expired_shift_assignments_as_inactive",
 		"indian_hrms_compliance.hr.doctype.job_opening.job_opening.close_expired_job_openings",
 		"indian_hrms_compliance.hr.doctype.probation_review.probation_review.create_probation_review_reminders",

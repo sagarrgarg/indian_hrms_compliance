@@ -15,7 +15,6 @@ from indian_hrms_compliance.hr.doctype.job_offer.job_offer import (
 	get_leave_allocations,
 	get_offer_acceptance_rate,
 )
-from indian_hrms_compliance.hr.doctype.job_offer.job_offer import make_employee as make_employee_from_job_offer
 from indian_hrms_compliance.hr.doctype.staffing_plan.test_staffing_plan import make_company
 from indian_hrms_compliance.overrides.employee_master import update_job_applicant_and_offer
 from indian_hrms_compliance.payroll.doctype.salary_structure.test_salary_structure import make_salary_structure
@@ -124,19 +123,6 @@ class TestJobOffer(HRMSTestSuite):
 		job_offer.reload()
 		self.assertEqual(job_offer.status, "Accepted")
 
-	def test_job_offer_without_job_applicant(self):
-		frappe.db.set_single_value("HR Settings", "check_vacancies", 0)
-		job_offer = create_job_offer(
-			applicant_name="Walk In Candidate",
-			applicant_email="walk_in_candidate@example.com",
-			status="Awaiting Response",
-		)
-		job_offer.submit()
-
-		job_offer.reload()
-		self.assertFalse(job_offer.job_applicant)
-		self.assertEqual(job_offer.applicant_name, "Walk In Candidate")
-
 	def test_duplicate_job_offer_for_same_email(self):
 		frappe.db.set_single_value("HR Settings", "check_vacancies", 0)
 		create_job_offer(
@@ -174,31 +160,6 @@ class TestJobOffer(HRMSTestSuite):
 			status="Awaiting Response",
 		).save()
 
-	def test_make_employee_without_job_applicant(self):
-		frappe.db.set_single_value("HR Settings", "check_vacancies", 0)
-		job_offer = create_job_offer(
-			applicant_name="Intern Candidate",
-			applicant_email="intern_candidate@example.com",
-			status="Awaiting Response",
-		)
-		job_offer.submit()
-
-		employee = make_employee_from_job_offer(job_offer.name)
-		self.assertEqual(employee.first_name, "Intern Candidate")
-		self.assertEqual(employee.personal_email, "intern_candidate@example.com")
-		self.assertEqual(employee.job_offer, job_offer.name)
-
-		employee.date_of_birth = "1990-05-08"
-		employee.date_of_joining = nowdate()
-		employee.gender = "Female"
-		employee.insert()
-
-		job_offer.reload()
-		self.assertEqual(job_offer.status, "Accepted")
-
-		job_offer.run_method("onload")
-		self.assertEqual(job_offer.get_onload("employee"), employee.name)
-
 	def test_onload_employee_ignores_unrelated_offers(self):
 		frappe.db.set_single_value("HR Settings", "check_vacancies", 0)
 		unrelated = create_job_offer(
@@ -209,24 +170,6 @@ class TestJobOffer(HRMSTestSuite):
 		unrelated.save()
 		unrelated.run_method("onload")
 		self.assertFalse(unrelated.get_onload("employee"))
-
-	def test_rejected_job_offer_not_accepted_on_employee_creation(self):
-		frappe.db.set_single_value("HR Settings", "check_vacancies", 0)
-		job_offer = create_job_offer(
-			applicant_name="Rejected Candidate",
-			applicant_email="rejected_candidate@example.com",
-			status="Rejected",
-		)
-		job_offer.submit()
-
-		employee = make_employee_from_job_offer(job_offer.name)
-		employee.date_of_birth = "1990-05-08"
-		employee.date_of_joining = nowdate()
-		employee.gender = "Female"
-		employee.insert()
-
-		job_offer.reload()
-		self.assertEqual(job_offer.status, "Rejected")
 
 	def test_rejected_job_offer_does_not_accept_job_applicant(self):
 		frappe.db.set_single_value("HR Settings", "check_vacancies", 0)

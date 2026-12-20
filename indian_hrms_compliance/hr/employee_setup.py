@@ -216,6 +216,8 @@ def _create_employee(d):
 			# Setting job_applicant here lets the Employee after_insert cascade mark
 			# the linked Job Applicant (and any Job Offer) as Accepted.
 			"job_applicant": d.job_applicant or None,
+			# the offer the person accepted: the requisition counts them as joined
+			"job_offer": d.get("job_offer") or None,
 			"create_user_permission": 1 if (cint(d.create_user) and cint(d.create_user_permission)) else 0,
 		}
 	)

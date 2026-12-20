@@ -487,25 +487,19 @@ def plan_note(seat, asking, designation) -> str:
 
 
 def joined(requisition: str) -> int:
-	"""People who joined through the requisition's job openings."""
-	return cint(
-		frappe.db.sql(
-			"""select count(e.name)
-			from `tabEmployee` e
-			join `tabJob Applicant` ja on ja.name = e.job_applicant
-			join `tabJob Opening` jo on jo.name = ja.job_title
-			where jo.job_requisition = %s""",
-			requisition,
-		)[0][0]
-	)
+	"""People who joined through the requisition: by their applicant's job opening, or by
+	the offer they accepted (counted once)."""
+	from indian_hrms_compliance.hr.offer_flow import joined_through
+
+	return len(joined_through(requisition))
 
 
 def on_employee_joined(doc, method=None):
 	"""Employee after_insert: fill the requisition when its last person joins."""
-	if not doc.get("job_applicant"):
-		return
-	opening = frappe.db.get_value("Job Applicant", doc.job_applicant, "job_title")
-	requisition = opening and frappe.db.get_value("Job Opening", opening, "job_requisition")
+	requisition = doc.get("job_offer") and frappe.db.get_value("Job Offer", doc.job_offer, "job_requisition")
+	if not requisition and doc.get("job_applicant"):
+		opening = frappe.db.get_value("Job Applicant", doc.job_applicant, "job_title")
+		requisition = opening and frappe.db.get_value("Job Opening", opening, "job_requisition")
 	if not requisition:
 		return
 	req = frappe.get_doc("Job Requisition", requisition)

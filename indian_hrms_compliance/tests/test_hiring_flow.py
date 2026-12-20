@@ -24,7 +24,9 @@ OTHER_MANAGER = "hire.other@example.com"
 PLAIN = "hire.plain@example.com"
 
 
-class TestHiringFlow(HRMSTestSuite):
+class HiringFixtures(HRMSTestSuite):
+	"""Departments, users and people for hiring tests (also used by test_offer_flow)."""
+
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
@@ -151,7 +153,8 @@ class TestHiringFlow(HRMSTestSuite):
 		doc.submit()
 		return doc
 
-	# -------------------------------------------------------------------- tests
+
+class TestHiringFlow(HiringFixtures):
 	def test_the_chart_decides_company_and_department(self):
 		doc = self.raised()
 		self.assertEqual(doc.status, "Pending")
@@ -300,21 +303,8 @@ class TestHiringFlow(HRMSTestSuite):
 			}
 		).insert()
 		self.assertEqual((offer.reports_to, offer.department), (self.sub, self.dept))
-
-		# outside the opening's pay band, only the MD may send the offer
-		frappe.db.set_value(
-			"Job Opening",
-			doc.job_opening,
-			{"lower_range": 15000, "upper_range": 25000, "salary_per": "Month"},
-		)
-		offer.gross = 40000
-		frappe.set_user(HR_HEAD)
-		self.assertRaises(frappe.ValidationError, offer.check_pay_band)
-		frappe.set_user(MD)
-		offer.check_pay_band()
-		offer.gross = 20000
-		frappe.set_user(HR_HEAD)
-		offer.check_pay_band()
+		self.assertEqual(offer.job_requisition, doc.name)
+		# the pay band and the answers are tested in test_offer_flow
 
 		frappe.set_user("Administrator")
 		self.employee("ZZ Joiner", self.dept, self.op, self.sub, job_applicant=applicant.name)

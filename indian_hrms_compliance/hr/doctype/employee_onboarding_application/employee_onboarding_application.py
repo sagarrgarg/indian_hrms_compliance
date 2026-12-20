@@ -53,6 +53,7 @@ from indian_hrms_compliance.overrides.employee_master import (
 	verhoeff_check_aadhaar,
 )
 
+from indian_hrms_compliance.hr import offer_flow
 from indian_hrms_compliance.hr.doctype.employee_family_member.employee_family_member import (
 	validate_family_members,
 )
@@ -125,6 +126,7 @@ HR_DRAFT_FIELDS = (
 	"employment_type",
 	"offer_letter",
 	"job_applicant",
+	"job_offer",
 	"target_branch",
 	"target_department",
 	"grade",
@@ -146,6 +148,8 @@ HR_DRAFT_FIELDS = (
 class EmployeeOnboardingApplication(Document):
 	def validate(self):
 		self._apply_invite_token()
+		# what the accepted offer fixed: role, place, joining date, pay, email and mobile
+		offer_flow.keep_offer_values(self)
 		self._normalise()
 		self._validate_statutory_ids()
 		self._validate_form_11()
@@ -1003,64 +1007,17 @@ def send_for_verification(name: str) -> str:
 
 @frappe.whitelist(methods=["POST"])
 def start_onboarding_from_offer(job_offer: str) -> str:
-	"""A Draft application for an accepted Job Offer, filled from the offer. HR
-	then sends the invite link from it, or fills it with the candidate if they
-	are in the office. Returns the open application when there already is one."""
+	"""The joining form of an accepted Job Offer: the open one, or a Draft filled from
+	the offer with a fresh invite link. HR sends the link, or fills the form with the
+	candidate at the desk."""
 	frappe.only_for(HR_ROLES)
 	offer = frappe.get_doc("Job Offer", job_offer)
 	offer.check_permission("read")
 	if offer.docstatus != 1 or offer.status != "Accepted":
 		frappe.throw(_("Start onboarding from a submitted Job Offer that the candidate accepted."))
-
-	applicant = frappe._dict(applicant_name=offer.applicant_name, email_id=offer.get("applicant_email"))
-	if offer.job_applicant:
-		applicant = (
-			frappe.db.get_value(
-				"Job Applicant",
-				offer.job_applicant,
-				["applicant_name", "email_id", "phone_number"],
-				as_dict=True,
-			)
-			or applicant
-		)
-	email = (applicant.email_id or "").strip().lower()
-	if not email:
+	if not (offer.applicant_email or "").strip():
 		frappe.throw(_("The offer has no candidate email: add it to the Job Applicant first."))
-
-	existing = frappe.db.get_value(
-		"Employee Onboarding Application",
-		{"personal_email": email, "status": ("in", ("Draft", "Pending Verification", "Verified"))},
-		"name",
-	)
-	if existing:
-		return existing
-
-	parts = (applicant.applicant_name or "").split()
-	doc = frappe.new_doc("Employee Onboarding Application")
-	doc.update(
-		{
-			"status": "Draft",
-			"first_name": parts[0] if parts else email.split("@")[0],
-			"last_name": " ".join(parts[1:]),
-			"personal_email": email,
-			"mobile_no": applicant.get("phone_number"),
-			"job_applicant": offer.job_applicant,
-			"target_company": offer.company,
-			"target_designation": offer.designation,
-			"date_of_joining": offer.get("date_of_joining"),
-		}
-	)
-	for target, source in (
-		("target_department", "department"),
-		("target_branch", "branch"),
-		("employment_type", "employment_type"),
-		("grade", "grade"),
-		("reports_to", "reports_to"),
-	):
-		if offer.get(source):
-			doc.set(target, offer.get(source))
-	doc.insert()
-	return doc.name
+	return offer_flow.joining_form_for(offer).name
 
 
 @frappe.whitelist()
@@ -1207,6 +1164,21 @@ def get_invite_prefill(token: str) -> dict:
 	draft = _resolve_invite_draft(token, throw_on_expired=True)
 	if not draft:
 		frappe.throw(_("This invite link is invalid or has already been used."))
+	fixed = {}
+	if draft.job_offer:
+		# the accepted offer fixed these: shown to the candidate, not editable
+		offer = frappe.db.get_value("Job Offer", draft.job_offer, ["ctc", "currency"], as_dict=True) or {}
+		fixed = {
+			"from_offer": 1,
+			"mobile_no": draft.mobile_no or "",
+			"target_department": draft.target_department or "",
+			"date_of_joining": frappe.format(draft.date_of_joining, {"fieldtype": "Date"})
+			if draft.date_of_joining
+			else "",
+			"ctc": frappe.utils.fmt_money(offer.get("ctc"), currency=offer.get("currency"))
+			if offer.get("ctc")
+			else "",
+		}
 	return {
 		"first_name": draft.first_name or "",
 		"middle_name": draft.middle_name or "",
@@ -1216,6 +1188,7 @@ def get_invite_prefill(token: str) -> dict:
 		"target_designation": draft.target_designation or "",
 		"has_offer_letter": bool(draft.offer_letter),
 		"expires_on": str(draft.invite_expires_on or ""),
+		**fixed,
 		**_onboarding_theme(draft.target_company),
 	}
 
@@ -1438,6 +1411,7 @@ def create_employee(name: str) -> dict:
 		"create_user_permission": 1,
 		"policies_to_ack": policies,
 		"job_applicant": doc.job_applicant,
+		"job_offer": doc.job_offer,
 		"onboarding_application": doc.name,
 	}
 	# the one way a joiner becomes an Employee (hr/joiner_gate.py)
@@ -1726,7 +1700,7 @@ def before_guest_insert(doc, method=None):
 	"""Hook target for the public Web Form. Applies the rate limit BEFORE the
 	doc-level validate() runs so a bot can't burn cycles on validation.
 	Wired via hooks.py doc_events."""
-	if frappe.session.user != "Guest":
+	if frappe.session.user != "Guest" or doc.flags.from_offer_acceptance:
 		return
 	_rate_limit_guest_submission(doc)
 
@@ -1782,7 +1756,7 @@ def _rate_limit_guest_submission(doc):
 def _count_guest_submission(doc):
 	"""Record a SUCCESSFUL guest submission against the daily limits. Called
 	from after_insert — by then every validator has passed and the row is in."""
-	if frappe.session.user != "Guest":
+	if frappe.session.user != "Guest" or doc.flags.from_offer_acceptance:
 		return
 	cache = frappe.cache
 	email_key = (doc.personal_email or "").strip().lower()

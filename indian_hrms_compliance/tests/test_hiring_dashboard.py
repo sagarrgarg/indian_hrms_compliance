@@ -179,8 +179,17 @@ def make_records(today):
 	# "Lapsed" is written even on a site whose Job Offer does not list it yet
 	offer("5", "Lapsed")
 	offer("6", "Awaiting Response", offer_date=add_days(today, -3), offer_valid_till=add_days(today, -1))
-	offer("7", "Draft", docstatus=0, gross=50000)
-	offer("Y", "Draft", docstatus=0, gross=15000)
+	# above the band (the offer marks it on save): 7 waits for approval, Y has both
+	offer("7", "Draft", docstatus=0, gross=50000, above_band=1, band_approved_by="Administrator")
+	offer(
+		"Y",
+		"Draft",
+		docstatus=0,
+		gross=25000,
+		above_band=1,
+		band_approved_by="Administrator",
+		band_md_approved_by="Administrator",
+	)
 	offer("F", "Accepted", date_of_joining=add_days(today, -2))
 	put(
 		"Job Offer",
@@ -463,7 +472,7 @@ class TestHiringDashboard(HRMSTestSuite):
 				"md": 1,
 				"slow_to_fill": 1,
 				"no_replacement": 1,
-				"outside_band": 1,
+				"above_band": 1,
 				"offer_expired": 1,
 				"joining_date_passed": 1,
 				"no_joining_form": 1,
@@ -472,8 +481,8 @@ class TestHiringDashboard(HRMSTestSuite):
 				"tasks_overdue": 1,
 			},
 		)
-		# the yearly band is read a month at a time: 15,000 is inside it
-		self.assertEqual(names["outside_band"], ["_T-HIRE-OFF-7"])
+		# approved by the HR Head only: still waiting; approved by both: not listed
+		self.assertEqual(names["above_band"], ["_T-HIRE-OFF-7"])
 		self.assertEqual(names["joining_date_passed"], ["_T-HIRE-OFF-3"])
 		self.assertEqual(names["no_joining_form"], ["_T-HIRE-OFF-3"])
 		self.assertEqual(names["no_replacement"], ["_T-HIRE-EMP-LEAVE"])

@@ -90,11 +90,10 @@ frappe.ui.form.on("Job Offer", {
 		set_per_cycle_label(frm);
 		bind_regional_inputs(frm);
 		bind_grade_reselect(frm);
-		add_email_button(frm);
 		render_offer_letter_preview(frm);
 
-		// Create Employee: the Hire dialog in public/js/erpnext/job_offer.js collects
-		// the statutory details (DOB, gender, PAN, UAN) an Employee needs here.
+		// The candidate answers on a private link: public/js/erpnext/job_offer.js has the
+		// Candidate buttons (link and email, accepted in person, did not join).
 
 		if (frm.doc.__onload && frm.doc.__onload.employee) {
 			frm.add_custom_button(__("Show Employee"), function () {
@@ -110,31 +109,6 @@ frappe.ui.form.on("Job Offer", {
 	},
 });
 
-function add_email_button(frm) {
-	if (
-		frm.doc.docstatus !== 1 ||
-		!["Ready to Send", "Awaiting Response"].includes(frm.doc.status)
-	) {
-		return;
-	}
-
-	const resend = frm.doc.status === "Awaiting Response";
-	const label = resend ? __("Resend Offer Letter") : __("Email Offer Letter");
-	frm.add_custom_button(label, () => {
-		email_offer_letter(frm);
-	});
-	if (!resend) frm.change_custom_button_type(label, null, "primary");
-}
-
-function email_offer_letter(frm) {
-	indian_hrms_compliance.print_utils.email_with_print(frm, {
-		print_format: frm.doc.offer_letter_print_format || "Job Offer Classic",
-		subject: __("Offer of Employment - {0}", [frm.doc.designation]),
-		recipients: frm.doc.applicant_email,
-		message: offer_letter_message(frm.doc),
-	});
-}
-
 function render_offer_letter_preview(frm) {
 	indian_hrms_compliance.print_utils.render_print_preview(
 		frm,
@@ -142,38 +116,6 @@ function render_offer_letter_preview(frm) {
 		frm.doc.docstatus === 2 ? null : frm.doc.offer_letter_print_format,
 	);
 }
-
-function offer_letter_message(doc) {
-	const escape = frappe.utils.escape_html;
-	const format_date = (date) => frappe.datetime.global_date_format(date);
-
-	const lines = [
-		__("Dear {0},", [escape(doc.applicant_name)]),
-		__(
-			"We are delighted to offer you the position of {0} at {1}. Please find attached your offer letter, which sets out the details of your role and compensation.",
-			[escape(doc.designation), escape(doc.company)],
-		),
-		doc.offer_valid_till
-			? __(
-					"This offer is valid until {0}. Please review the letter and confirm your acceptance by then.",
-					[format_date(doc.offer_valid_till)],
-			  )
-			: __("Please review the letter and confirm your acceptance at the earliest."),
-		doc.date_of_joining
-			? __("We look forward to welcoming you on {0}.", [format_date(doc.date_of_joining)])
-			: __("We look forward to welcoming you to the team."),
-		__("Regards,"),
-	];
-
-	return lines.map((line) => `<p>${line}</p>`).join("");
-}
-
-erpnext.job_offer.make_employee = function (frm) {
-	frappe.model.open_mapped_doc({
-		method: "indian_hrms_compliance.hr.doctype.job_offer.job_offer.make_employee",
-		frm: frm,
-	});
-};
 
 function set_calculation_basis(frm) {
 	const basis = frm.doc.calculate_component_amount_from;

@@ -6,12 +6,10 @@ import frappe
 from frappe import _
 from frappe.core.doctype.communication.communication import update_parent_document_on_communication
 from frappe.model.document import Document
-from frappe.model.mapper import get_mapped_doc
 from frappe.query_builder.functions import Sum
 from frappe.utils import (
 	cint,
 	flt,
-	fmt_money,
 	get_link_to_form,
 	get_weekday,
 	get_weekdays,
@@ -21,19 +19,23 @@ from frappe.utils import (
 )
 
 import indian_hrms_compliance
+from indian_hrms_compliance.hr import offer_flow
 
 
 class JobOffer(Document):
 	def onload(self):
 		employee = frappe.db.get_value("Employee", {"job_offer": self.name}, "name") or ""
 		self.set_onload("employee", employee)
+		self.set_onload("candidate_link", offer_flow.link_of(self))
 
 	def validate(self):
 		self.set_status()
-		self.fill_from_requisition()
+		# every offer is for an approved requisition, and takes its place from it
+		offer_flow.apply_requisition(self)
 		self.validate_vacancies()
 		self.validate_duplicate_job_offer()
 		self.set_compensation()
+		offer_flow.mark_band(self)
 		self.set_leave_details()
 
 	def set_status(self):
@@ -129,58 +131,12 @@ class JobOffer(Document):
 
 		return previous
 
-	def requisition(self):
-		"""The approved requisition the applicant came through, if any."""
-		opening = self.job_applicant and frappe.db.get_value("Job Applicant", self.job_applicant, "job_title")
-		name = opening and frappe.db.get_value("Job Opening", opening, "job_requisition")
-		if not name:
-			return None
-		return frappe.db.get_value(
-			"Job Requisition",
-			name,
-			["name", "status", "reports_to", "department", "branch", "designation", "company"],
-			as_dict=True,
-		)
-
-	def fill_from_requisition(self):
-		"""The place in the org chart the requisition was raised for (hiring SOP, step 8)."""
-		req = self.requisition()
-		if not req:
-			return
-		for field in ("reports_to", "department", "branch", "designation"):
-			if not self.get(field) and req.get(field):
-				self.set(field, req.get(field))
-
 	def before_submit(self):
-		self.check_pay_band()
-
-	def check_pay_band(self):
-		"""Inside the opening's pay band the HR Head sends the offer; outside it, the MD."""
-		opening = self.job_applicant and frappe.db.get_value("Job Applicant", self.job_applicant, "job_title")
-		if not opening or not flt(self.gross):
-			return
-		band = frappe.db.get_value(
-			"Job Opening", opening, ["lower_range", "upper_range", "salary_per"], as_dict=True
-		)
-		if not band or not flt(band.upper_range):
-			return
-		per_month = 12 if band.salary_per == "Year" else 1
-		low, high = flt(band.lower_range) / per_month, flt(band.upper_range) / per_month
-		if low <= flt(self.gross) <= high:
-			return
-		if "Hiring Approver" in frappe.get_roles():
-			return
-		frappe.throw(
-			_(
-				"The gross pay {0} a month is outside the pay band of the job opening ({1} to {2}). "
-				"An offer outside the band is sent by the MD (role Hiring Approver)."
-			).format(fmt_money(self.gross), fmt_money(low), fmt_money(high)),
-			title=_("Outside the pay band"),
-		)
+		# pay, joining date, valid-till date, a free position and the pay band
+		offer_flow.check_before_sending(self)
 
 	def validate_vacancies(self):
-		req = self.requisition()
-		if req and req.status in ("Open & Approved", "On Hold", "Filled"):
+		if self.job_requisition:
 			# the HR Head and the MD weighed it against the plan already (hiring SOP, step 3)
 			return
 		staffing_plan = get_staffing_plan_detail(self.designation, self.company, self.offer_date)
@@ -215,8 +171,15 @@ class JobOffer(Document):
 
 
 def update_job_applicant(status, job_applicant):
-	if job_applicant and status in ("Accepted", "Rejected"):
-		frappe.set_value("Job Applicant", job_applicant, "status", status)
+	if not job_applicant or status not in ("Accepted", "Rejected"):
+		return
+	if frappe.db.get_value("Job Applicant", job_applicant, "status") == status:
+		return  # set already, e.g. by the candidate's answer on the link
+	applicant = frappe.get_doc("Job Applicant", job_applicant)
+	applicant.status = status
+	# the offer's own status moves it, whoever moved the offer
+	applicant.flags.ignore_permissions = True
+	applicant.save()
 
 
 def get_staffing_plan_detail(designation, company, offer_date):
@@ -247,28 +210,6 @@ def get_staffing_plan_detail(designation, company, offer_date):
 	).run(as_dict=1)
 
 	return frappe._dict(detail[0]) if (detail and detail[0].parent) else None
-
-
-@frappe.whitelist()
-def make_employee(source_name: str, target_doc: str | Document | None = None):
-	def set_missing_values(source, target):
-		target.personal_email = source.applicant_email
-		target.first_name = source.applicant_name
-		target.job_offer = source.name
-
-	doc = get_mapped_doc(
-		"Job Offer",
-		source_name,
-		{
-			"Job Offer": {
-				"doctype": "Employee",
-				"field_map": {"applicant_name": "employee_name", "offer_date": "scheduled_confirmation_date"},
-			}
-		},
-		target_doc,
-		set_missing_values,
-	)
-	return doc
 
 
 def build_prospective_assignment(offer):

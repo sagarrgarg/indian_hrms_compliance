@@ -100,6 +100,7 @@
   "verified_by",
   "verified_on",
   "job_applicant",
+  "job_offer",
   "linked_employee",
   "employee_setup_tab",
   "setup_checks",
@@ -712,6 +713,15 @@
    "description": "Set when this application was launched from a Job Applicant's 'Send Onboarding Invite'. Carried onto the Employee on conversion so the applicant + offer are marked Accepted."
   },
   {
+   "description": "The offer the candidate accepted. Company, designation, department, joining date, pay, email and mobile come from it.",
+   "fieldname": "job_offer",
+   "fieldtype": "Link",
+   "label": "Job Offer",
+   "no_copy": 1,
+   "options": "Job Offer",
+   "read_only": 1
+  },
+  {
    "fieldname": "linked_employee",
    "fieldtype": "Link",
    "label": "Linked Employee",
@@ -907,7 +917,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-20 18:00:00.000000",
+ "modified": "2026-12-20 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Employee Onboarding Application",

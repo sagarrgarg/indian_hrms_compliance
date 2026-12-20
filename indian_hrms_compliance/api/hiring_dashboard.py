@@ -30,7 +30,6 @@ from frappe.utils import (
 	add_months,
 	cint,
 	date_diff,
-	flt,
 	get_datetime,
 	get_first_day,
 	get_last_day,
@@ -419,8 +418,9 @@ def _step_offer(scope):
 		"Job Offer",
 		_offers(scope, {"docstatus": ("<", 2), "status": ("in", OFFER_UNSENT)}),
 		_(
-			"Pick the salary structure and enter the CTC, then submit the offer and email it. "
-			"Pay above the opening's pay band needs the HR Head and the MD."
+			"Pick the salary structure and enter the CTC, and check the pay breakup. Pay above "
+			"the band needs the HR Head and then the MD to approve it. Submit the offer, then "
+			"send the candidate the link: Candidate, then Candidate Link, by email or copied."
 		),
 		age_field="creation",
 	)
@@ -435,8 +435,9 @@ def _step_accept(scope):
 		"Job Offer",
 		_offers(scope, {"docstatus": 1, "status": "Awaiting Response"}),
 		_(
-			"The candidate accepts with the link in the offer email. No answer in two or three "
-			"days? Call them."
+			"The candidate opens the link, sees the pay in full and accepts or declines. "
+			"Accepting opens their joining form. A walk-in accepts in person with the signed "
+			"offer. No answer in two or three days? Call them; on the valid-till date it lapses."
 		),
 		age_field="offer_date",
 	)
@@ -961,14 +962,14 @@ def _actions(scope):
 	)
 	_names_action(
 		actions,
-		"outside_band",
-		_("Draft offers outside the pay band"),
+		"above_band",
+		_("Draft offers above the pay band, not yet approved"),
 		"Job Offer",
-		_offers_outside_band(scope),
+		_offers_above_band(scope),
 		who=_("HR Head and MD"),
 		hint=_(
-			"The gross pay is outside the job opening's pay band, so the HR Head and the MD "
-			"approve it before it goes out."
+			"The pay is above the job opening's pay band, so the HR Head and then the MD "
+			"approve it on the offer before it is sent."
 		),
 	)
 	add(
@@ -1059,45 +1060,15 @@ def _leaving_without_replacement(scope):
 	return sorted(set(leaving) - replaced)
 
 
-def _offers_outside_band(scope):
-	"""Draft offers whose gross pay a month is outside the pay band of the applicant's job
-	opening: the rule of `JobOffer.check_pay_band`, over all drafts in three queries."""
-	drafts = frappe.get_all(
+def _offers_above_band(scope):
+	"""Draft offers above the pay band without both approvals. Each save marks the offer
+	(offer_flow.mark_band); the HR Head and then the MD approve it."""
+	rows = frappe.get_all(
 		"Job Offer",
-		filters=_offers(scope, {"docstatus": 0, "gross": (">", 0), "job_applicant": ("is", "set")}),
-		fields=["name", "gross", "job_applicant"],
+		filters=_offers(scope, {"docstatus": 0, "above_band": 1}),
+		fields=["name", "band_approved_by", "band_md_approved_by"],
 	)
-	if not drafts:
-		return []
-	opening_of = {
-		row.name: row.job_title
-		for row in frappe.get_all(
-			"Job Applicant",
-			filters={"name": ("in", sorted({row.job_applicant for row in drafts}))},
-			fields=["name", "job_title"],
-		)
-		if row.job_title
-	}
-	if not opening_of:
-		return []
-	bands = {
-		row.name: row
-		for row in frappe.get_all(
-			"Job Opening",
-			filters={"name": ("in", sorted(set(opening_of.values()))), "upper_range": (">", 0)},
-			fields=["name", "lower_range", "upper_range", "salary_per"],
-		)
-	}
-	outside = []
-	for row in drafts:
-		band = bands.get(opening_of.get(row.job_applicant))
-		if not band:
-			continue
-		per_month = 12 if band.salary_per == "Year" else 1
-		low, high = flt(band.lower_range) / per_month, flt(band.upper_range) / per_month
-		if not low <= flt(row.gross) <= high:
-			outside.append(row.name)
-	return outside
+	return [row.name for row in rows if not (row.band_approved_by and row.band_md_approved_by)]
 
 
 def _without_joining_form(offers):
