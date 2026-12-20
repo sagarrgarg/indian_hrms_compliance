@@ -789,6 +789,18 @@ def get_custom_fields():
 				"read_only": 1,
 			},
 			{
+				# the position the person fills: from their offer, or set by a System
+				# Manager adding them directly (hr/joiner_gate.py)
+				"fieldname": "job_requisition",
+				"fieldtype": "Link",
+				"label": _("Job Requisition"),
+				"options": "Job Requisition",
+				"insert_after": "job_offer",
+				"depends_on": "eval:doc.__islocal || doc.job_requisition",
+				"read_only_depends_on": "eval:!doc.__islocal",
+				"no_copy": 1,
+			},
+			{
 				"fieldname": "grade",
 				"fieldtype": "Link",
 				"label": _("Grade"),

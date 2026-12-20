@@ -29,7 +29,9 @@ BRANCH = "ZZ Offer Branch"
 AADHAAR = "999999990019"
 
 
-class TestOfferFlow(HiringFixtures):
+class OfferFixtures(HiringFixtures):
+	"""An approved requisition with one position, and builders for its applicants and offers."""
+
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
@@ -90,6 +92,7 @@ class TestOfferFlow(HiringFixtures):
 			"Job Opening", self.req.job_opening, {"upper_range": upper, "salary_per": "Month"}
 		)
 
+class TestOfferFlow(OfferFixtures):
 	# -------------------------------------------------------- the requisition
 	def test_an_offer_needs_an_applicant_of_an_approved_requisition(self):
 		with self.assertRaisesRegex(frappe.ValidationError, "Job Applicant"):

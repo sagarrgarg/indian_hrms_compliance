@@ -218,6 +218,7 @@ def _create_employee(d):
 			"job_applicant": d.job_applicant or None,
 			# the offer the person accepted: the requisition counts them as joined
 			"job_offer": d.get("job_offer") or None,
+			"job_requisition": d.get("job_requisition") or None,
 			"create_user_permission": 1 if (cint(d.create_user) and cint(d.create_user_permission)) else 0,
 		}
 	)

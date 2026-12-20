@@ -24,6 +24,7 @@ from indian_hrms_compliance.hr.doctype.employee_onboarding_application.employee_
 	generate_invite_link_full,
 	get_invite_prefill,
 )
+from indian_hrms_compliance.tests.legacy_forms import legacy_draft
 
 
 def _company_and_designation():
@@ -91,6 +92,10 @@ class TestDraftInvites(FrappeTestCase):
 			send_email=0,
 		)
 		args.update(kw)
+		if not frappe.db.exists(
+			"Employee Onboarding Application", {"personal_email": args["personal_email"], "status": "Draft"}
+		):
+			legacy_draft(args["personal_email"], self.company, self.designation)
 		return generate_invite_link_full(**args)
 
 	def test_url_carries_no_pii(self):
@@ -179,6 +184,8 @@ class TestDraftInvites(FrappeTestCase):
 		self.assertEqual(doc.target_company, self.company)
 		self.assertEqual(doc.target_designation, self.designation)
 		self.assertEqual(doc.invite_email, "merge.invite@example.com")
+		# the draft was started before offers were required: so is the submission
+		self.assertEqual(doc.legacy_no_offer, 1)
 		# Draft must be absorbed (deleted) — one live record per candidate.
 		self.assertFalse(
 			frappe.db.exists("Employee Onboarding Application", out["draft"]),

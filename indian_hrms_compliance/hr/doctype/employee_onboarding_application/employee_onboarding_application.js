@@ -62,6 +62,14 @@ frappe.ui.form.on(APP_DOCTYPE, {
 		frm.set_df_property("dpdp_consent", "read_only", 1);
 		setup_photo_check(frm);
 		lock_offer_values(frm);
+		if (frm.doc.legacy_no_offer) {
+			frm.set_intro(__("Started before job offers were required: it joins without one."), "yellow");
+		} else if (frm.is_new() && !frm.doc.job_offer) {
+			frm.set_intro(
+				__("A joining form comes from an accepted Job Offer: open the offer and use Joining Form."),
+				"orange",
+			);
+		}
 		if (frm.is_new()) return;
 
 		if (frm.doc.employee_onboarding) {

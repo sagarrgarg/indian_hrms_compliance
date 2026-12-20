@@ -149,6 +149,7 @@ HR_DRAFT_FIELDS = (
 class EmployeeOnboardingApplication(Document):
 	def validate(self):
 		self._apply_invite_token()
+		self._check_source()
 		# what the accepted offer fixed: role, place, joining date, pay, email and mobile
 		offer_flow.keep_offer_values(self)
 		self._normalise()
@@ -160,6 +161,44 @@ class EmployeeOnboardingApplication(Document):
 		self._validate_earlier_pay()
 		self._validate_required_documents()
 		self._validate_status_transitions()
+
+	def _check_source(self):
+		"""A joining form comes from an accepted Job Offer: the draft made on acceptance, the
+		candidate's submission of it, or HR filling it at the desk for a walk-in who accepted
+		in person. Forms started before offers were required keep their way, flagged
+		(legacy_no_offer: set by the patch, carried by a submission of such a form, or by
+		server code that loads old forms with flags.started_before_offers)."""
+		if self.job_offer:
+			self.legacy_no_offer = 0
+			if self.is_new():
+				offer = frappe.db.get_value("Job Offer", self.job_offer, ["docstatus", "status"], as_dict=True)
+				if not offer or offer.docstatus != 1 or offer.status != "Accepted":
+					frappe.throw(
+						_("Job Offer {0} is not accepted: a joining form opens only from an accepted offer.").format(
+							self.job_offer
+						),
+						title=_("Offer not accepted"),
+					)
+			return
+		if not self.is_new():
+			# never turned on by hand
+			before = self.get_doc_before_save()
+			self.legacy_no_offer = cint(before.legacy_no_offer) if before else cint(self.legacy_no_offer)
+			return
+		if getattr(self, "_started_before_offers", False) or self.flags.started_before_offers:
+			self.legacy_no_offer = 1
+			return
+		self.legacy_no_offer = 0
+		if frappe.session.user == "Guest":
+			frappe.throw(_("Open the joining form from the link HR sent you."), title=_("Link needed"))
+		frappe.throw(
+			_(
+				"A joining form comes from an accepted Job Offer: open the offer and use Joining Form. "
+				"For a walk-in, add them as a Job Applicant (source Walk In), make the offer and mark it "
+				"Accepted in Person."
+			),
+			title=_("Start from the job offer"),
+		)
 
 	def on_update(self):
 		self._link_document_files()
@@ -676,6 +715,7 @@ class EmployeeOnboardingApplication(Document):
 			for f in ("first_name", "middle_name", "last_name"):
 				if draft.get(f) and not self.get(f):
 					self.set(f, draft.get(f))
+			self._started_before_offers = bool(draft.legacy_no_offer) and not draft.job_offer
 			# Absorb the draft after WE are safely inserted (see after_insert).
 			self._invite_draft_name = draft.name
 			return
@@ -687,6 +727,8 @@ class EmployeeOnboardingApplication(Document):
 		if not parsed:
 			return
 
+		# no code issues these any more: a live one was sent before offers were required
+		self._started_before_offers = True
 		self.invited = 1
 		self.invite_email = parsed.get("email") or self.invite_email
 		self.invite_expires_on = parsed.get("expires_on") or self.invite_expires_on
@@ -1043,8 +1085,10 @@ def generate_invite_link_full(
 	offer_letter: str | None = None,
 	job_applicant: str | None = None,
 ) -> dict:
-	"""HR-only: create (or refresh) a DRAFT Employee Onboarding Application and
-	hand back an opaque invite link for the candidate.
+	"""HR-only: refresh the DRAFT Employee Onboarding Application of the email and
+	hand back an opaque invite link for the candidate. The draft is an accepted
+	offer's (made on acceptance) or one started before offers were required; a new
+	candidate is invited from their Job Offer, never from here.
 
 	Privacy model (v3):
 	  * The URL carries ONLY a random 48-char token — no names, no email, no
@@ -1089,6 +1133,21 @@ def generate_invite_link_full(
 		{"personal_email": personal_email, "status": "Draft"},
 		"name",
 	)
+	# A new joining form comes only from an accepted Job Offer (its Joining Form button).
+	# Here a draft gets a fresh link: an offer's, or one started before offers were required.
+	source = (
+		frappe.db.get_value("Employee Onboarding Application", existing, ["job_offer", "legacy_no_offer"])
+		if existing
+		else None
+	)
+	if not source or not any(source):
+		frappe.throw(
+			_(
+				"Invite a candidate from their accepted Job Offer: open the offer and use Joining Form, "
+				"or Candidate Link before they accept."
+			),
+			title=_("Start from the job offer"),
+		)
 	draft = (
 		frappe.get_doc("Employee Onboarding Application", existing)
 		if existing
@@ -1283,6 +1342,7 @@ def setup_checks(doc) -> list[dict]:
 		return {"label": label, "ok": bool(ok), "fix": "" if ok else fix}
 
 	return [
+		offer_check(doc, row),
 		row(
 			_("Application Verified"),
 			doc.status == "Verified",
@@ -1307,6 +1367,21 @@ def setup_checks(doc) -> list[dict]:
 		earlier_pay_check(doc, row),
 		*before_joining_check(doc, row),
 	]
+
+
+def offer_check(doc, row):
+	"""The joiner comes through an accepted Job Offer whose requisition still has a place.
+	A form started before offers were required joins without one, and says so."""
+	if not doc.job_offer:
+		if doc.get("legacy_no_offer"):
+			return row(_("Job offer: none, the form was started before offers were required"), True, "")
+		return row(
+			_("Accepted job offer"),
+			False,
+			_("Make the joining form from an accepted Job Offer (requisition, opening, applicant, offer)."),
+		)
+	problem = offer_flow.joining_problem(doc.job_offer)
+	return row(_("Accepted job offer with a free position"), not problem, problem)
 
 
 def before_joining_check(doc, row):
@@ -1437,6 +1512,7 @@ def create_employee(name: str) -> dict:
 		"policies_to_ack": policies,
 		"job_applicant": doc.job_applicant,
 		"job_offer": doc.job_offer,
+		"job_requisition": doc.job_offer and frappe.db.get_value("Job Offer", doc.job_offer, "job_requisition"),
 		"onboarding_application": doc.name,
 	}
 	# the one way a joiner becomes an Employee (hr/joiner_gate.py)

@@ -102,6 +102,7 @@
   "job_applicant",
   "job_offer",
   "employee_onboarding",
+  "legacy_no_offer",
   "linked_employee",
   "employee_setup_tab",
   "setup_checks",
@@ -731,6 +732,16 @@
    "read_only": 1
   },
   {
+   "default": "0",
+   "depends_on": "eval:doc.legacy_no_offer",
+   "description": "Started before a job offer was required: it may still join without one.",
+   "fieldname": "legacy_no_offer",
+   "fieldtype": "Check",
+   "label": "Started Before Job Offers",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "linked_employee",
    "fieldtype": "Link",
    "label": "Linked Employee",
@@ -926,7 +937,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-20 21:00:00.000000",
+ "modified": "2026-12-21 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Employee Onboarding Application",

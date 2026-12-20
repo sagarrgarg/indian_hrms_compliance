@@ -91,8 +91,6 @@ doctype_js["Compliance Return Definition"] = [
 ]
 doctype_js["HRMS Task"] = ["public/js/cadence_schedule.js", "public/js/hrms_task.js"]
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
-# Employee list: HR adds a joiner through an onboarding application (hr/joiner_gate.py)
-doctype_list_js = {"Employee": "public/js/employee_list.js"}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
 

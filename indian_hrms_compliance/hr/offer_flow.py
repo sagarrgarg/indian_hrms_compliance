@@ -134,8 +134,8 @@ def check_requisition_open(req):
 
 
 def joined_through(requisition: str) -> set:
-	"""Employees who joined through the requisition: by their applicant's job opening, or
-	by the offer they accepted."""
+	"""Employees who joined through the requisition: by their applicant's job opening, by
+	the offer they accepted, or by the requisition set on them."""
 	people = set(
 		frappe.db.sql_list(
 			"""select e.name
@@ -156,7 +156,32 @@ def joined_through(requisition: str) -> set:
 				requisition,
 			)
 		)
+	if frappe.get_meta("Employee").has_field("job_requisition"):
+		# stamped from the offer, or set by a System Manager adding someone directly
+		people.update(frappe.get_all("Employee", filters={"job_requisition": requisition}, pluck="name"))
 	return people
+
+
+def joining_problem(job_offer: str) -> str:
+	"""Why the offer cannot make an employee now, or "": it must be accepted, and its
+	requisition must have a position nobody has joined in yet."""
+	offer = frappe.db.get_value(
+		"Job Offer", job_offer, ["docstatus", "status", "job_requisition"], as_dict=True
+	)
+	if not offer:
+		return _("Job Offer {0} does not exist.").format(job_offer)
+	if offer.docstatus != 1 or offer.status != "Accepted":
+		return _("Job Offer {0} is {1}: only an accepted offer makes an employee.").format(
+			job_offer, _(offer.status or "Draft")
+		)
+	if not offer.job_requisition:
+		return ""
+	positions = cint(frappe.db.get_value("Job Requisition", offer.job_requisition, "no_of_positions"))
+	if len(joined_through(offer.job_requisition)) >= positions:
+		return _("All {0} positions of Job Requisition {1} are filled: raise one for another position.").format(
+			positions, offer.job_requisition
+		)
+	return ""
 
 
 def offers_holding(requisition: str, exclude: str | None = None) -> list:

@@ -1,23 +1,26 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
-"""A new employee comes only through an Employee Onboarding Application.
+"""A new employee comes only through the hiring chain: an approved Job Requisition, its
+Job Opening, a Job Applicant, an accepted Job Offer, and the joining form (Employee
+Onboarding Application) whose Create Employee makes the Employee. A walk-in is a Job
+Applicant with source Walk In whose offer is accepted in person.
 
-The candidate fills the form from an invite link, or HR fills it with a walk-in
-candidate on the desk; Create Employee on the application then makes the
-Employee. Nobody else adds an Employee: not from the Employee list, a link
-field, Duplicate, a Job Offer, Data Import or the API. Only a System Manager
-may still add one directly, for setup, repair or a bulk import.
+Nobody else adds an Employee: not from the Employee list, a link field, Duplicate,
+Data Import or the API. A System Manager may still add one directly, for setup,
+repair or a bulk import, but only against an approved Job Requisition with an open
+position (the Employee's Job Requisition field), so every person fills a position.
 
-Two approved paths open the gate for their own insert (approved_path): Create
-Employee on the application, and an Employee Transfer that gives the person a
-new Employee ID in another company (an existing employee, not a joiner).
+Approved paths open the gate for their own insert (approved_path): Create Employee on
+the joining form, an Employee Transfer that gives the person a new Employee ID in
+another company, and a virtual record of an existing employee.
 """
 
 from contextlib import contextmanager
 
 import frappe
 from frappe import _
+from frappe.utils import cint
 
 DIRECT_ADD_ROLE = "System Manager"
 FLAG = "employee_insert_approved"
@@ -39,22 +42,54 @@ def approved_path():
 
 
 def guard_employee_insert(doc, method=None):
-	"""Employee before_insert: refuse an employee that skipped the onboarding application."""
-	if frappe.flags.get(FLAG) or may_add_directly():
+	"""Employee before_insert: refuse an employee that skipped the hiring chain."""
+	if frappe.flags.get(FLAG):
 		return
 	# site install, migration and the setup wizard make their own records
 	if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch:
 		return
 	if frappe.flags.in_setup_wizard:
 		return
+	if may_add_directly():
+		check_direct_add(doc)
+		return
 	frappe.throw(
 		_(
-			"Add employees through an Employee Onboarding Application: send the candidate the invite link, "
-			"or for a walk-in open a new application and fill it in with them. Only a System Manager can add "
-			"an employee directly."
+			"A new employee comes through the hiring chain: an approved Job Requisition, a Job Applicant "
+			"(source Walk In for a walk-in), an accepted Job Offer, then Create Employee on the joining "
+			"form. Only a System Manager adds an employee directly, against an approved requisition."
 		),
-		title=_("Use an Onboarding Application"),
+		title=_("Use the hiring chain"),
 	)
+
+
+def check_direct_add(doc):
+	"""A System Manager's direct add fills a position of an approved Job Requisition."""
+	# the test suites (this app's and ERPNext's) add their people as Administrator
+	if frappe.flags.in_test and not frappe.flags.get("check_direct_add"):
+		return
+	from indian_hrms_compliance.hr.offer_flow import check_requisition_open, joined_through, offers_holding
+
+	if not doc.get("job_requisition"):
+		frappe.throw(
+			_(
+				"Set the Job Requisition this person fills. A System Manager adds an employee directly "
+				"only against an approved requisition with an open position."
+			),
+			title=_("Requisition needed"),
+		)
+	req = frappe.get_doc("Job Requisition", doc.job_requisition)
+	check_requisition_open(req)
+	positions = cint(req.no_of_positions)
+	joined = len(joined_through(req.name))
+	holding = len(offers_holding(req.name))
+	if joined + holding >= positions:
+		frappe.throw(
+			_("All {0} positions of Job Requisition {1} are taken: {2} joined and {3} offers out.").format(
+				positions, req.name, joined, holding
+			),
+			title=_("No position left"),
+		)
 
 
 def hide_direct_add(bootinfo):

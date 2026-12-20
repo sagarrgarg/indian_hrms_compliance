@@ -24,6 +24,7 @@ from indian_hrms_compliance.hr import pay_assignment, statutory_ids, virtual_emp
 from indian_hrms_compliance.hr.doctype.employee_onboarding_application import (
 	employee_onboarding_application as eoa,
 )
+from indian_hrms_compliance.tests.legacy_forms import legacy
 from indian_hrms_compliance.tests.pay_fixture import active_structure
 from indian_hrms_compliance.tests.utils import HRMSTestSuite
 
@@ -120,7 +121,7 @@ class TestPayAndVirtualRecords(HRMSTestSuite):
 	def application(self, **extra):
 		frappe.flags.in_web_form = True
 		try:
-			app = frappe.get_doc(
+			app = legacy(
 				{
 					"doctype": "Employee Onboarding Application",
 					"first_name": "Pay",

@@ -35,6 +35,7 @@ from indian_hrms_compliance.hr.doctype.employee_profile_change_request import (
 	employee_profile_change_request as pcr,
 )
 from indian_hrms_compliance.hr.phone_punch import PhonePunchError, guard_checkin
+from indian_hrms_compliance.tests.legacy_forms import legacy, legacy_draft
 from indian_hrms_compliance.tests.pay_fixture import active_structure
 from indian_hrms_compliance.tests.utils import HRMSTestSuite
 
@@ -136,7 +137,7 @@ class TestOnboardingSetupAndSelfPhoto(HRMSTestSuite):
 			frappe.flags.in_web_form = False
 
 	def _application(self, email, **extra):
-		return frappe.get_doc(
+		return legacy(
 			{
 				"doctype": "Employee Onboarding Application",
 				"first_name": "Onboard",
@@ -294,7 +295,7 @@ class TestOnboardingSetupAndSelfPhoto(HRMSTestSuite):
 		self.assertFalse([m for m in frappe.local.message_log if "has no roles" in str(m)])
 		# Create Employee opened the gate for its own insert only
 		frappe.set_user(HR_USER)
-		with self.assertRaisesRegex(frappe.ValidationError, "Employee Onboarding Application"):
+		with self.assertRaisesRegex(frappe.ValidationError, "hiring chain"):
 			self.new_employee("ZZ OB After").insert()
 		self.assertEqual(
 			frappe.db.get_value("Employee", out["employee"], "user_id"), "ob.joiner.login@example.com"
@@ -361,12 +362,12 @@ class TestOnboardingSetupAndSelfPhoto(HRMSTestSuite):
 
 	def test_hr_cannot_add_an_employee_directly(self):
 		frappe.set_user(HR_USER)
-		with self.assertRaisesRegex(frappe.ValidationError, "Employee Onboarding Application"):
+		with self.assertRaisesRegex(frappe.ValidationError, "hiring chain"):
 			self.new_employee("ZZ OB Direct").insert()
 		# nor by Data Import
 		frappe.flags.in_import = True
 		try:
-			with self.assertRaisesRegex(frappe.ValidationError, "Employee Onboarding Application"):
+			with self.assertRaisesRegex(frappe.ValidationError, "hiring chain"):
 				self.new_employee("ZZ OB Imported").insert()
 		finally:
 			frappe.flags.in_import = False
@@ -462,6 +463,7 @@ class TestOnboardingSetupAndSelfPhoto(HRMSTestSuite):
 			app.save()
 
 	def test_the_invite_keeps_what_hr_set_on_the_draft(self):
+		legacy_draft("ob.invited@example.com", self.company, self.designation)
 		out = eoa.generate_invite_link_full(
 			first_name="Onboard",
 			personal_email="ob.invited@example.com",

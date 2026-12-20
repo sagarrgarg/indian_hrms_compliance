@@ -21,6 +21,7 @@ from frappe.tests.utils import FrappeTestCase
 from indian_hrms_compliance.hr.doctype.employee_onboarding_application.employee_onboarding_application import (
 	generate_invite_link_full,
 )
+from indian_hrms_compliance.tests.legacy_forms import legacy, legacy_draft
 
 REQUIRED_DOCS = [
 	{"document_type": "PAN Card", "document": "/files/pan.pdf"},
@@ -83,20 +84,18 @@ class TestGuestRateLimit(FrappeTestCase):
 		_clear_keys(email)
 		# Attempt 1: missing documents → validation throws.
 		with self.assertRaises(ValidationError):
-			frappe.get_doc(_payload(email, "RLAPD1111R", documents=[], is_fresher=0)).insert(
-				ignore_permissions=True
-			)
+			legacy(_payload(email, "RLAPD1111R", documents=[], is_fresher=0)).insert(ignore_permissions=True)
 		# Attempt 2 (fixed): must succeed — the failed try must not count.
-		doc = frappe.get_doc(_payload(email, "RLAPD1111R")).insert(ignore_permissions=True)
+		doc = legacy(_payload(email, "RLAPD1111R")).insert(ignore_permissions=True)
 		self.assertTrue(doc.name)
 		_clear_keys(email)
 
 	def test_second_public_submission_same_email_blocked(self):
 		email = "twice.test@example.com"
 		_clear_keys(email)
-		frappe.get_doc(_payload(email, "RLBPD2222R")).insert(ignore_permissions=True)
+		legacy(_payload(email, "RLBPD2222R")).insert(ignore_permissions=True)
 		with self.assertRaises(ValidationError) as ctx:
-			frappe.get_doc(_payload(email, "RLCPD3333R")).insert(ignore_permissions=True)
+			legacy(_payload(email, "RLCPD3333R")).insert(ignore_permissions=True)
 		self.assertIn("already", str(ctx.exception).lower())
 		_clear_keys(email)
 
@@ -108,6 +107,9 @@ class TestGuestRateLimit(FrappeTestCase):
 
 		# HR issues an invite (draft + opaque token) for the same email.
 		frappe.set_user("Administrator")
+		legacy_draft(
+			email, frappe.db.get_value("Company", {}, "name"), frappe.db.get_value("Designation", {}, "name")
+		)
 		out = generate_invite_link_full(
 			first_name="Invited",
 			personal_email=email,
@@ -121,9 +123,7 @@ class TestGuestRateLimit(FrappeTestCase):
 		frappe.local.request_ip = "203.0.113.150"
 
 		# Despite the exhausted counter, the invited submission goes through.
-		doc = frappe.get_doc(_payload(email, "RLDPD4444R", invite_token=token)).insert(
-			ignore_permissions=True
-		)
+		doc = legacy(_payload(email, "RLDPD4444R", invite_token=token)).insert(ignore_permissions=True)
 		self.assertEqual(doc.invited, 1)
 		_clear_keys(email)
 
@@ -136,6 +136,9 @@ class TestGuestRateLimit(FrappeTestCase):
 		frappe.cache.set_value(f"onboarding-rl:ip:{ip}", 99, expires_in_sec=600)
 
 		frappe.set_user("Administrator")
+		legacy_draft(
+			email, frappe.db.get_value("Company", {}, "name"), frappe.db.get_value("Designation", {}, "name")
+		)
 		out = generate_invite_link_full(
 			first_name="Capped",
 			personal_email=email,
@@ -149,5 +152,5 @@ class TestGuestRateLimit(FrappeTestCase):
 		frappe.local.request_ip = ip
 
 		with self.assertRaises(ValidationError):
-			frappe.get_doc(_payload(email, "RLEPD5555R", invite_token=token)).insert(ignore_permissions=True)
+			legacy(_payload(email, "RLEPD5555R", invite_token=token)).insert(ignore_permissions=True)
 		frappe.cache.delete_value(f"onboarding-rl:ip:{ip}")
