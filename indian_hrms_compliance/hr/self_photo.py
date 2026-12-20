@@ -6,7 +6,8 @@
 With HR Settings "Self photo required in the app" ticked, the employee app
 opens only after the employee takes or uploads a photo of their face, and a
 phone punch is refused until that photo is in. The one-face check runs in the
-app (public/face/face_check.mjs); the server stores the photo and keeps the
+app (public/face/face_check.js, loaded from face_check_url()); the server
+stores the photo and keeps the
 Employee flag `self_photo_checked`:
 
   * set when the employee's first photo comes in through the app, when the app
@@ -21,7 +22,9 @@ in as a profile change request and HR approves it.
 """
 
 import base64
+import hashlib
 import io
+import os
 
 import frappe
 from frappe import _
@@ -29,6 +32,54 @@ from frappe.utils import cint
 
 FIELD = "self_photo_checked"
 MAX_PHOTO_BYTES = 5 * 1024 * 1024
+
+# The one-face check and the files it loads (public/face). Browsers load it from
+# face_check_url(): /assets is cached for a year (immutable on Frappe Cloud), so
+# the URL carries a hash of these files and changes whenever one of them does.
+FACE_URL = "/assets/indian_hrms_compliance/face/face_check.js"
+FACE_FILES = (
+	"face_check.js",
+	"vision_bundle.js",
+	"vision_wasm_internal.js",
+	"vision_wasm_internal.wasm",
+	"blaze_face_short_range.tflite",
+)
+_face_versions: dict = {}
+
+
+def face_check_version() -> str:
+	"""A short hash of the face check files. It is worked out again only when a
+	file's size or time on disk changes."""
+	folder = frappe.get_app_path("indian_hrms_compliance", "public", "face")
+	stamp = []
+	for name in FACE_FILES:
+		try:
+			info = os.stat(os.path.join(folder, name))
+		except OSError:
+			continue
+		stamp.append((name, info.st_size, info.st_mtime_ns))
+	stamp = tuple(stamp)
+	if stamp not in _face_versions:
+		digest = hashlib.md5(usedforsecurity=False)
+		for name, _size, _mtime in stamp:
+			digest.update(name.encode())
+			with open(os.path.join(folder, name), "rb") as f:
+				for chunk in iter(lambda: f.read(1 << 20), b""):
+					digest.update(chunk)
+		_face_versions.clear()
+		_face_versions[stamp] = digest.hexdigest()[:12]
+	return _face_versions[stamp]
+
+
+def face_check_url() -> str:
+	return f"{FACE_URL}?v={face_check_version()}"
+
+
+@frappe.whitelist(allow_guest=True, methods=["GET"])
+def get_face_check_url() -> str:
+	"""Where a browser loads the one-face check from: the employee app, the desk
+	onboarding form (walk-ins) and the candidate's onboarding form."""
+	return face_check_url()
 
 
 def required() -> bool:

@@ -285,9 +285,22 @@ function print_consent_page(frm) {
 }
 
 // The photo must show exactly one face: the same check the employee app and the
-// candidate's web form run (/assets/indian_hrms_compliance/face/face_check.mjs).
-// The plain attach button is hidden so a photo cannot skip the check.
-const FACE_CHECK_MODULE = "/assets/indian_hrms_compliance/face/face_check.mjs";
+// candidate's web form run (public/face/face_check.js, loaded from the URL the
+// server gives: its ?v= changes with the files, so the browser does not keep an
+// old copy). The plain attach button is hidden so a photo cannot skip the check.
+let face_check_loading = null;
+function load_face_check() {
+	if (!face_check_loading) {
+		face_check_loading = frappe
+			.xcall("indian_hrms_compliance.hr.self_photo.get_face_check_url", {}, "GET")
+			.then((url) => import(url))
+			.catch((error) => {
+				face_check_loading = null;
+				throw error;
+			});
+	}
+	return face_check_loading;
+}
 
 function setup_photo_check(frm) {
 	const field = frm.get_field("photo");
@@ -312,7 +325,7 @@ function setup_photo_check(frm) {
 	if (frm.doc.photo) $box.find(".ihc-photo-preview").attr("src", frm.doc.photo).show();
 
 	const say = (text, colour) => $box.find(".ihc-photo-msg").css("color", colour || "#555").text(text);
-	const face_check = () => import(FACE_CHECK_MODULE);
+	const face_check = load_face_check;
 	face_check()
 		.then((m) => m.warmUp())
 		.catch(() => {});

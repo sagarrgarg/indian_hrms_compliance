@@ -22,6 +22,6 @@ indian_hrms_compliance/public/roster
 indian_hrms_compliance/www/roster.html
 
 # self photo face detector runtime, copied from @mediapipe/tasks-vision at build
-indian_hrms_compliance/public/face/vision_bundle.mjs
+indian_hrms_compliance/public/face/vision_bundle.js
 indian_hrms_compliance/public/face/vision_wasm_internal.js
 indian_hrms_compliance/public/face/vision_wasm_internal.wasm

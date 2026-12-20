@@ -91,15 +91,16 @@ export default defineConfig({
 	},
 })
 
-// The face detector used by the self photo check (public/face/face_check.mjs)
+// The face detector used by the self photo check (public/face/face_check.js)
 // is served from the app's public folder, so the employee app and the public
 // onboarding form load the same files. They come from @mediapipe/tasks-vision
-// and are copied there on every build (they are not kept in git).
+// and are copied there on every build (they are not kept in git). The module is
+// renamed to .js: Frappe Cloud serves .mjs with a type browsers refuse to run.
 function copyFaceRuntime() {
 	const from = path.resolve(__dirname, "node_modules/@mediapipe/tasks-vision")
 	const to = path.resolve(__dirname, "../indian_hrms_compliance/public/face")
 	const files = [
-		["vision_bundle.mjs", "vision_bundle.mjs"],
+		["vision_bundle.mjs", "vision_bundle.js"],
 		["wasm/vision_wasm_internal.js", "vision_wasm_internal.js"],
 		["wasm/vision_wasm_internal.wasm", "vision_wasm_internal.wasm"],
 	]

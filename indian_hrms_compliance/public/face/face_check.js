@@ -2,14 +2,23 @@
 // to know the person by. It runs in the browser with MediaPipe's face detector
 // (Apache-2.0); the photo is not sent anywhere to be checked.
 //
-// The detector's runtime (vision_bundle.mjs and vision_wasm_internal.*) is
+// The detector's runtime (vision_bundle.js and vision_wasm_internal.*) is
 // copied here from @mediapipe/tasks-vision when the app is built (see
 // frontend/vite.config.js); the model file is kept in this folder.
+//
+// The modules end in .js, not .mjs: Frappe Cloud serves .mjs as
+// application/octet-stream with nosniff, and a browser refuses to run a module
+// served with that type. Load this file from the URL hr/self_photo.py gives
+// (face_check_url): its ?v= changes with the files, so a phone does not keep an
+// old copy (/assets is cached for a year), and it is passed on to the files
+// this module loads.
 //
 // Used by the employee app (self photo popup, photo change request) and by the
 // public onboarding form, so the rule is the same everywhere.
 
 const BASE = new URL("./", import.meta.url).href
+const VERSION = new URL(import.meta.url).search
+const asset = (name) => BASE + name + VERSION
 
 // A detection counts as a face from this score up: on the whole photo, and
 // (stricter, since a crop of a small photo gives the model little to go on) in a crop.
@@ -38,14 +47,14 @@ let detectorPromise = null
 function loadDetector() {
 	if (!detectorPromise) {
 		detectorPromise = (async () => {
-			const vision = await import(BASE + "vision_bundle.mjs")
+			const vision = await import(asset("vision_bundle.js"))
 			return vision.FaceDetector.createFromOptions(
 				{
-					wasmLoaderPath: BASE + "vision_wasm_internal.js",
-					wasmBinaryPath: BASE + "vision_wasm_internal.wasm",
+					wasmLoaderPath: asset("vision_wasm_internal.js"),
+					wasmBinaryPath: asset("vision_wasm_internal.wasm"),
 				},
 				{
-					baseOptions: { modelAssetPath: BASE + "blaze_face_short_range.tflite", delegate: "CPU" },
+					baseOptions: { modelAssetPath: asset("blaze_face_short_range.tflite"), delegate: "CPU" },
 					runningMode: "IMAGE",
 					minDetectionConfidence: 0.5,
 				}

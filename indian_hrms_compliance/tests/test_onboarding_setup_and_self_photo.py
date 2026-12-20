@@ -12,11 +12,14 @@ Self photo (HR Settings "Self photo required in the app"): the app asks for a
 photo until the employee's photo is checked; the first photo is used at once, a
 later one goes through HR as a profile change request; a photo changed any other
 way must be taken again; a phone punch waits for the photo. The one-face check
-itself runs in the browser (public/face/face_check.mjs) and is tested there.
+itself runs in the browser (public/face/face_check.js) and is tested there; the
+URL it is loaded from is tested here.
 """
 
 import base64
 import io
+import os
+import tempfile
 import urllib.parse
 from unittest.mock import patch
 
@@ -508,6 +511,54 @@ class TestOnboardingSetupAndSelfPhoto(HRMSTestSuite):
 		self.assertEqual((app.target_company, app.target_designation), (self.company, self.designation))
 		# the open application again, not a second one
 		self.assertEqual(eoa.start_onboarding_from_offer(offer.name), name)
+
+	# --------------------------------------------------------------- face check files
+
+	def test_the_face_check_is_loaded_from_a_versioned_js_url(self):
+		# .js, not .mjs: Frappe Cloud serves .mjs with a type browsers refuse
+		url = self_photo.face_check_url()
+		path, _, query = url.partition("?")
+		self.assertEqual(path, "/assets/indian_hrms_compliance/face/face_check.js")
+		self.assertRegex(query, r"^v=[0-9a-f]{12}$")
+		self.assertFalse([f for f in self_photo.FACE_FILES if f.endswith(".mjs")])
+		self.assertEqual(self_photo.FACE_FILES[0], "face_check.js")
+		# the candidate's form loads it before any login
+		self.assertIn(self_photo.get_face_check_url, frappe.guest_methods)
+		frappe.set_user("Guest")
+		self.assertEqual(self_photo.get_face_check_url(), url)
+
+	def test_the_face_check_version_changes_with_its_files(self):
+		with tempfile.TemporaryDirectory() as folder:
+			for name in self_photo.FACE_FILES:
+				with open(os.path.join(folder, name), "wb") as f:
+					f.write(name.encode())
+			with patch.object(self_photo.frappe, "get_app_path", return_value=folder):
+				first = self_photo.face_check_version()
+				self.assertEqual(self_photo.face_check_version(), first)
+				with open(os.path.join(folder, "vision_wasm_internal.wasm"), "wb") as f:
+					f.write(b"a newer runtime")
+				second = self_photo.face_check_version()
+				self.assertNotEqual(second, first)
+				with open(os.path.join(folder, "face_check.js"), "wb") as f:
+					f.write(b"a newer check")
+				self.assertNotIn(self_photo.face_check_version(), (first, second))
+
+	def test_no_loader_imports_an_mjs_module(self):
+		# every place that loads the check asks the server for its URL
+		app = frappe.get_app_path("indian_hrms_compliance")
+		roots = [app, os.path.join(os.path.dirname(app), "frontend", "src")]
+		found = []
+		for root in roots:
+			for dirpath, dirnames, filenames in os.walk(root):
+				dirnames[:] = [d for d in dirnames if d not in ("node_modules", "tests", "frontend")]
+				for name in filenames:
+					if not name.endswith((".js", ".vue", ".json", ".py", ".html")):
+						continue
+					with open(os.path.join(dirpath, name), encoding="utf-8", errors="ignore") as f:
+						text = f.read()
+					if "face_check.mjs" in text or "vision_bundle.mjs" in text:
+						found.append(os.path.relpath(os.path.join(dirpath, name), root))
+		self.assertEqual(found, [])
 
 	# --------------------------------------------------------------- self photo
 
