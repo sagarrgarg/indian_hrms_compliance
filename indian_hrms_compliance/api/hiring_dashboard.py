@@ -1007,7 +1007,8 @@ def _actions(scope):
 		_without_joining_form(waiting),
 		who=_("HR"),
 		hint=_(
-			"Open the offer and press Start Onboarding (under Hire), then send the candidate the Invite Link."
+			"Open the offer and press Candidate, then Joining Form. On the form, press Invite Link "
+			"and send it to the candidate."
 		),
 	)
 	add(

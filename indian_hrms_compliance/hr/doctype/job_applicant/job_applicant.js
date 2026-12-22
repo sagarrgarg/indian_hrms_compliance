@@ -74,6 +74,12 @@ frappe.ui.form.on("Job Applicant", {
 			}
 		}
 
+		// a shortlisted candidate is offered the job from here (hiring SOP HR-01, step 8)
+		const has_offer = frm.doc.__onload && frm.doc.__onload.job_offer;
+		if (!frm.doc.__islocal && frm.doc.status == "Shortlisted" && !has_offer) {
+			frm.add_custom_button(__("Create Job Offer"), () => frm.events.new_job_offer(frm)).addClass("btn-primary");
+		}
+
 		if (!frm.doc.__islocal && frm.doc.status == "Accepted") {
 			if (frm.doc.__onload && frm.doc.__onload.employee) {
 				frm.add_custom_button(__("Show Employee"), function () {
@@ -91,16 +97,18 @@ frappe.ui.form.on("Job Applicant", {
 			} else {
 				$('[data-doctype="Employee Onboarding"]').find("button").hide();
 				$('[data-doctype="Job Offer"]').find("button").show();
-				frm.add_custom_button(__("Create Job Offer"), function () {
-					frappe.route_options = {
-						job_applicant: frm.doc.name,
-						applicant_name: frm.doc.applicant_name,
-						designation: frm.doc.job_opening || frm.doc.designation,
-					};
-					frappe.new_doc("Job Offer");
-				});
+				frm.add_custom_button(__("Create Job Offer"), () => frm.events.new_job_offer(frm));
 			}
 		}
+	},
+
+	new_job_offer: function (frm) {
+		frappe.route_options = {
+			job_applicant: frm.doc.name,
+			applicant_name: frm.doc.applicant_name,
+			designation: frm.doc.job_opening || frm.doc.designation,
+		};
+		frappe.new_doc("Job Offer");
 	},
 
 	get_interview_for_dashboard: function (frm) {
