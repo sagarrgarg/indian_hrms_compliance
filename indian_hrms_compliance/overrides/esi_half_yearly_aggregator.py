@@ -54,7 +54,7 @@ def aggregate_esi_half_yearly(esi_hy_name):
 	if doc.filing_status == "Filed":
 		frappe.throw(
 			_(
-				"ESI Half Yearly Return {0} is Filed — un-file it (set status back to Draft) before re-aggregating."
+				"ESI Half Yearly Return {0} is already filed. The HR Manager can reopen it."
 			).format(doc.name)
 		)
 

@@ -39,6 +39,6 @@ class LWFReturn(Document):
 		if existing:
 			frappe.throw(
 				_(
-					"An LWF Return already exists for {0} / {1} / {2}–{3}: {4}. Cancel it first."
+					"An LWF Return already exists for {0} / {1} / {2}–{3}: {4}. Use that one, or delete it if it is not filed."
 				).format(self.company, self.state, self.period_start, self.period_end, existing)
 			)

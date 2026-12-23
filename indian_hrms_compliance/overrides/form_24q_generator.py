@@ -52,6 +52,7 @@ from frappe.utils import (
 from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
 	get_mapping_for_company,
 )
+from indian_hrms_compliance.overrides.filed_returns import save_step
 from indian_hrms_compliance.payroll.doctype.tds_return_form_24q.tds_return_form_24q import (
 	get_quarter_dates,
 )
@@ -490,7 +491,7 @@ def generate_form_24q(form_24q_name):
 	doc.check_permission("write")
 	if doc.filing_status == "Filed":
 		frappe.throw(
-			_("TDS Return {0} is already Filed — cancel it first to regenerate.").format(doc.name)
+			_("TDS Return {0} is already filed. The HR Manager can reopen it.").format(doc.name)
 		)
 	if doc.filing_status == "Cancelled":
 		frappe.throw(_("TDS Return {0} is Cancelled.").format(doc.name))
@@ -560,7 +561,7 @@ def generate_form_24q(form_24q_name):
 
 	doc.filing_status = "Generated"
 	doc.generated_on = now()
-	doc.save(ignore_permissions=True)
+	save_step(doc)
 
 	# Build + attach the RPU .txt.
 	txt_content = _build_rpu_txt(doc)
@@ -594,5 +595,5 @@ def mark_form_24q_filed(form_24q_name, ack_number):
 	doc.filing_status = "Filed"
 	doc.filed_on = nowdate()
 	doc.ack_number = ack_number
-	doc.save(ignore_permissions=True)
+	save_step(doc)
 	return doc.name

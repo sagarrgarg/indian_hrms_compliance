@@ -59,7 +59,8 @@
    "label": "Company",
    "reqd": 1,
    "in_list_view": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "set_only_once": 1
   },
   {
    "fieldname": "fiscal_year",
@@ -68,7 +69,8 @@
    "label": "Fiscal Year",
    "reqd": 1,
    "in_list_view": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "set_only_once": 1
   },
   {
    "fieldname": "quarter",
@@ -78,7 +80,8 @@
    "reqd": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "description": "Q1 = Apr-Jun, Q2 = Jul-Sep, Q3 = Oct-Dec, Q4 = Jan-Mar. Annexure II is mandatory for Q4."
+   "description": "Q1 = Apr-Jun, Q2 = Jul-Sep, Q3 = Oct-Dec, Q4 = Jan-Mar. Annexure II is mandatory for Q4.",
+   "set_only_once": 1
   },
   {
    "fieldname": "column_break_id",
@@ -284,7 +287,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-18 12:00:00.000000",
+ "modified": "2026-12-23 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "TDS Return Form 24Q",

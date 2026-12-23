@@ -154,18 +154,20 @@ class TestNewEmployeeSetup(FrappeTestCase):
 	# ---- curated policy acknowledgements ------------------------------
 
 	def _make_policy(self, title):
-		return frappe.get_doc(
+		policy = frappe.get_doc(
 			{
 				"doctype": "HRMS Policy",
 				"policy_name": title,
 				"policy_category": "Other",
 				"company": self.company,
 				"version": "1.0",
-				"status": "Active",
 				"effective_date": "2026-01-01",
+				"content_html": "<p>Text</p>",
 				"requires_acknowledgement": 1,
 			}
 		).insert(ignore_permissions=True)
+		policy.submit()
+		return policy
 
 	def _has_ack(self, employee, policy):
 		return bool(

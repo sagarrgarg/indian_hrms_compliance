@@ -10,12 +10,21 @@
 //   - "Download ECR File" quick link when ecr_file is attached.
 
 frappe.ui.form.on("PF ECR Filing", {
-	refresh(frm) {
-		frm.disable_save();  // status changes only via the buttons below.
-		if (!frm.is_new()) {
-			frm.enable_save();
-		}
+	onload(frm) {
+		if (frm.is_new()) frm.trigger("company");
+	},
 
+	// the code is mandatory: take it from the company, where it is kept
+	company(frm) {
+		if (!frm.doc.company) return;
+		frappe.db.get_value("Company", frm.doc.company, "pf_establishment_code").then(({ message }) => {
+			if (message?.pf_establishment_code) {
+				frm.set_value("establishment_code", message.pf_establishment_code);
+			}
+		});
+	},
+
+	refresh(frm) {
 		if (frm.is_new()) return;
 
 		// Generate ECR — only on Draft (or re-generate on Generated for fix-ups).

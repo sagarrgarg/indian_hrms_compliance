@@ -15,6 +15,7 @@ Workflow:
      .txt file, attaches it, and flips status to Generated.
   3. HR uploads the .txt on the EPFO portal, pays the challan, then
      clicks "Mark as Filed" → captures challan_number + flips to Filed.
+     A filed return no longer changes (overrides/filed_returns.py).
 
 All wage-base / contribution math lives in
 overrides/pf_ecr_generator.py — this class is intentionally thin.
@@ -23,11 +24,14 @@ overrides/pf_ecr_generator.py — this class is intentionally thin.
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt, formatdate, getdate
+from frappe.utils import flt, formatdate, get_first_day, getdate
 
 
 class PFECRFiling(Document):
 	def autoname(self):
+		if self.wage_month:
+			# any day picked in the month means that month: two filings of a month must meet
+			self.wage_month = get_first_day(self.wage_month)
 		self._compute_wage_month_label()
 		earlier = frappe.db.count("PF ECR Filing", {"company": self.company, "wage_month": self.wage_month})
 		if earlier:
@@ -90,7 +94,7 @@ class PFECRFiling(Document):
 		if clash:
 			frappe.throw(
 				_(
-					"A PF ECR Filing already exists for {0} / {1}: {2}. Cancel it first or edit the existing one."
+					"A PF ECR Filing already exists for {0} / {1}: {2}. Use that one, or delete it."
 				).format(self.company, formatdate(self.wage_month), clash)
 			)
 

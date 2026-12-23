@@ -48,7 +48,8 @@
    "label": "Company",
    "reqd": 1,
    "in_list_view": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "set_only_once": 1
   },
   {
    "fieldname": "state",
@@ -57,7 +58,8 @@
    "label": "State",
    "reqd": 1,
    "in_list_view": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "set_only_once": 1
   },
   {
    "fieldname": "lwf_registration_number",
@@ -87,13 +89,15 @@
    "fieldtype": "Date",
    "label": "Period Start",
    "reqd": 1,
-   "in_list_view": 1
+   "in_list_view": 1,
+   "set_only_once": 1
   },
   {
    "fieldname": "period_end",
    "fieldtype": "Date",
    "label": "Period End",
-   "reqd": 1
+   "reqd": 1,
+   "set_only_once": 1
   },
   {
    "fieldname": "status_section",
@@ -164,7 +168,8 @@
    "fieldname": "rows",
    "fieldtype": "Table",
    "options": "LWF Return Row",
-   "label": "Rows"
+   "label": "Rows",
+   "read_only": 1
   },
   {
    "fieldname": "file_section",
@@ -203,7 +208,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-20 12:00:00.000000",
+ "modified": "2026-12-23 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "LWF Return",

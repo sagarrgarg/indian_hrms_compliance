@@ -395,10 +395,7 @@ def get_setup_defaults(company: str | None = None) -> dict:
 	if days > 0:
 		out["probation_months"] = max(1, round(days / 30))
 
-	out["policies"] = frappe.get_all(
-		"HRMS Policy",
-		filters={"status": "Active", "requires_acknowledgement": 1, "company": company},
-		fields=["name", "policy_name", "version"],
-		order_by="policy_name asc",
-	)
+	from indian_hrms_compliance.hr.doctype.hrms_policy.hrms_policy import policies_to_acknowledge
+
+	out["policies"] = policies_to_acknowledge(company)
 	return out

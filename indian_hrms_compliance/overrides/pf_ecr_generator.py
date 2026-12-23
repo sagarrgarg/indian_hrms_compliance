@@ -65,6 +65,7 @@ from frappe.utils import (
 from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
 	get_mapping_for_company,
 )
+from indian_hrms_compliance.overrides.filed_returns import save_step
 from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 
@@ -738,7 +739,7 @@ def generate_pf_ecr(pf_ecr_filing_name):
 	if doc.filing_status == "Filed":
 		frappe.throw(
 			_(
-				"PF ECR Filing {0} is already Filed — cannot regenerate. Cancel it first if you need to refile."
+				"PF ECR Filing {0} is already filed. For wages added since, make a new filing for the month: it carries only what this one did not."
 			).format(doc.name)
 		)
 	if doc.filing_status == "Cancelled":
@@ -798,7 +799,7 @@ def generate_pf_ecr(pf_ecr_filing_name):
 	doc.exceptions = "\n".join(exceptions) if exceptions else ""
 
 	# Save before attaching file (so attachment can reference doc.name).
-	doc.save(ignore_permissions=True)
+	save_step(doc)
 
 	# Build and attach the ECR text file.
 	txt_content = _build_ecr_txt(rows)
@@ -828,5 +829,5 @@ def mark_pf_ecr_filed(pf_ecr_filing_name, challan_number=None):
 	doc.filed_on = nowdate()
 	if challan_number:
 		doc.challan_number = challan_number
-	doc.save(ignore_permissions=True)
+	save_step(doc)
 	return doc.name

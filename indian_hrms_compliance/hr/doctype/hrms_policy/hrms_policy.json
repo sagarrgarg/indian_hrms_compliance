@@ -22,8 +22,13 @@
   "content_html",
   "attachment",
   "versioning_section",
+  "supersedes",
+  "column_break_versioning",
   "superseded_by",
-  "superseded_date"
+  "superseded_date",
+  "retired_on",
+  "retired_reason",
+  "amended_from"
  ],
  "fields": [
   {
@@ -37,7 +42,8 @@
    "label": "Policy Name",
    "reqd": 1,
    "in_list_view": 1,
-   "in_global_search": 1
+   "in_global_search": 1,
+   "set_only_once": 1
   },
   {
    "fieldname": "policy_category",
@@ -54,7 +60,10 @@
    "label": "Version",
    "reqd": 1,
    "default": "1.0",
-   "in_list_view": 1
+   "in_list_view": 1,
+   "set_only_once": 1,
+   "no_copy": 1,
+   "description": "Fixed once saved. A change to a published policy is a new, higher version."
   },
   {
    "fieldname": "status",
@@ -64,7 +73,10 @@
    "default": "Draft",
    "reqd": 1,
    "in_list_view": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "Draft until submitted, Active from then on, Superseded when a newer version takes over."
   },
   {
    "fieldname": "column_break_meta",
@@ -74,8 +86,8 @@
    "fieldname": "effective_date",
    "fieldtype": "Date",
    "label": "Effective Date",
-   "mandatory_depends_on": "eval:doc.status=='Active'",
-   "description": "Date from which this policy version is in force. Required when publishing."
+   "description": "Date from which this version is in force. Needed to submit.",
+   "no_copy": 1
   },
   {
    "fieldname": "requires_acknowledgement",
@@ -89,7 +101,7 @@
    "label": "Acknowledgement Due (days)",
    "default": "7",
    "depends_on": "eval:doc.requires_acknowledgement",
-   "description": "Days after effective date by which employees must acknowledge."
+   "description": "Days to acknowledge, from the effective date, or from the day it is assigned if that is later."
   },
   {
    "fieldname": "policy_owner",
@@ -107,13 +119,14 @@
    "fieldname": "content_html",
    "fieldtype": "Text Editor",
    "label": "Policy Content",
-   "description": "Inline body of the policy. Searchable. Shown to employees on acknowledgement."
+   "description": "Shown to employees when they acknowledge. A policy needs this text or the PDF to be submitted."
   },
   {
    "fieldname": "attachment",
    "fieldtype": "Attach",
    "label": "Canonical PDF",
-   "description": "Optional signed PDF version (auditable)."
+   "description": "Optional signed PDF of this version.",
+   "no_copy": 1
   },
   {
    "fieldname": "company",
@@ -123,13 +136,26 @@
    "reqd": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "description": "Each Company has its own Policy library — Policies are not shared across Companies. For multi-Co groups, clone per-Company as needed."
+   "description": "Each Company has its own Policy library — Policies are not shared across Companies. For multi-Co groups, clone per-Company as needed.",
+   "set_only_once": 1
   },
   {
    "fieldname": "versioning_section",
    "fieldtype": "Section Break",
-   "label": "Versioning",
-   "collapsible": 1
+   "label": "Versioning"
+  },
+  {
+   "fieldname": "supersedes",
+   "fieldtype": "Link",
+   "label": "Supersedes",
+   "options": "HRMS Policy",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "The version this one replaces, filled from the policy name and company."
+  },
+  {
+   "fieldname": "column_break_versioning",
+   "fieldtype": "Column Break"
   },
   {
    "fieldname": "superseded_by",
@@ -137,18 +163,47 @@
    "label": "Superseded By",
    "options": "HRMS Policy",
    "read_only": 1,
-   "description": "Set automatically when a newer version is published with the same Policy Name."
+   "description": "Filled when the next version is submitted.",
+   "no_copy": 1
   },
   {
    "fieldname": "superseded_date",
    "fieldtype": "Date",
    "label": "Superseded Date",
-   "read_only": 1
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "The date the next version takes effect."
+  },
+  {
+   "fieldname": "retired_on",
+   "fieldtype": "Date",
+   "label": "Retired On",
+   "read_only": 1,
+   "no_copy": 1,
+   "depends_on": "eval:doc.retired_on"
+  },
+  {
+   "fieldname": "retired_reason",
+   "fieldtype": "Small Text",
+   "label": "Reason for Retiring",
+   "read_only": 1,
+   "no_copy": 1,
+   "depends_on": "eval:doc.retired_on"
+  },
+  {
+   "fieldname": "amended_from",
+   "fieldtype": "Link",
+   "label": "Amended From",
+   "options": "HRMS Policy",
+   "read_only": 1,
+   "no_copy": 1,
+   "print_hide": 1,
+   "hidden": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-05-27 22:00:00.000000",
+ "modified": "2026-12-23 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HRMS Policy",
@@ -164,7 +219,8 @@
    "report": 1,
    "role": "HR Manager",
    "share": 1,
-   "write": 1
+   "write": 1,
+   "submit": 1
   },
   {
    "create": 1,
@@ -186,5 +242,6 @@
  "sort_order": "DESC",
  "states": [],
  "title_field": "policy_name",
- "track_changes": 1
+ "track_changes": 1,
+ "is_submittable": 1
 }

@@ -55,6 +55,7 @@ from frappe.utils import (
 from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
 	get_mapping_for_company,
 )
+from indian_hrms_compliance.overrides.filed_returns import save_step
 from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 ESI_SETTINGS = (
@@ -945,9 +946,9 @@ def generate_esi_monthly(esi_monthly_name):
 	doc.check_permission("write")
 	if doc.filing_status == "Filed":
 		frappe.throw(
-			_("ESI Monthly Contribution {0} is already Filed — cancel it first to regenerate.").format(
-				doc.name
-			)
+			_(
+				"ESI Monthly Contribution {0} is already filed. For wages added since, make a new one for the month: it carries only what this one did not."
+			).format(doc.name)
 		)
 	if doc.filing_status == "Cancelled":
 		frappe.throw(_("ESI Monthly Contribution {0} is Cancelled.").format(doc.name))
@@ -987,7 +988,7 @@ def generate_esi_monthly(esi_monthly_name):
 		)
 	doc.exceptions = "\n".join(exceptions) if exceptions else ""
 
-	doc.save(ignore_permissions=True)
+	save_step(doc)
 
 	csv_content = _build_esi_csv(rows)
 	_attach_csv_file(doc, csv_content)
@@ -1015,5 +1016,5 @@ def mark_esi_filed(esi_monthly_name, challan_number=None):
 	doc.filed_on = nowdate()
 	if challan_number:
 		doc.challan_number = challan_number
-	doc.save(ignore_permissions=True)
+	save_step(doc)
 	return doc.name

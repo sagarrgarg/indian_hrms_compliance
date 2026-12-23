@@ -39,7 +39,8 @@
    "label": "Company",
    "reqd": 1,
    "in_list_view": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "set_only_once": 1
   },
   {
    "fieldname": "fiscal_year",
@@ -47,7 +48,8 @@
    "options": "Fiscal Year",
    "label": "Fiscal Year",
    "reqd": 1,
-   "in_list_view": 1
+   "in_list_view": 1,
+   "set_only_once": 1
   },
   {
    "fieldname": "period",
@@ -57,7 +59,8 @@
    "reqd": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "description": "Apr-Sep (due 11 Nov) or Oct-Mar (due 11 May)."
+   "description": "Apr-Sep (due 11 Nov) or Oct-Mar (due 11 May).",
+   "set_only_once": 1
   },
   {
    "fieldname": "column_break_id",
@@ -143,7 +146,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-20 12:00:00.000000",
+ "modified": "2026-12-23 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "ESI Half Yearly Return",

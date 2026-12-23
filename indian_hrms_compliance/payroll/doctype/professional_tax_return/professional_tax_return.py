@@ -8,8 +8,8 @@ employees on submitted Salary Slips. State filing frequency drives
 the period rollup (monthly for KA/MH/GJ/AP/TG/WB/MP; half-yearly for
 TN/KL).
 
-Workflow: Draft → Generated → Filed. Each transition is one-way
-unless Cancelled."""
+Workflow: Draft → Generated → Filed, by its own actions only
+(overrides/filed_returns.py). The HR Manager can reopen a filed one."""
 
 import frappe
 from frappe import _
@@ -44,6 +44,6 @@ class ProfessionalTaxReturn(Document):
 		if existing:
 			frappe.throw(
 				_(
-					"A PT Return already exists for {0} / {1} / {2}–{3}: {4}. Cancel it first."
+					"A PT Return already exists for {0} / {1} / {2}–{3}: {4}. Use that one, or delete it if it is not filed."
 				).format(self.company, self.state, self.period_start, self.period_end, existing)
 			)

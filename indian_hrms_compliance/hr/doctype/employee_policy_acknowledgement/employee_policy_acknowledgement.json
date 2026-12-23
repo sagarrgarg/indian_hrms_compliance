@@ -22,11 +22,14 @@
   "last_reminder_sent_on",
   "column_break_status",
   "acknowledged_at",
+  "acknowledged_by",
   "acknowledged_via",
   "ip_address",
   "signature_section",
   "signed_text",
-  "notes"
+  "signed_copy",
+  "notes",
+  "amended_from"
  ],
  "fields": [
   {
@@ -41,7 +44,8 @@
    "options": "Employee",
    "reqd": 1,
    "in_list_view": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "set_only_once": 1
   },
   {
    "fieldname": "employee_name",
@@ -71,7 +75,8 @@
    "options": "HRMS Policy",
    "reqd": 1,
    "in_list_view": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "set_only_once": 1
   },
   {
    "fieldname": "policy_name_fetched",
@@ -105,24 +110,30 @@
    "fieldname": "status",
    "fieldtype": "Select",
    "label": "Status",
-   "options": "Pending\nAcknowledged",
+   "options": "Pending\nAcknowledged\nClosed",
    "default": "Pending",
    "reqd": 1,
    "in_list_view": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "Closed: the policy version was replaced or retired before it was acknowledged."
   },
   {
    "fieldname": "due_date",
    "fieldtype": "Date",
    "label": "Due Date",
-   "in_list_view": 1
+   "in_list_view": 1,
+   "read_only": 1,
+   "no_copy": 1
   },
   {
    "fieldname": "last_reminder_sent_on",
    "fieldtype": "Date",
    "label": "Last Overdue Reminder Sent On",
    "read_only": 1,
-   "description": "Updated by the daily scheduler; prevents duplicate reminders within a day."
+   "description": "Updated by the daily scheduler; prevents duplicate reminders within a day.",
+   "no_copy": 1
   },
   {
    "fieldname": "column_break_status",
@@ -132,20 +143,32 @@
    "fieldname": "acknowledged_at",
    "fieldtype": "Datetime",
    "label": "Acknowledged At",
-   "read_only": 1
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "acknowledged_by",
+   "fieldtype": "Link",
+   "label": "Acknowledged By",
+   "options": "User",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "The employee, or the HR person who recorded the signed paper copy."
   },
   {
    "fieldname": "acknowledged_via",
    "fieldtype": "Select",
    "label": "Acknowledged Via",
    "options": "\nDesk\nPWA\nEmail Link\nIn-Person",
-   "read_only": 1
+   "read_only": 1,
+   "no_copy": 1
   },
   {
    "fieldname": "ip_address",
    "fieldtype": "Data",
    "label": "IP Address",
-   "read_only": 1
+   "read_only": 1,
+   "no_copy": 1
   },
   {
    "fieldname": "signature_section",
@@ -158,17 +181,37 @@
    "fieldtype": "Small Text",
    "label": "Signed Text",
    "read_only": 1,
-   "description": "The acknowledgement statement shown to the employee at the time they acknowledged."
+   "description": "The acknowledgement statement shown to the employee at the time they acknowledged.",
+   "no_copy": 1
+  },
+  {
+   "fieldname": "signed_copy",
+   "fieldtype": "Attach",
+   "label": "Signed Copy",
+   "read_only": 1,
+   "no_copy": 1,
+   "depends_on": "eval:doc.signed_copy",
+   "description": "The paper copy the employee signed, when HR recorded it for them."
   },
   {
    "fieldname": "notes",
    "fieldtype": "Small Text",
    "label": "Notes"
+  },
+  {
+   "fieldname": "amended_from",
+   "fieldtype": "Link",
+   "label": "Amended From",
+   "options": "Employee Policy Acknowledgement",
+   "read_only": 1,
+   "no_copy": 1,
+   "print_hide": 1,
+   "hidden": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-05-27 22:00:00.000000",
+ "modified": "2026-12-23 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Employee Policy Acknowledgement",
@@ -176,7 +219,6 @@
  "permissions": [
   {
    "create": 1,
-   "delete": 1,
    "email": 1,
    "export": 1,
    "print": 1,
@@ -199,12 +241,12 @@
   },
   {
    "read": 1,
-   "write": 1,
    "role": "Employee"
   }
  ],
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": [],
- "track_changes": 1
+ "track_changes": 1,
+ "is_submittable": 1
 }

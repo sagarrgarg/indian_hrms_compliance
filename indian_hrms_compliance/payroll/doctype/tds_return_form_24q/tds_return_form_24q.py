@@ -91,7 +91,7 @@ class TDSReturnForm24Q(Document):
 		if existing:
 			frappe.throw(
 				_(
-					"A TDS Return already exists for {0} / {1} / {2}: {3}. Cancel it first."
+					"A TDS Return already exists for {0} / {1} / {2}: {3}. Use that one, or delete it if it is not filed."
 				).format(self.company, self.fiscal_year, self.quarter, existing)
 			)
 

@@ -1,30 +1,111 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
+"""One employee's acknowledgement of one policy version.
+
+It is made for a published policy and stays a draft (Pending) until it is signed, which
+submits it. The employee signs it for themselves, in the employee app or on the desk; HR can
+only record a paper copy the employee signed, with the copy attached. Nothing on it is typed
+by hand except the notes, and a signed one is not cancelled: it is the evidence."""
+
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import now
+from frappe.utils import add_days, cint, cstr, getdate, now, today
+
+HR_ROLES = {"HR Manager", "HR User", "System Manager"}
+
+# Written when the record is made or signed, never by hand.
+RECORD_FIELDS = (
+	"status",
+	"due_date",
+	"acknowledged_at",
+	"acknowledged_by",
+	"acknowledged_via",
+	"ip_address",
+	"signed_text",
+	"signed_copy",
+)
 
 
 class EmployeePolicyAcknowledgement(Document):
+	def onload(self):
+		self.set_onload("is_own", _is_own(self))
+
+	def before_insert(self):
+		for field in RECORD_FIELDS:
+			self.set(field, None)
+		self.status = "Pending"
+
+		policy = frappe.db.get_value(
+			"HRMS Policy",
+			self.policy,
+			[
+				"policy_name",
+				"version",
+				"company",
+				"status",
+				"docstatus",
+				"effective_date",
+				"acknowledgement_due_days",
+			],
+			as_dict=True,
+		)
+		if not policy or policy.docstatus != 1 or policy.status != "Active":
+			frappe.throw(_("Only a policy in force can be acknowledged."))
+		if frappe.db.get_value("Employee", self.employee, "company") != policy.company:
+			frappe.throw(_("This policy is of {0}, not of the employee's company.").format(policy.company))
+		if frappe.db.exists(
+			"Employee Policy Acknowledgement", {"employee": self.employee, "policy": self.policy}
+		):
+			frappe.throw(_("This employee already has an acknowledgement for this policy version."))
+
+		days = policy.acknowledgement_due_days
+		if days is None:
+			days = frappe.db.get_single_value("HR Settings", "default_policy_ack_due_days") or 7
+		# whoever joins long after the policy took effect gets the same days from today
+		self.due_date = add_days(max(getdate(policy.effective_date), getdate(today())), cint(days))
+		self.signed_text = _(
+			"I acknowledge that I have read and understood the policy '{0}' version {1} "
+			"effective {2}, and agree to abide by it."
+		).format(policy.policy_name, policy.version, policy.effective_date)
+
 	def validate(self):
 		before = self.get_doc_before_save()
-		# Once acknowledged, the record is immutable on status (audit integrity).
-		if before and before.status == "Acknowledged" and self.status != "Acknowledged":
-			frappe.throw(_("Cannot revert an acknowledged policy. Create a new policy version instead."))
+		if not before or self.flags.signing:
+			return
+		changed = [f for f in RECORD_FIELDS if cstr(before.get(f)) != cstr(self.get(f))]
+		if changed:
+			frappe.throw(
+				_("{0} cannot be changed by hand.").format(
+					frappe.bold(", ".join(_(self.meta.get_label(f)) for f in changed))
+				)
+			)
 
-	def acknowledge(self, via="Desk"):
-		"""Mark this acknowledgement as Acknowledged. Idempotent."""
+	def before_submit(self):
+		if not self.flags.signing:
+			frappe.throw(_("Use Acknowledge, or Record Signed Copy for a copy signed on paper."))
+
+	def before_cancel(self):
+		frappe.throw(
+			_("A signed acknowledgement is not cancelled. A change to the policy is a new version of it.")
+		)
+
+	def acknowledge(self, via="Desk", signed_copy=None):
+		"""Sign this acknowledgement: it is submitted and no longer changes. Idempotent."""
 		if self.status == "Acknowledged":
 			return
+		if self.status != "Pending":
+			frappe.throw(_("This policy version is no longer in force, so it needs no acknowledgement."))
 		self.status = "Acknowledged"
 		self.acknowledged_at = now()
+		self.acknowledged_by = frappe.session.user
 		self.acknowledged_via = via
-		ip = _client_ip()
-		if ip:
-			self.ip_address = ip
-		self.save(ignore_permissions=True)
+		self.ip_address = _client_ip()
+		self.signed_copy = signed_copy
+		self.flags.signing = True
+		self.flags.ignore_permissions = True
+		self.submit()
 
 
 def _client_ip():
@@ -36,31 +117,33 @@ def _client_ip():
 	return frappe.local.request.remote_addr
 
 
-@frappe.whitelist()
-def acknowledge_policy(name, via="Desk"):
-	"""Whitelisted: the current user acknowledges one of their assigned policies.
+def _is_own(ack, user=None):
+	return frappe.db.get_value("Employee", ack.employee, "user_id") == (user or frappe.session.user)
 
-	Authorization: either (a) the current session user is the Employee linked
-	to this acknowledgement, or (b) the current session user holds an HR
-	role (HR Manager / HR User / System Manager) and is acting on behalf.
-	Plain Employee role on the doctype is NOT enough — it grants generic
-	doctype access, not the right to acknowledge somebody else's record.
-	"""
+
+@frappe.whitelist()
+def acknowledge_policy(name):
+	"""The current user signs their own acknowledgement on the desk. (The employee app has its
+	own call, api.acknowledge_policy.)"""
 	ack = frappe.get_doc("Employee Policy Acknowledgement", name)
-	emp_user = frappe.db.get_value("Employee", ack.employee, "user_id")
-	if frappe.session.user != emp_user:
-		roles = set(frappe.get_roles())
-		if not roles & {"HR Manager", "HR User", "System Manager"}:
-			frappe.throw(
-				_("You are not permitted to acknowledge this policy."),
-				frappe.PermissionError,
-			)
-	# Auto-detect PWA vs Desk from referer.
-	if via == "Desk" and getattr(frappe.local, "request", None):
-		referrer = frappe.local.request.referrer or ""
-		if "/indian_hrms_compliance" in referrer or "/frontend" in referrer:
-			via = "PWA"
-	ack.acknowledge(via=via)
+	if not _is_own(ack):
+		frappe.throw(_("Only the employee can acknowledge this policy."), frappe.PermissionError)
+	ack.acknowledge(via="Desk")
+	return {"name": ack.name, "status": ack.status, "acknowledged_at": str(ack.acknowledged_at)}
+
+
+@frappe.whitelist()
+def record_signed_copy(name, signed_copy):
+	"""HR records the copy an employee signed on paper, for those without a login."""
+	ack = frappe.get_doc("Employee Policy Acknowledgement", name)
+	ack.check_permission("write")
+	if not HR_ROLES & set(frappe.get_roles()):
+		frappe.throw(_("Only HR can record a signed copy."), frappe.PermissionError)
+	if _is_own(ack):
+		frappe.throw(_("Acknowledge your own policies with the Acknowledge button."))
+	if not signed_copy or not frappe.db.exists("File", {"file_url": signed_copy}):
+		frappe.throw(_("Attach the copy the employee signed."))
+	ack.acknowledge(via="In-Person", signed_copy=signed_copy)
 	return {"name": ack.name, "status": ack.status, "acknowledged_at": str(ack.acknowledged_at)}
 
 
@@ -92,17 +175,26 @@ def get_my_pending_acknowledgements():
 	)
 
 
+def close_pending(policy):
+	"""The version went out of force: whoever has not signed it no longer needs to."""
+	for name in frappe.get_all(
+		"Employee Policy Acknowledgement", filters={"policy": policy, "status": "Pending"}, pluck="name"
+	):
+		frappe.db.set_value("Employee Policy Acknowledgement", name, "status", "Closed")
+
+
 def get_permission_query_conditions(user):
 	"""Employees see only their own acknowledgements; HR roles see everything."""
-	if not user:
-		user = frappe.session.user
-	roles = frappe.get_roles(user)
-	if "HR Manager" in roles or "HR User" in roles or "System Manager" in roles:
+	user = user or frappe.session.user
+	if HR_ROLES & set(frappe.get_roles(user)):
 		return ""
-	employees = frappe.get_all(
-		"Employee", filters={"user_id": user}, pluck="name"
-	)
-	if not employees:
-		return "1=0"
-	emp_list = "', '".join(employees)
-	return f"`tabEmployee Policy Acknowledgement`.employee in ('{emp_list}')"
+	return f"""`tabEmployee Policy Acknowledgement`.employee in (
+		select name from `tabEmployee` where user_id = {frappe.db.escape(user)})"""
+
+
+def has_permission(doc, ptype=None, user=None):
+	"""The same rule for one record: the list conditions do not cover opening it by name."""
+	user = user or frappe.session.user
+	if HR_ROLES & set(frappe.get_roles(user)) or not doc.get("employee"):
+		return True
+	return _is_own(doc, user)

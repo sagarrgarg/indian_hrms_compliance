@@ -58,12 +58,12 @@ doctype_js = {
 	"Journal Entry": "public/js/erpnext/journal_entry.js",
 	"Delivery Trip": "public/js/erpnext/delivery_trip.js",
 	"Bank Transaction": "public/js/erpnext/bank_transaction.js",
-	"PF ECR Filing": "public/js/pf_ecr_filing.js",
-	"ESI Monthly Contribution": "public/js/esi_monthly_contribution.js",
-	"ESI Half Yearly Return": "public/js/esi_half_yearly_return.js",
-	"TDS Return Form 24Q": "public/js/tds_return_form_24q.js",
-	"Professional Tax Return": "public/js/professional_tax_return.js",
-	"LWF Return": "public/js/lwf_return.js",
+	"PF ECR Filing": ["public/js/pf_ecr_filing.js", "public/js/filed_return.js"],
+	"ESI Monthly Contribution": ["public/js/esi_monthly_contribution.js", "public/js/filed_return.js"],
+	"ESI Half Yearly Return": ["public/js/esi_half_yearly_return.js", "public/js/filed_return.js"],
+	"TDS Return Form 24Q": ["public/js/tds_return_form_24q.js", "public/js/filed_return.js"],
+	"Professional Tax Return": ["public/js/professional_tax_return.js", "public/js/filed_return.js"],
+	"LWF Return": ["public/js/lwf_return.js", "public/js/filed_return.js"],
 	"Compliance Filing": "public/js/compliance_filing.js",
 	"Compliance Return Definition": "public/js/compliance_return_definition.js",
 	"Standing Orders": "public/js/standing_orders.js",
@@ -191,6 +191,7 @@ before_app_uninstall = "indian_hrms_compliance.setup.before_app_uninstall"
 # Permissions evaluated in scripted ways
 
 permission_query_conditions = {
+	"HRMS Policy": "indian_hrms_compliance.hr.doctype.hrms_policy.hrms_policy.get_permission_query_conditions",
 	"Employee Policy Acknowledgement": "indian_hrms_compliance.hr.doctype.employee_policy_acknowledgement.employee_policy_acknowledgement.get_permission_query_conditions",
 	"Goal": "indian_hrms_compliance.overrides.goal.get_permission_query_conditions",
 	"POSH Complaint": "indian_hrms_compliance.overrides.posh_access.posh_complaint_query",
@@ -200,6 +201,8 @@ permission_query_conditions = {
 }
 
 has_permission = {
+	"HRMS Policy": "indian_hrms_compliance.hr.doctype.hrms_policy.hrms_policy.has_permission",
+	"Employee Policy Acknowledgement": "indian_hrms_compliance.hr.doctype.employee_policy_acknowledgement.employee_policy_acknowledgement.has_permission",
 	"POSH Complaint": "indian_hrms_compliance.overrides.posh_access.posh_complaint_has_permission",
 	# Row-level teeth for Task Instances — query conditions only scope reads, so
 	# without this an Employee could save any other employee's Task Instance.
@@ -482,25 +485,37 @@ doc_events = {
 		"validate": "indian_hrms_compliance.overrides.salary_structure_validator.validate_salary_slip_basic_floor",
 	},
 	"PF ECR Filing": {
+		"validate": "indian_hrms_compliance.overrides.filed_returns.guard_return",
 		"on_update": "indian_hrms_compliance.overrides.compliance_calendar.auto_link_filing_on_save",
+		"on_trash": "indian_hrms_compliance.overrides.filed_returns.guard_deletion",
 	},
 	"ESI Monthly Contribution": {
+		"validate": "indian_hrms_compliance.overrides.filed_returns.guard_return",
 		"on_update": "indian_hrms_compliance.overrides.compliance_calendar.auto_link_filing_on_save",
+		"on_trash": "indian_hrms_compliance.overrides.filed_returns.guard_deletion",
 	},
 	"ESI Half Yearly Return": {
+		"validate": "indian_hrms_compliance.overrides.filed_returns.guard_return",
 		"on_update": "indian_hrms_compliance.overrides.compliance_calendar.auto_link_filing_on_save",
+		"on_trash": "indian_hrms_compliance.overrides.filed_returns.guard_deletion",
 	},
 	"TDS Return Form 24Q": {
+		"validate": "indian_hrms_compliance.overrides.filed_returns.guard_return",
 		"on_update": "indian_hrms_compliance.overrides.compliance_calendar.auto_link_filing_on_save",
+		"on_trash": "indian_hrms_compliance.overrides.filed_returns.guard_deletion",
 	},
 	"TDS Challan": {
 		"on_update": "indian_hrms_compliance.overrides.compliance_calendar.auto_link_filing_on_save",
 	},
 	"Professional Tax Return": {
+		"validate": "indian_hrms_compliance.overrides.filed_returns.guard_return",
 		"on_update": "indian_hrms_compliance.overrides.compliance_calendar.auto_link_filing_on_save",
+		"on_trash": "indian_hrms_compliance.overrides.filed_returns.guard_deletion",
 	},
 	"LWF Return": {
+		"validate": "indian_hrms_compliance.overrides.filed_returns.guard_return",
 		"on_update": "indian_hrms_compliance.overrides.compliance_calendar.auto_link_filing_on_save",
+		"on_trash": "indian_hrms_compliance.overrides.filed_returns.guard_deletion",
 	},
 	"Form 16": {
 		"on_update": "indian_hrms_compliance.overrides.compliance_calendar.auto_link_filing_on_save",
@@ -532,6 +547,7 @@ scheduler_events = {
 		"indian_hrms_compliance.hr.doctype.shift_assignment.shift_assignment.mark_expired_shift_assignments_as_inactive",
 		"indian_hrms_compliance.hr.doctype.job_opening.job_opening.close_expired_job_openings",
 		"indian_hrms_compliance.hr.doctype.probation_review.probation_review.create_probation_review_reminders",
+		"indian_hrms_compliance.hr.doctype.hrms_policy.hrms_policy.supersede_due_versions",
 		"indian_hrms_compliance.hr.doctype.hrms_policy.hrms_policy.send_overdue_policy_ack_reminders",
 		"indian_hrms_compliance.hr.doctype.hrms_task.hrms_task.instantiate_due_tasks",
 		"indian_hrms_compliance.hr.doctype.hrms_task.hrms_task.send_upcoming_task_reminders",

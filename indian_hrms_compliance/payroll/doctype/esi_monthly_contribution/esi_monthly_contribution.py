@@ -16,11 +16,14 @@ Generator logic lives in overrides/esi_generator.py.
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt, formatdate, getdate
+from frappe.utils import flt, formatdate, get_first_day, getdate
 
 
 class ESIMonthlyContribution(Document):
 	def autoname(self):
+		if self.wage_month:
+			# any day picked in the month means that month: two returns of a month must meet
+			self.wage_month = get_first_day(self.wage_month)
 		self._compute_wage_month_label()
 		earlier = frappe.db.count(
 			"ESI Monthly Contribution", {"company": self.company, "wage_month": self.wage_month}
@@ -48,7 +51,7 @@ class ESIMonthlyContribution(Document):
 			return
 		if not self.company:
 			return
-		for fld in ("esi_code", "esic_code", "esi_establishment_code"):
+		for fld in ("esic_establishment_code", "esi_code", "esic_code", "esi_establishment_code"):
 			if frappe.get_meta("Company").get_field(fld):
 				val = frappe.db.get_value("Company", self.company, fld)
 				if val:
@@ -81,7 +84,7 @@ class ESIMonthlyContribution(Document):
 		if clash:
 			frappe.throw(
 				_(
-					"An ESI Monthly Contribution already exists for {0} / {1}: {2}. Cancel it first or edit the existing one."
+					"An ESI Monthly Contribution already exists for {0} / {1}: {2}. Use that one, or delete it."
 				).format(self.company, formatdate(self.wage_month), clash)
 			)
 

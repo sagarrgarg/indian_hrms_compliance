@@ -32,6 +32,7 @@ from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_com
 	get_mapping_for_company,
 )
 from indian_hrms_compliance.overrides._state_resolver import resolve_employee_state
+from indian_hrms_compliance.overrides.filed_returns import save_step
 
 
 # ---------------------------------------------------------------------------
@@ -174,7 +175,7 @@ def generate_lwf_return(lwf_return_name):
 	doc.check_permission("write")
 	if doc.filing_status == "Filed":
 		frappe.throw(
-			_("LWF Return {0} is already Filed — cancel it first.").format(doc.name)
+			_("LWF Return {0} is already filed. The HR Manager can reopen it.").format(doc.name)
 		)
 	if doc.filing_status == "Cancelled":
 		frappe.throw(_("LWF Return {0} is Cancelled.").format(doc.name))
@@ -271,7 +272,7 @@ def generate_lwf_return(lwf_return_name):
 		exceptions.insert(0, drafts)
 	doc.exceptions = "\n".join(exceptions) if exceptions else ""
 
-	doc.save(ignore_permissions=True)
+	save_step(doc)
 
 	csv_content = _build_lwf_csv(rows)
 	_attach_csv(doc, csv_content, fieldname="lwf_csv")
@@ -297,5 +298,5 @@ def mark_lwf_return_filed(lwf_return_name):
 		)
 	doc.filing_status = "Filed"
 	doc.filed_on = nowdate()
-	doc.save(ignore_permissions=True)
+	save_step(doc)
 	return doc.name

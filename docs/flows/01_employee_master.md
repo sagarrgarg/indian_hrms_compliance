@@ -113,6 +113,11 @@ The dropped items remain available in design history below for future reference,
 
 **Effort**: ~2 days
 
+**As built (23 Dec 2026)**: both doctypes are submitted documents.
+- `HRMS Policy`: HR drafts it and the HR Manager submits it, which publishes it. After that it does not change and is not cancelled. A change is a new, higher version (the **New Version** button, or the same policy name typed again). Submitting that version fills `supersedes` and `superseded_by`; the old one stays Active until the new one's effective date. **Retire** takes a policy out of force without a replacement, with a reason.
+- `Employee Policy Acknowledgement`: made by the system, Pending until signed, and submitted on signing. Only the employee signs, in the employee app or on the desk. HR can record a paper copy with **Record Signed Copy**. Pending ones of a version that went out of force become Closed.
+- Employees see only the published policies of their own company and their own acknowledgements.
+
 ### C. Confirmation Status field on Employee — ✅ shipped as Phase 2-B
 
 Custom Field `confirmation_status` (Probation / Confirmed / Extended / Released) on Employee, inserted after `final_confirmation_date`. Backfilled from existing date fields. Lives in `setup.py` for fresh installs and `patches/v15_0/add_confirmation_status_field.py` for existing sites. See commit `1fdc219`.
