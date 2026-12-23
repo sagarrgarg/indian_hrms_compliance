@@ -18,7 +18,9 @@ a requisition they raised too, and one person with both roles takes both steps. 
 is still taken on its own and recorded with the name and the time.
 
 The MD's approval makes the Job Opening. A requisition is filled when as many people joined
-through its opening as it asked for.
+through its opening as it asked for; closing the opening only stops new applicants. What was
+approved stays as it was approved, from the HR Head's approval on. A requisition whose offers
+are out or accepted is not cancelled until those offers are ended.
 """
 
 import frappe
@@ -27,6 +29,7 @@ from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
 from frappe.utils import (
 	cint,
+	flt,
 	format_duration,
 	get_link_to_form,
 	getdate,
@@ -36,6 +39,7 @@ from frappe.utils import (
 )
 
 from indian_hrms_compliance.compat import agg
+from indian_hrms_compliance.hr.kept_fields import keep
 
 HR_HEAD = "HR Manager"
 MD = "Hiring Approver"
@@ -56,12 +60,25 @@ APPROVED_FOR = (
 	"request_type",
 	"replaces",
 	"track",
+	# the pay band of its offers (hr/offer_flow.py)
+	"expected_compensation",
+)
+# written by the approval, never by a save
+WRITTEN_BY_FLOW = (
+	"hr_approver",
+	"hr_approved_on",
+	"md_approver",
+	"md_approved_on",
+	"decision_note",
+	"job_opening",
 )
 
 
 class JobRequisition(Document):
 	def onload(self):
 		self.set_onload("actions", allowed_actions(self))
+		if self.job_opening:
+			self.set_onload("opening_status", frappe.db.get_value("Job Opening", self.job_opening, "status"))
 
 	def validate(self):
 		self.guard_status()
@@ -79,7 +96,9 @@ class JobRequisition(Document):
 		if self.is_new():
 			if frappe.session.user != "Administrator" or not self.status:
 				self.status = "Pending"
+				keep(self, WRITTEN_BY_FLOW)
 			return
+		keep(self, WRITTEN_BY_FLOW)
 		before = self.get_doc_before_save()
 		if before and before.status != self.status:
 			frappe.throw(
@@ -166,16 +185,28 @@ class JobRequisition(Document):
 		if self.is_new():
 			return
 		before = self.get_doc_before_save()
-		if not before or before.status not in ("Open & Approved", "On Hold", "Filled"):
+		if not before or before.status in EDITABLE:
 			return
-		changed = [f for f in APPROVED_FOR if str(before.get(f) or "") != str(self.get(f) or "")]
-		if changed:
+		changed = [f for f in APPROVED_FOR if not _same(before.get(f), self.get(f))]
+		if "reports_to" in changed and not _is_active(before.reports_to):
+			# the manager left after the approval: whoever joins needs another one
+			changed.remove("reports_to")
+		if not changed:
+			return
+		what = ", ".join(_(self.meta.get_label(f)) for f in changed)
+		if before.status == "Waiting for MD":
 			frappe.throw(
-				_("An approved requisition cannot change ({0}). Cancel it and raise a new one.").format(
-					", ".join(_(self.meta.get_label(f)) for f in changed)
-				),
-				title=_("Already approved"),
+				_(
+					"The HR Head approved this already, so it cannot change ({0}). Send it back to change it."
+				).format(what),
+				title=_("Waiting for the MD"),
 			)
+		frappe.throw(
+			_("An approved requisition cannot change ({0}). Cancel it and raise a new one.").format(what)
+			if before.status not in ("Rejected", "Cancelled")
+			else _("This requisition is closed and cannot change ({0}). Raise a new one.").format(what),
+			title=_("Already approved") if before.status not in ("Rejected", "Cancelled") else _("Closed"),
+		)
 
 	def check_plan(self):
 		"""Inside the staffing plan or not: a snapshot until the MD approves."""
@@ -215,7 +246,24 @@ class JobRequisition(Document):
 
 	@frappe.whitelist(methods=["POST"])
 	def associate_job_opening(self, job_opening: str) -> None:
+		"""An opening made before openings came from requisitions, taken over by this one."""
+		self.check_permission("write")
 		frappe.has_permission("Job Opening", "write", job_opening, throw=True)
+		if self.status != "Open & Approved":
+			frappe.throw(_("Only an approved requisition takes a job opening."))
+		if self.job_opening:
+			frappe.throw(_("This requisition has the job opening {0} already.").format(self.job_opening))
+		opening = frappe.db.get_value(
+			"Job Opening", job_opening, ["job_requisition", "company", "designation"], as_dict=True
+		)
+		if opening.job_requisition and opening.job_requisition != self.name:
+			frappe.throw(
+				_("Job Opening {0} belongs to Job Requisition {1}.").format(
+					job_opening, opening.job_requisition
+				)
+			)
+		if (opening.company, opening.designation) != (self.company, self.designation):
+			frappe.throw(_("The job opening is for another company or designation."))
 		frappe.db.set_value(
 			"Job Opening", job_opening, {"job_requisition": self.name, "vacancies": self.no_of_positions}
 		)
@@ -258,6 +306,11 @@ def decide(name: str, action: str, note: str | None = None) -> dict:
 			frappe.throw(_("This requisition is not waiting for an approval."))
 		if action != "approve":
 			reason()
+		elif doc.status == "Pending" and flt(doc.expected_compensation) <= 0:
+			frappe.throw(
+				_("Fill Expected Pay per Month first: an offer above it needs an approval of its own."),
+				title=_("Expected pay missing"),
+			)
 
 	if action == "approve" and doc.status == "Pending":
 		doc.status, doc.hr_approver, doc.hr_approved_on = "Waiting for MD", user, now_datetime()
@@ -298,6 +351,7 @@ def decide(name: str, action: str, note: str | None = None) -> dict:
 				frappe.PermissionError,
 			)
 		reason()
+		_check_no_offers_out(doc)
 		doc.status = "Cancelled"
 		said = _("Cancelled.")
 	else:
@@ -315,6 +369,21 @@ def decide(name: str, action: str, note: str | None = None) -> dict:
 	doc.add_comment("Info", said + (f" {_('Note')}: {frappe.utils.escape_html(note)}" if note else ""))
 	_tell_next(doc, said)
 	return {"status": doc.status, "job_opening": doc.job_opening}
+
+
+def _check_no_offers_out(doc):
+	"""A candidate who holds an offer keeps it: HR ends the offer first."""
+	from indian_hrms_compliance.hr.offer_flow import offers_holding
+
+	offers = offers_holding(doc.name)
+	if offers:
+		frappe.throw(
+			_(
+				"Offers of this requisition are out or accepted: {0}. Cancel them, or mark them "
+				"Did Not Join, first."
+			).format(", ".join(get_link_to_form("Job Offer", o) for o in offers)),
+			title=_("Offers are out"),
+		)
 
 
 def allowed_actions(doc, user=None) -> list[str]:
@@ -391,6 +460,18 @@ def _close_opening(doc):
 	if doc.job_opening and frappe.db.get_value("Job Opening", doc.job_opening, "status") == "Open":
 		opening = frappe.get_doc("Job Opening", doc.job_opening)
 		opening.status = "Closed"
+		opening.flags.ignore_permissions = True
+		opening.flags.ignore_mandatory = True
+		opening.save()
+
+
+def _reopen_opening(doc):
+	"""The requisition hires again: so does its opening, which its last joiner closed."""
+	if doc.job_opening and frappe.db.get_value("Job Opening", doc.job_opening, "status") == "Closed":
+		opening = frappe.get_doc("Job Opening", doc.job_opening)
+		opening.status = "Open"
+		if opening.closes_on and getdate(opening.closes_on) < getdate():
+			opening.closes_on = None
 		opening.flags.ignore_permissions = True
 		opening.flags.ignore_mandatory = True
 		opening.save()
@@ -494,12 +575,40 @@ def joined(requisition: str) -> int:
 	return len(joined_through(requisition))
 
 
+def _requisition_of(employee) -> str | None:
+	"""The requisition the person joined through: set on them, their offer's, or their
+	applicant's opening's."""
+	requisition = employee.get("job_requisition")
+	if not requisition and employee.get("job_offer"):
+		requisition = frappe.db.get_value("Job Offer", employee.job_offer, "job_requisition")
+	if not requisition and employee.get("job_applicant"):
+		opening = frappe.db.get_value("Job Applicant", employee.job_applicant, "job_title")
+		requisition = opening and frappe.db.get_value("Job Opening", opening, "job_requisition")
+	return requisition if requisition and frappe.db.exists("Job Requisition", requisition) else None
+
+
+def on_employee_deleted(doc, method=None):
+	"""Employee after_delete (one made by mistake): the position is free again."""
+	requisition = _requisition_of(doc)
+	if not requisition:
+		return
+	req = frappe.get_doc("Job Requisition", requisition)
+	if req.status != "Filled" or joined(req.name) >= cint(req.no_of_positions):
+		return
+	req.status = "Open & Approved"
+	req.completed_on = req.time_to_fill = None
+	req.flags.status_set_by_flow = True
+	req.flags.ignore_permissions = True
+	req.save()
+	_reopen_opening(req)
+	req.add_comment(
+		"Info", _("Open again: the employee {0} was deleted.").format(doc.employee_name or doc.name)
+	)
+
+
 def on_employee_joined(doc, method=None):
 	"""Employee after_insert: fill the requisition when its last person joins."""
-	requisition = doc.get("job_offer") and frappe.db.get_value("Job Offer", doc.job_offer, "job_requisition")
-	if not requisition and doc.get("job_applicant"):
-		opening = frappe.db.get_value("Job Applicant", doc.job_applicant, "job_title")
-		requisition = opening and frappe.db.get_value("Job Opening", opening, "job_requisition")
+	requisition = _requisition_of(doc)
 	if not requisition:
 		return
 	req = frappe.get_doc("Job Requisition", requisition)
@@ -578,6 +687,16 @@ def users_with_role(role) -> list[str]:
 def _requesters(doc) -> set[str]:
 	user = frappe.db.get_value("Employee", doc.requested_by, "user_id") if doc.requested_by else None
 	return {u for u in (doc.owner, user) if u}
+
+
+def _same(one, other) -> bool:
+	if isinstance(one, int | float) or isinstance(other, int | float):
+		return flt(one) == flt(other)
+	return str(one or "") == str(other or "")
+
+
+def _is_active(employee) -> bool:
+	return bool(employee) and frappe.db.get_value("Employee", employee, "status") == "Active"
 
 
 def _has_text(html) -> bool:

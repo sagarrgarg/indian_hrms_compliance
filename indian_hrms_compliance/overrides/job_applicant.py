@@ -33,6 +33,10 @@ def detect_internal_applicant(doc, method=None):
 		)
 	)
 
+	if match and frappe.db.get_value("Employee", match, "job_applicant") == doc.name:
+		# hired from this very application: not someone who already worked here
+		match = None
+
 	previous_match = doc.get("source_employee")
 
 	if match:

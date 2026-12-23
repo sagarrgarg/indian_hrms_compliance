@@ -12,12 +12,32 @@ frappe.ui.form.on("Job Opening", {
 		});
 	},
 	refresh: function (frm) {
+		frm.trigger("follow_requisition");
 		frm.trigger("add_status_toggle_button");
+	},
+	// the post, the department and the company are the requisition's
+	follow_requisition: function (frm) {
+		if (frm.is_new() && !frm.doc.job_requisition) {
+			frm.set_intro(
+				__(
+					"A job opening comes from a Job Requisition: raise one, and it opens by itself when the HR Head and the MD have approved it.",
+				),
+				"orange",
+			);
+		}
+		const from_requisition = frm.doc.job_requisition ? 1 : 0;
+		["company", "designation", "department"].forEach((f) =>
+			frm.set_df_property(f, "read_only", from_requisition),
+		);
+		frm.set_df_property("job_requisition", "read_only", frm.is_new() ? 0 : 1);
 	},
 	add_status_toggle_button: function (frm) {
 		if (frm.is_new()) return;
 
 		const is_open = frm.doc.status === "Open";
+		const requisition = frm.doc.__onload && frm.doc.__onload.requisition_status;
+		// it opens again only while its requisition still hires
+		if (!is_open && requisition && requisition !== "Open & Approved") return;
 		const label = is_open ? __("Close Job Opening") : __("Reopen Job Opening");
 
 		frm.add_custom_button(label, () => {

@@ -8,6 +8,39 @@ This flow covers a person's journey from "we need to hire someone" to "they're c
 
 ---
 
+## As built (December 2026)
+
+The rest of this document is the audit and the plan that came before. What the code does now:
+
+**Forward.** Job Requisition (HR Head, then MD) → Job Opening (made by the MD's approval) → Job Applicant → Job Offer (answered on a private link, or signed in person) → Employee Onboarding and the joining form (made by the acceptance) → Create Employee. Each step is made from the one before it; none can be started on its own.
+
+| Rule | Where |
+|---|---|
+| Expected pay is filled before the HR Head approves. From then on the requisition does not change: it is sent back, or cancelled and raised again. A manager who has left can be replaced on it. | `job_requisition.py` |
+| One opening per requisition. Its company, designation and department are the requisition's. | `job_opening.py` |
+| Closing the opening, or its last date, stops new applicants. The requisition is **Filled** only when as many people have joined as it asked for. | `job_opening.py`, `job_requisition.py` |
+| The pay band is the expected pay approved on the requisition, or the opening's upper range where that is lower. Above it, the HR Head and then the MD approve. | `offer_flow.band_ceiling` |
+| An offer's status, answer and approvals are written by the flow. A save never moves them. | `job_offer.py`, `kept_fields.py` |
+| An applicant is Accepted only through an accepted offer. A cleared interview makes them Shortlisted. | `job_applicant.py`, `interview.py` |
+| Every task required before joining is completed before the employee is made. A cancelled one is not done. | `onboarding_hub.py` |
+| An ID, a bank account or a photo changed after HR checked it is checked again. | `employee_onboarding_application.py` |
+| One offer makes one employee, and what a person was hired through does not change. | `joiner_gate.py` |
+
+**Back.** Each step ends the ones after it:
+
+| To undo | Do this | What follows |
+|---|---|---|
+| An offer that is out or accepted | Cancel the Job Offer | Joining form Rejected, onboarding and its tasks cancelled, applicant back to Shortlisted, position free |
+| An accepted candidate who does not come | Job Offer → Candidate → Did Not Join | The same, and the applicant is Rejected. Mark them Shortlisted to offer the job again |
+| An employee made by mistake | Delete the Employee (nothing else may name them) | Joining form back to Verified, requisition and opening open again |
+| A requisition | Cancel requisition | Refused while offers are out or accepted: end those first |
+
+An onboarding is not cancelled on its own: it ends with its offer. Once the person has joined, neither is cancelled.
+
+**Not enforced yet.** An offer can be made without a cleared interview.
+
+---
+
 ## Where the data lives
 
 All 20 doctypes exist in our app (post-rename `indian_hrms_compliance/hr/doctype/...`):

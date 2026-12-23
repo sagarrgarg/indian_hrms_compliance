@@ -16,6 +16,7 @@ IncompleteTaskError = onboarding_hub.IncompleteTaskError
 class EmployeeOnboarding(EmployeeBoardingController):
 	def validate(self):
 		super().validate()
+		onboarding_hub.check_offer(self)
 		self.set_employee()
 		self.validate_duplicate_employee_onboarding()
 
@@ -65,6 +66,9 @@ class EmployeeOnboarding(EmployeeBoardingController):
 		if self.employee:
 			return super().get_holiday_list()
 		return self.holiday_list
+
+	def before_cancel(self):
+		onboarding_hub.check_may_cancel(self)
 
 	def on_cancel(self):
 		super().on_cancel()

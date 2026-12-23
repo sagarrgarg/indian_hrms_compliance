@@ -62,7 +62,15 @@ frappe.ui.form.on("Job Requisition", {
 				__("Sent back to the requester. Change what was asked and send it again.") + note,
 				"red",
 			],
-			"Open & Approved": [__("Approved by the HR Head and the MD. The job opening is open."), "green"],
+			"Open & Approved":
+				frm.doc.__onload && frm.doc.__onload.opening_status === "Closed"
+					? [
+							__(
+								"Approved by the HR Head and the MD. The job opening is closed to new applicants. The requisition is filled when its people have joined.",
+							),
+							"green",
+					  ]
+					: [__("Approved by the HR Head and the MD. The job opening is open."), "green"],
 			"On Hold": [__("On hold.") + note, "orange"],
 			Rejected: [__("Rejected.") + note, "red"],
 			Cancelled: [__("Cancelled.") + note, "grey"],

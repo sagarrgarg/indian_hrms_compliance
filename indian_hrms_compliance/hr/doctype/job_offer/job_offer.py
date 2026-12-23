@@ -20,6 +20,10 @@ from frappe.utils import (
 
 import indian_hrms_compliance
 from indian_hrms_compliance.hr import offer_flow
+from indian_hrms_compliance.hr.kept_fields import keep
+
+# the candidate's answer and the approvals of the pay: written by hr/offer_flow.py only
+WRITTEN_BY_FLOW = ("responded_on", "response_via", "signed_offer", "outcome_reason", "response_token")
 
 
 class JobOffer(Document):
@@ -30,6 +34,9 @@ class JobOffer(Document):
 
 	def validate(self):
 		self.set_status()
+		keep(self, WRITTEN_BY_FLOW)
+		if not self.flags.band_approval:
+			keep(self, offer_flow.BAND_APPROVALS)
 		# every offer is for an approved requisition, and takes its place from it
 		offer_flow.apply_requisition(self)
 		self.validate_vacancies()
@@ -39,10 +46,27 @@ class JobOffer(Document):
 		self.set_leave_details()
 
 	def set_status(self):
-		if self.docstatus == 0 and self.status in (None, "", "Ready to Send", "Awaiting Response"):
-			self.status = "Draft"
-		elif self.docstatus == 1 and self.status in (None, "", "Draft"):
-			self.status = "Ready to Send"
+		"""A draft, then ready to send. Sending it and the candidate's answer move it on
+		(hr/offer_flow.py), never a save."""
+		self.status = "Ready to Send" if self.docstatus == 1 else "Draft"
+
+	def before_update_after_submit(self):
+		previous = self.doc_before_save()
+		if previous and self.status != previous.status:
+			frappe.throw(
+				_(
+					"The status follows the candidate's answer: use Accepted in Person or Did Not Join "
+					"(menu Candidate), or cancel the offer."
+				),
+				title=_("Status is set by the answer"),
+			)
+		keep(self, WRITTEN_BY_FLOW)
+
+	def before_cancel(self):
+		offer_flow.check_may_cancel(self)
+
+	def on_cancel(self):
+		offer_flow.take_back(self)
 
 	def on_communication_update(self, communication):
 		if (
@@ -76,14 +100,24 @@ class JobOffer(Document):
 		return not previous or previous.holiday_list != self.holiday_list
 
 	def validate_duplicate_job_offer(self):
-		duplicate = frappe.db.exists(
-			"Job Offer",
-			{
-				"applicant_email": self.applicant_email,
-				"docstatus": ["!=", 2],
-				"status": ["not in", ["Rejected", "Cancelled"]],
-				"name": ["!=", self.name],
-			},
+		"""One offer at a time: a draft, one that is out, or one accepted. After a refusal, a
+		lapse or a no-show, or for someone who worked here and left, a new one is made."""
+		duplicate = next(
+			(
+				offer.name
+				for offer in frappe.get_all(
+					"Job Offer",
+					filters={
+						"applicant_email": self.applicant_email,
+						"docstatus": ["!=", 2],
+						"status": ["in", ["Draft", *offer_flow.HOLDING]],
+						"name": ["!=", self.name],
+					},
+					fields=["name", "status", "job_applicant"],
+				)
+				if not (offer.status == "Accepted" and offer_flow.joined_and_left(offer))
+			),
+			None,
 		)
 		if duplicate:
 			frappe.throw(
@@ -118,10 +152,12 @@ class JobOffer(Document):
 		if not previous:
 			return True
 
-		driver = "ctc" if self.calculate_component_amount_from == "CTC" else "base"
-		fieldnames = (*COMPENSATION_INPUTS, driver, *shared_regional_fieldnames(self))
+		# the figures worked out are compared too: typed in, they are worked out again
+		fieldnames = (*COMPENSATION_INPUTS, "base", "ctc", "gross", *shared_regional_fieldnames(self))
+		if any(not _same_input(self.get(f), previous.get(f)) for f in fieldnames):
+			return True
 
-		return any(not _same_input(self.get(f), previous.get(f)) for f in fieldnames)
+		return _breakup_of(self) != _breakup_of(previous)
 
 	def doc_before_save(self):
 		previous = self.get_doc_before_save()
@@ -248,6 +284,13 @@ def _same_input(current, previous) -> bool:
 		return flt(current) == flt(previous)
 
 	return str(current or "") == str(previous or "")
+
+
+def _breakup_of(offer) -> list[tuple]:
+	return [
+		(row.fixed_components, flt(row.per_cycle, 2), flt(row.yearly, 2), cint(row.is_summary))
+		for row in offer.get("ctc_breakup") or []
+	]
 
 
 COMPENSATION_INPUTS = (

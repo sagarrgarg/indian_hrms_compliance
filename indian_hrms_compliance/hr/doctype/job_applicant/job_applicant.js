@@ -79,6 +79,9 @@ frappe.ui.form.on("Job Applicant", {
 		if (!frm.doc.__islocal && frm.doc.status == "Shortlisted" && !has_offer) {
 			frm.add_custom_button(__("Create Job Offer"), () => frm.events.new_job_offer(frm)).addClass("btn-primary");
 		}
+		if (!frm.doc.__islocal && frm.doc.status !== "Accepted" && has_offer) {
+			frm.add_custom_button(__("View Job Offer"), () => frappe.set_route("Form", "Job Offer", has_offer));
+		}
 
 		if (!frm.doc.__islocal && frm.doc.status == "Accepted") {
 			if (frm.doc.__onload && frm.doc.__onload.employee) {

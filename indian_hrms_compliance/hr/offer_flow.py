@@ -9,19 +9,23 @@ on a private link.
   the requisition's.
 - Before it is sent: an active salary structure and pay, a joining date and a date the
   offer is valid till; no more offers out, or people joined, than the positions asked for.
-- Gross pay a month above the band (the opening's upper range, else the requisition's
-  expected pay): the HR Head and then the MD approve it before HR sends it. Below the band
-  is fine.
+- Gross pay a month above the band (the expected pay approved on the requisition, or the
+  opening's upper range where that is lower): the HR Head and then the MD approve it before
+  HR sends it. Below the band is fine.
 - The candidate opens the private link: the offer and its pay breakup, Accept or Decline.
   Accepting opens the joining form, with company, designation, department, joining date,
   pay, email and mobile fixed. A walk-in candidate accepts in person: HR attaches the
   signed offer.
 - The link ends with the valid-till date and the offer lapses. An accepted offer whose
-  candidate does not come is marked Did Not Join. Either frees the position.
+  candidate does not come is marked Did Not Join; the HR Manager takes an offer back by
+  cancelling it. Each frees the position, and ends the joining form and the onboarding.
+- The offer's status, answer and approvals are written here only: a save never moves them.
 
 Offers made before requisitions were required (no requisition behind the applicant's
 opening) finish the way they started.
 """
+
+from contextlib import contextmanager
 
 import frappe
 from frappe import _
@@ -114,6 +118,7 @@ def apply_requisition(offer):
 				title=_("No approved requisition"),
 			)
 		check_requisition_open(req)
+		check_applicant(offer)
 	if not req:
 		offer.job_requisition = None
 		return
@@ -121,6 +126,31 @@ def apply_requisition(offer):
 	for field in ("company", "designation", "department", "branch", "reports_to"):
 		if req.get(field):
 			offer.set(field, req.get(field))
+
+
+def check_applicant(offer):
+	"""An applicant turned down or kept waiting is not offered the job."""
+	status = offer.job_applicant and frappe.db.get_value("Job Applicant", offer.job_applicant, "status")
+	if status in ("Rejected", "Hold"):
+		frappe.throw(
+			_("Job Applicant {0} is {1}. Mark them Shortlisted before you offer the job.").format(
+				get_link_to_form("Job Applicant", offer.job_applicant), frappe.bold(_(status))
+			),
+			title=_("Applicant not shortlisted"),
+		)
+
+
+def live_offer_of(job_applicant: str | None):
+	"""The applicant's submitted offer that is out or accepted, if any."""
+	if not job_applicant:
+		return None
+	return frappe.db.get_value(
+		"Job Offer",
+		{"job_applicant": job_applicant, "docstatus": 1, "status": ("in", HOLDING)},
+		["name", "status"],
+		as_dict=True,
+		order_by="creation desc",
+	)
 
 
 def check_requisition_open(req):
@@ -178,24 +208,28 @@ def joining_problem(job_offer: str) -> str:
 		return ""
 	positions = cint(frappe.db.get_value("Job Requisition", offer.job_requisition, "no_of_positions"))
 	if len(joined_through(offer.job_requisition)) >= positions:
-		return _("All {0} positions of Job Requisition {1} are filled: raise one for another position.").format(
-			positions, offer.job_requisition
-		)
+		return _(
+			"All {0} positions of Job Requisition {1} are filled: raise one for another position."
+		).format(positions, offer.job_requisition)
 	return ""
 
 
-def offers_holding(requisition: str, exclude: str | None = None) -> list:
+def offers_holding(requisition: str, exclude: str | None = None, lock: bool = False) -> list:
 	"""Submitted offers of the requisition that hold a position: not answered yet, or
-	accepted by someone who has not joined."""
-	offers = frappe.get_all(
+	accepted by someone who has not joined. With lock, those sent by others since this
+	request began count too: a plain read sees the database as it was then."""
+	offers = frappe.db.get_values(
 		"Job Offer",
-		filters={
+		{
 			"job_requisition": requisition,
 			"docstatus": 1,
 			"status": ("in", HOLDING),
 			"name": ("!=", exclude or ""),
 		},
-		fields=["name", "job_applicant"],
+		["name", "job_applicant"],
+		as_dict=True,
+		order_by="creation desc",
+		for_update=lock,
 	)
 	return [o.name for o in offers if not _employee_of(o)]
 
@@ -209,13 +243,37 @@ def _employee_of(offer) -> str | None:
 	return employee
 
 
+def joined_and_left(offer) -> bool:
+	employee = _employee_of(offer)
+	return bool(employee) and frappe.db.get_value("Employee", employee, "status") == "Left"
+
+
+@contextmanager
+def _somebody_first(message):
+	"""A locking read of a record another user changed since this request began: newer
+	MariaDB versions refuse it with an error, older ones return it as it is now."""
+	try:
+		yield
+	except frappe.QueryDeadlockError:
+		frappe.throw(message, title=_("Changed just now"))
+
+
 def check_positions(offer):
+	# two offers sent at once: the second waits here, and counts the first
 	req = frappe.db.get_value(
-		"Job Requisition", offer.job_requisition, ["name", "no_of_positions"], as_dict=True
+		"Job Requisition",
+		offer.job_requisition,
+		["name", "no_of_positions", "status"],
+		as_dict=True,
+		for_update=True,
 	)
+	check_requisition_open(req)
 	positions = cint(req.no_of_positions)
 	joined = len(joined_through(req.name))
-	holding = len(offers_holding(req.name, exclude=offer.name))
+	with _somebody_first(
+		_("Another offer of this requisition was sent just now. Reload and send yours again.")
+	):
+		holding = len(offers_holding(req.name, exclude=offer.name, lock=True))
 	if joined + holding >= positions:
 		frappe.throw(
 			_(
@@ -230,10 +288,12 @@ def check_positions(offer):
 
 
 def band_ceiling(offer) -> float:
-	"""Gross pay a month above which the offer needs the HR Head and the MD."""
+	"""Gross pay a month above which the offer needs the HR Head and the MD: what they
+	approved on the requisition. HR edits the opening's range, so it only lowers it."""
 	req = requisition_of(offer.job_applicant)
 	if req:
-		return flt(req.upper_range) or flt(req.expected_compensation)
+		limits = [flt(pay) for pay in (req.upper_range, req.expected_compensation) if flt(pay)]
+		return min(limits, default=0.0)
 	opening = offer.job_applicant and frappe.db.get_value("Job Applicant", offer.job_applicant, "job_title")
 	band = opening and frappe.db.get_value(
 		"Job Opening", opening, ["upper_range", "salary_per"], as_dict=True
@@ -310,6 +370,7 @@ def approve_above_band(job_offer: str) -> dict:
 			else _("Waiting for the MD (role {0}).").format(MD)
 		)
 	offer.flags.ignore_permissions = True
+	offer.flags.band_approval = True
 	offer.save()
 	for line in said:
 		offer.add_comment("Info", line)
@@ -353,6 +414,24 @@ def check_before_sending(offer):
 		frappe.throw(_("Offer Valid Till is in the past."))
 	if getdate(offer.offer_valid_till) < getdate(offer.offer_date):
 		frappe.throw(_("Offer Valid Till is before the offer date."))
+	if getdate(offer.date_of_joining) < getdate(offer.offer_date):
+		frappe.throw(_("The Date of Joining is before the offer date."))
+	if getdate(offer.offer_valid_till) > getdate(offer.date_of_joining):
+		frappe.throw(
+			_("Offer Valid Till is after the Date of Joining: the candidate answers before joining.")
+		)
+	check_applicant(offer)
+	if offer.reports_to and frappe.db.get_value("Employee", offer.reports_to, "status") != "Active":
+		frappe.throw(
+			_("{0} is not an active employee. Set who the joiner reports to on Job Requisition {1}.").format(
+				frappe.bold(offer.reports_to), offer.job_requisition or "-"
+			)
+			if offer.job_requisition
+			else _("{0} is not an active employee: choose who the joiner reports to.").format(
+				frappe.bold(offer.reports_to)
+			),
+			title=_("Reports To has left"),
+		)
 	if offer.job_requisition:
 		check_requisition_open(
 			frappe.db.get_value("Job Requisition", offer.job_requisition, ["name", "status"], as_dict=True)
@@ -474,6 +553,9 @@ def answer_offer(token: str, answer: str, reason: str | None = None) -> dict:
 
 
 def _check_answerable(offer):
+	# two answers at once (a double click, two tabs): the second waits, and sees the first
+	with _somebody_first(_("This offer was answered just now. Please open it again.")):
+		offer.status = frappe.db.get_value("Job Offer", offer.name, "status", for_update=True)
 	if lapse_if_ran_out(offer):
 		frappe.throw(
 			_("This offer ran out on {0}. Ask HR if you are still interested.").format(
@@ -482,6 +564,11 @@ def _check_answerable(offer):
 		)
 	if offer.status not in AWAITING:
 		frappe.throw(_("This offer was already answered ({0}).").format(_(offer.status)))
+	if offer.job_requisition and frappe.db.get_value("Job Requisition", offer.job_requisition, "status") in (
+		"Cancelled",
+		"Rejected",
+	):
+		frappe.throw(_("This position is closed. Please ask HR."))
 
 
 def accept(offer, via: str, signed_offer: str | None = None):
@@ -675,19 +762,35 @@ def accept_in_person(job_offer: str, signed_offer: str) -> dict:
 		frappe.throw(_("Submit the offer first."))
 	if not (signed_offer or "").strip():
 		frappe.throw(_("Attach the offer the candidate signed."))
-	signed_offer = signed_offer.strip()
-	application = accept(offer, _("In Person"), signed_offer)
-	# the signed copy stays private, filed with the offer
-	file_name = frappe.db.get_value(
-		"File", {"file_url": signed_offer, "attached_to_name": ("in", ("", None))}, "name"
-	)
-	if file_name:
-		frappe.db.set_value(
-			"File",
-			file_name,
-			{"attached_to_doctype": "Job Offer", "attached_to_name": offer.name, "is_private": 1},
-		)
+	_check_answerable(offer)
+	application = accept(offer, _("In Person"), _file_signed_offer(offer, signed_offer.strip()))
 	return {"application": application.name, "url": joining_form_url(application)}
+
+
+def _file_signed_offer(offer, file_url) -> str:
+	"""The signed copy HR uploaded, filed with the offer and private. Returns where it is."""
+	name = next(
+		(
+			f.name
+			for f in frappe.get_all(
+				"File",
+				filters={"file_url": file_url},
+				fields=["name", "attached_to_doctype", "attached_to_name"],
+			)
+			if not f.attached_to_name
+			or (f.attached_to_doctype, f.attached_to_name) == ("Job Offer", offer.name)
+		),
+		None,
+	)
+	if not name:
+		frappe.throw(_("Upload the offer the candidate signed."), title=_("Signed offer missing"))
+	file = frappe.get_doc("File", name)
+	file.check_permission("read")
+	file.update({"attached_to_doctype": "Job Offer", "attached_to_name": offer.name, "is_private": 1})
+	file.flags.ignore_permissions = True
+	# a public upload moves to the private folder here, so its address changes
+	file.save()
+	return file.file_url
 
 
 @frappe.whitelist(methods=["POST"])
@@ -704,21 +807,49 @@ def mark_did_not_join(job_offer: str, reason: str) -> str:
 	if not reason:
 		frappe.throw(_("Say why, for the record."))
 	offer.db_set({"status": "Did Not Join", "outcome_reason": reason[:500]})
+	_applicant_status(offer, "Rejected")
+	_end_joining(offer, _("Did not join: {0}").format(reason[:400]))
+	offer.add_comment("Info", _("Did not join: {0}").format(reason))
+	return offer.status
+
+
+def _end_joining(offer, why):
+	"""An accepted offer came to nothing: its joining form is closed, and the onboarding
+	and its tasks stop."""
 	for name in frappe.get_all(
 		"Employee Onboarding Application",
 		filters={"job_offer": offer.name, "status": ("in", OPEN_APPLICATION)},
 		pluck="name",
 	):
-		# no email: the candidate told HR they are not coming
+		# no email: HR and the candidate have spoken
 		frappe.db.set_value(
-			"Employee Onboarding Application",
-			name,
-			{"status": "Rejected", "rejection_reason": _("Did not join: {0}").format(reason[:400])},
+			"Employee Onboarding Application", name, {"status": "Rejected", "rejection_reason": why}
 		)
-	# the onboarding and its tasks stop
-	onboarding_hub.stop(offer.name, reason)
-	offer.add_comment("Info", _("Did not join: {0}").format(reason))
-	return offer.status
+	onboarding_hub.stop(offer.name, why)
+
+
+def check_may_cancel(offer):
+	"""Job Offer before_cancel: an offer somebody joined on stays."""
+	employee = _employee_of(offer)
+	if employee:
+		frappe.throw(
+			_("{0} joined on this offer, so it stays as it is.").format(
+				get_link_to_form("Employee", employee)
+			),
+			title=_("Candidate has joined"),
+		)
+
+
+def take_back(offer):
+	"""Job Offer on_cancel: an offer that was out or accepted ends here. One the candidate
+	declined, or that lapsed, keeps saying so."""
+	if offer.status not in HOLDING:
+		return
+	accepted = offer.status == "Accepted"
+	offer.db_set("status", "Cancelled")
+	if accepted:
+		_applicant_status(offer, "Shortlisted")
+		_end_joining(offer, _("Job Offer {0} was cancelled.").format(offer.name))
 
 
 def lapse_offers():

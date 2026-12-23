@@ -32,6 +32,7 @@ from frappe.model.document import Document
 from frappe.utils import (
 	add_days,
 	cint,
+	cstr,
 	date_diff,
 	flt,
 	get_datetime,
@@ -54,6 +55,7 @@ from indian_hrms_compliance.overrides.employee_master import (
 )
 
 from indian_hrms_compliance.hr import offer_flow, onboarding_hub
+from indian_hrms_compliance.hr.kept_fields import keep
 from indian_hrms_compliance.hr.doctype.employee_family_member.employee_family_member import (
 	validate_family_members,
 )
@@ -146,13 +148,24 @@ HR_DRAFT_FIELDS = (
 )
 
 
+# HR's four checks, and what each one checked
+CHECKED = {
+	"pan_verified": ("pan_number",),
+	"aadhaar_verified": ("aadhaar_number",),
+	"bank_verified": ("bank_ac_no", "ifsc_code"),
+	"photo_verified": ("photo",),
+}
+
+
 class EmployeeOnboardingApplication(Document):
 	def validate(self):
+		self._keep_links()
 		self._apply_invite_token()
 		self._check_source()
 		# what the accepted offer fixed: role, place, joining date, pay, email and mobile
 		offer_flow.keep_offer_values(self)
 		self._normalise()
+		self._check_again_what_changed()
 		self._validate_statutory_ids()
 		self._validate_form_11()
 		self._validate_candidate_submission()
@@ -161,6 +174,38 @@ class EmployeeOnboardingApplication(Document):
 		self._validate_earlier_pay()
 		self._validate_required_documents()
 		self._validate_status_transitions()
+
+	def _keep_links(self):
+		"""Whose form this is, and the employee made from it: written when the offer is
+		accepted and by Create Employee, never by a save."""
+		if self.is_new():
+			self.linked_employee = None
+		elif not self.flags.from_offer_acceptance:
+			keep(self, ("job_offer", "job_applicant", "employee_onboarding", "linked_employee"))
+
+	def _check_again_what_changed(self):
+		"""An ID, a bank account or a photo changed after HR checked it is checked again: pay
+		goes to the account that was verified."""
+		before = self.get_doc_before_save()
+		if not before or before.status in ("Converted", "Rejected"):
+			return
+		again = []
+		for tick, fields in CHECKED.items():
+			if before.get(tick) and self.get(tick) and any(
+				cstr(before.get(f)) != cstr(self.get(f)) for f in fields
+			):
+				self.set(tick, 0)
+				again.append(_(self.meta.get_label(tick)))
+		if not again:
+			return
+		if self.status == "Verified":
+			self.status = "Pending Verification"
+			self.verified_by = self.verified_on = None
+		frappe.msgprint(
+			_("Changed after it was checked, so check it again: {0}.").format(", ".join(again)),
+			indicator="orange",
+			title=_("Check again"),
+		)
 
 	def _check_source(self):
 		"""A joining form comes from an accepted Job Offer: the draft made on acceptance, the
@@ -584,10 +629,11 @@ class EmployeeOnboardingApplication(Document):
 					_("Cannot mark Verified — tick all verification checklist items first. Missing: {0}").format(", ".join(missing)),
 					title=_("Verification Checklist Incomplete"),
 				)
-			if not self.verified_by:
-				self.verified_by = frappe.session.user
-			if not self.verified_on:
-				self.verified_on = now_datetime()
+			was = self.get_doc_before_save()
+			if was and was.status == "Verified":
+				keep(self, ("verified_by", "verified_on"))
+			else:
+				self.verified_by, self.verified_on = frappe.session.user, now_datetime()
 
 		if self.status == "Rejected" and not self.rejection_reason:
 			frappe.throw(_("Provide a Rejection Reason before rejecting an application."))
@@ -604,7 +650,7 @@ class EmployeeOnboardingApplication(Document):
 				_("Use Send for Verification: a Draft goes to HR's checks only with the candidate's signed consent."),
 				title=_("Not Allowed"),
 			)
-		if self.status == "Converted" and not self.linked_employee:
+		if self.status == "Converted" and not (before and before.status == "Converted"):
 			frappe.throw(
 				_("Use Create Employee on the Employee Setup tab. An application becomes Converted only when its employee is made."),
 				title=_("Not Allowed"),
@@ -670,7 +716,7 @@ class EmployeeOnboardingApplication(Document):
 		and apply the HR-locked role fields server-side.
 
 		Token resolution order:
-		  1. Draft-backed opaque token (current) — the token is a random
+		  1. Draft-backed opaque token (current): the token is a random
 		     48-char secret pointing at a Draft application that HR created
 		     while generating the invite. ZERO data lives in the token/URL;
 		     everything (names, email, company, designation, offer letter)
@@ -694,14 +740,11 @@ class EmployeeOnboardingApplication(Document):
 			else None
 		)
 
-		# (1b) Transport-independent fallback. The opaque token lives in a HIDDEN
-		# web-form field, and anonymous submissions do NOT reliably round-trip
-		# hidden controls — web_form.accept() blanks any field missing from the
-		# POST (data.get(fieldname, "")). When the token is lost the Draft would
-		# never get absorbed (HR sees two records) AND the submission would shed
-		# its HR-locked company/designation. Matching the candidate's own email
-		# to the HR-staged Draft recovers both: one record, role fields intact.
-		if not draft and self.status != "Draft" and self.personal_email:
+		# (1b) HR filing a form for a candidate who has a Draft already: one record,
+		# matched by the email. Not for a public visitor: an email address is no
+		# proof of who sends the form, the link is (the page puts its token in the
+		# submission itself).
+		if not draft and self.status != "Draft" and self.personal_email and frappe.session.user != "Guest":
 			draft = _resolve_invite_draft_by_email(self.personal_email)
 
 		if draft and draft.name != self.name:
@@ -841,10 +884,8 @@ def _resolve_invite_draft(token: str, throw_on_expired: bool = False):
 
 
 def _resolve_invite_draft_by_email(email: str):
-	"""Find a candidate's outstanding HR-staged Draft by email.
+	"""Find a candidate's outstanding HR-staged Draft by email, for a form HR files.
 
-	This is the transport-independent fallback for when the opaque invite token
-	didn't survive the anonymous web-form POST (hidden controls are dropped).
 	generate_invite_link_full keeps at most one Draft per email ("refresh, don't
 	stack"), so there's never ambiguity about which draft to absorb. Only
 	NON-expired Drafts qualify — an expired invite must not silently auto-absorb.
@@ -1390,6 +1431,18 @@ def offer_check(doc, row):
 def before_joining_check(doc, row):
 	"""The onboarding's tasks marked required before the employee is created."""
 	hub = doc.get("employee_onboarding")
+	if doc.job_offer:
+		hub = onboarding_hub.hub_of(doc.job_offer)
+		if not hub or frappe.db.get_value("Employee Onboarding", hub, "docstatus") != 1:
+			return [
+				row(
+					_("Before-joining tasks done"),
+					False,
+					_("The onboarding has not started. On Job Offer {0}, use Candidate > Joining Form.").format(
+						doc.job_offer
+					),
+				)
+			]
 	if not hub:
 		return []
 	still_open = onboarding_hub.open_before_joining(hub)

@@ -736,7 +736,7 @@ def update_job_applicant_and_offer(doc, method=None):
 	job_applicant = doc.get("job_applicant")
 	job_offer = get_linked_job_offer(doc, job_applicant)
 
-	if job_offer and job_offer.status in ("Rejected", "Cancelled"):
+	if job_offer and job_offer.status in ("Rejected", "Cancelled", "Lapsed", "Did Not Join"):
 		frappe.msgprint(
 			_(
 				"Linked Job Offer {0} was {1}. Please update the Job Offer status if this hire was intended."
@@ -756,23 +756,18 @@ def update_job_applicant_and_offer(doc, method=None):
 				)
 			)
 
-	if not job_offer or job_offer.status == "Accepted":
+	# a draft offer was never sent, so nobody accepted it
+	if not job_offer or job_offer.status == "Accepted" or job_offer.docstatus == 0:
 		return
 
-	job_offer.status = "Accepted"
-	job_offer.flags.ignore_mandatory = True
-	job_offer.flags.ignore_permissions = True
-	job_offer.save()
-
-	msg = _("Updated the status of Job Offer {0} for {1} to {2}").format(
-		get_link_to_form("Job Offer", job_offer.name),
-		frappe.bold(job_offer.applicant_name),
-		frappe.bold(_("Accepted")),
+	job_offer.db_set("status", "Accepted")
+	frappe.msgprint(
+		_("Updated the status of Job Offer {0} for {1} to {2}").format(
+			get_link_to_form("Job Offer", job_offer.name),
+			frappe.bold(job_offer.applicant_name),
+			frappe.bold(_("Accepted")),
+		)
 	)
-	if job_offer.docstatus == 0:
-		msg += "<br>" + _("You may add additional details, if any, and submit the offer.")
-
-	frappe.msgprint(msg)
 
 
 def get_linked_job_offer(doc, job_applicant: str | None):

@@ -328,6 +328,7 @@ doc_events = {
 			"indian_hrms_compliance.hr.virtual_employee.keep_virtual_identity",
 			# the onboarding's tasks required before the employee is made (hr/onboarding_hub.py)
 			"indian_hrms_compliance.hr.onboarding_hub.check_before_joining",
+			"indian_hrms_compliance.hr.joiner_gate.keep_hired_through",
 			"indian_hrms_compliance.overrides.employee_master.validate_statutory_id_formats",
 			"indian_hrms_compliance.overrides.employee_master.validate_unique_statutory_person",
 			"indian_hrms_compliance.overrides.employee_master.validate_person_data_consistency",
@@ -364,8 +365,14 @@ doc_events = {
 			"indian_hrms_compliance.overrides.employee_master.update_job_applicant_and_offer",
 			"indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.on_employee_joined",
 		],
-		"on_trash": "indian_hrms_compliance.overrides.employee_master.update_employee_transfer",
-		"after_delete": "indian_hrms_compliance.overrides.employee_master.publish_update",
+		"on_trash": [
+			"indian_hrms_compliance.overrides.employee_master.update_employee_transfer",
+			"indian_hrms_compliance.hr.onboarding_hub.undo_joining",
+		],
+		"after_delete": [
+			"indian_hrms_compliance.overrides.employee_master.publish_update",
+			"indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.on_employee_deleted",
+		],
 	},
 	"Project": {"validate": "indian_hrms_compliance.controllers.employee_boarding_controller.update_employee_boarding_status"},
 	"Task": {"on_update": "indian_hrms_compliance.controllers.employee_boarding_controller.update_task"},

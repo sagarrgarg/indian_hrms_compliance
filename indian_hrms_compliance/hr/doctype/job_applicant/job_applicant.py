@@ -11,8 +11,9 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
 from frappe.model.naming import append_number_if_name_exists
-from frappe.utils import flt, validate_email_address
+from frappe.utils import flt, get_link_to_form, validate_email_address
 
+from indian_hrms_compliance.hr import offer_flow
 from indian_hrms_compliance.hr.doctype.interview.interview import get_interviewers
 
 
@@ -50,7 +51,15 @@ class JobApplicant(Document):
 	# end: auto-generated types
 
 	def onload(self):
-		job_offer = frappe.get_all("Job Offer", filters={"job_applicant": self.name, "docstatus": ["!=", 2]})
+		# one that is being made, out or accepted; after one that ended, a new one is made
+		job_offer = frappe.get_all(
+			"Job Offer",
+			filters={
+				"job_applicant": self.name,
+				"docstatus": ["!=", 2],
+				"status": ["in", ["Draft", *offer_flow.HOLDING]],
+			},
+		)
 		if job_offer:
 			self.set_onload("job_offer", job_offer[0].name)
 
@@ -65,6 +74,8 @@ class JobApplicant(Document):
 			self.name = append_number_if_name_exists("Job Applicant", self.name)
 
 	def validate(self):
+		self.guard_status()
+		self.guard_opening()
 		if self.email_id:
 			validate_email_address(self.email_id, True)
 
@@ -74,6 +85,46 @@ class JobApplicant(Document):
 		if not self.applicant_name and self.email_id:
 			guess = self.email_id.split("@")[0]
 			self.applicant_name = " ".join([p.capitalize() for p in guess.split(".")])
+
+	def guard_status(self):
+		"""Accepted is the candidate's answer to an offer, and an applicant with an offer out
+		is not turned down behind it."""
+		before = self.get_doc_before_save()
+		if self.status == (before.status if before else None):
+			return
+		offer = offer_flow.live_offer_of(self.name) if before else None
+		accepted = bool(offer) and offer.status == "Accepted"
+		if self.status == "Accepted" and not accepted:
+			frappe.throw(
+				_(
+					"An applicant is Accepted when they accept their Job Offer. Mark them Shortlisted "
+					"and make the offer."
+				),
+				title=_("No accepted offer"),
+			)
+		if (accepted and self.status != "Accepted") or (offer and self.status in ("Rejected", "Hold")):
+			frappe.throw(
+				_("Job Offer {0} is {1}. Cancel it, or mark it Did Not Join, first.").format(
+					get_link_to_form("Job Offer", offer.name), frappe.bold(_(offer.status))
+				),
+				title=_("Offer is out"),
+			)
+
+	def guard_opening(self):
+		"""The opening decides which requisition the offer and the person count on."""
+		before = self.get_doc_before_save()
+		if not before or (before.job_title or "") == (self.job_title or ""):
+			return
+		offer = offer_flow.live_offer_of(self.name)
+		employee = frappe.db.get_value("Employee", {"job_applicant": self.name}, "name")
+		if offer or employee:
+			frappe.throw(
+				_("The job opening cannot change: {0} is for the present one.").format(
+					get_link_to_form("Job Offer", offer.name)
+					if offer
+					else get_link_to_form("Employee", employee)
+				)
+			)
 
 	def before_insert(self):
 		if self.job_title:

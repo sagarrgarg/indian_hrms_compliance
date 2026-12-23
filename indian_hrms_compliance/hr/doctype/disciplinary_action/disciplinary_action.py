@@ -46,6 +46,16 @@ class DisciplinaryAction(Document):
 		self._stamp_state_dates()
 		self._validate_suspension_dates()
 
+	def on_trash(self):
+		"""The grievance that led to this names it, and Frappe deletes neither while the other
+		names it. A POSH complaint keeps its action: that record is not deleted."""
+		frappe.db.set_value(
+			"Employee Grievance",
+			{"linked_disciplinary_action": self.name},
+			"linked_disciplinary_action",
+			None,
+		)
+
 	def _stamp_state_dates(self):
 		field = STATE_DATE_FIELD_MAP.get(self.workflow_state)
 		if field and not self.get(field):

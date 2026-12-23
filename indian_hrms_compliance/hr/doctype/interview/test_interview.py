@@ -221,10 +221,11 @@ class TestInterview(HRMSTestSuite):
 		job_applicant = create_job_applicant()
 		create_interview_and_dependencies(job_applicant.name, status="Cleared")
 
-		update_job_applicant_status(job_applicant=job_applicant.name, status="Accepted")
+		# cleared: they are offered the job next, and Accepted when they accept it
+		update_job_applicant_status(job_applicant=job_applicant.name, status="Shortlisted")
 		job_applicant.reload()
 
-		self.assertEqual(job_applicant.status, "Accepted")
+		self.assertEqual(job_applicant.status, "Shortlisted")
 
 	def test_status_on_discard(self):
 		job_applicant = create_job_applicant()

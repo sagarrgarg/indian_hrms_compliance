@@ -3,13 +3,10 @@
 
 frappe.ui.form.on("Job Opening Template", {
 	refresh(frm) {
-		if (!frm.doc.__islocal) {
-			frm.add_custom_button(__("Create Job Opening"), () => {
-				frappe.model.open_mapped_doc({
-					method: "indian_hrms_compliance.hr.doctype.job_opening_template.job_opening_template.create_job_opening_from_template",
-					frm: frm,
-				});
-			});
-		}
+		if (frm.is_new()) return;
+		frm.set_intro(
+			__("Choose this template on a Job Opening. The opening itself comes from an approved Job Requisition."),
+			"blue",
+		);
 	},
 });

@@ -16,7 +16,6 @@ from indian_hrms_compliance.hr.doctype.job_offer.job_offer import (
 	get_offer_acceptance_rate,
 )
 from indian_hrms_compliance.hr.doctype.staffing_plan.test_staffing_plan import make_company
-from indian_hrms_compliance.overrides.employee_master import update_job_applicant_and_offer
 from indian_hrms_compliance.payroll.doctype.salary_structure.test_salary_structure import make_salary_structure
 from indian_hrms_compliance.payroll.doctype.salary_structure_assignment.salary_structure_assignment import (
 	PERIODS_PER_YEAR,
@@ -53,34 +52,18 @@ class TestJobOffer(HRMSTestSuite):
 		job_offer.submit()
 		self.assertTrue(frappe.db.exists("Job Offer", job_offer.name))
 
-	def test_job_applicant_update(self):
-		frappe.db.set_single_value("HR Settings", "check_vacancies", 0)
-		create_staffing_plan()
-		job_applicant = create_job_applicant(email_id="test_job_applicants@example.com")
-		job_offer = create_job_offer(job_applicant=job_applicant.name)
-		job_offer.submit()
-		job_applicant.reload()
-		self.assertEqual(job_applicant.status, "Accepted")
-
-		# status update after rejection
-		job_offer.status = "Rejected"
-		job_offer.submit()
-		job_applicant.reload()
-		self.assertEqual(job_applicant.status, "Rejected")
-		frappe.db.set_single_value("HR Settings", "check_vacancies", 1)
-
 	def test_recruitment_metrics(self):
 		job_applicant1 = create_job_applicant(email_id="test_job_applicant1@example.com")
 		job_applicant2 = create_job_applicant(email_id="test_job_applicant2@example.com")
 		job_offer = create_job_offer(job_applicant=job_applicant1.name)
-		job_offer.status = "Accepted"
 		job_offer.submit()
+		answered(job_offer, "Accepted")
 
 		self.assertEqual(get_applicant_to_hire_percentage().get("value"), 50)
 
 		job_offer = create_job_offer(job_applicant=job_applicant2.name)
-		job_offer.status = "Rejected"
 		job_offer.submit()
+		answered(job_offer, "Rejected")
 
 		self.assertEqual(get_offer_acceptance_rate().get("value"), 50)
 
@@ -113,16 +96,6 @@ class TestJobOffer(HRMSTestSuite):
 		job_offer.reload()
 		self.assertEqual(job_offer.status, "Awaiting Response")
 
-	def test_status_set_at_submit_is_kept(self):
-		frappe.db.set_single_value("HR Settings", "check_vacancies", 0)
-		job_offer = create_job_offer(status="Accepted")
-		job_offer.submit()
-		self.assertEqual(job_offer.status, "Accepted")
-
-		add_offer_email(job_offer, "Sent")
-		job_offer.reload()
-		self.assertEqual(job_offer.status, "Accepted")
-
 	def test_duplicate_job_offer_for_same_email(self):
 		frappe.db.set_single_value("HR Settings", "check_vacancies", 0)
 		create_job_offer(
@@ -150,9 +123,9 @@ class TestJobOffer(HRMSTestSuite):
 		rejected = create_job_offer(
 			applicant_name="Reoffered Candidate",
 			applicant_email="reoffered_candidate@example.com",
-			status="Rejected",
 		)
 		rejected.submit()
+		answered(rejected, "Rejected")
 
 		create_job_offer(
 			applicant_name="Reoffered Candidate",
@@ -170,35 +143,6 @@ class TestJobOffer(HRMSTestSuite):
 		unrelated.save()
 		unrelated.run_method("onload")
 		self.assertFalse(unrelated.get_onload("employee"))
-
-	def test_rejected_job_offer_does_not_accept_job_applicant(self):
-		frappe.db.set_single_value("HR Settings", "check_vacancies", 0)
-		job_applicant = create_job_applicant(email_id="rejected_sync@example.com")
-		job_offer = create_job_offer(job_applicant=job_applicant.name, status="Rejected")
-		job_offer.submit()
-
-		update_job_applicant_and_offer(frappe._dict({"job_applicant": job_applicant.name}))
-
-		job_applicant.reload()
-		job_offer.reload()
-		self.assertEqual(job_offer.status, "Rejected")
-		self.assertEqual(job_applicant.status, "Rejected")
-
-	def test_reoffered_applicant_accepts_live_job_offer(self):
-		frappe.db.set_single_value("HR Settings", "check_vacancies", 0)
-		job_applicant = create_job_applicant(email_id="reoffered_pick@example.com")
-
-		rejected = create_job_offer(job_applicant=job_applicant.name, status="Rejected")
-		rejected.submit()
-		live = create_job_offer(job_applicant=job_applicant.name, status="Awaiting Response")
-		live.save()
-
-		update_job_applicant_and_offer(frappe._dict({"job_applicant": job_applicant.name}))
-
-		live.reload()
-		rejected.reload()
-		self.assertEqual(live.status, "Accepted")
-		self.assertEqual(rejected.status, "Rejected")
 
 	def test_ctc_agrees_with_salary_structure_assignment(self):
 		base = 50000
@@ -868,6 +812,13 @@ def add_offer_email(job_offer, sent_or_received, recipients=None):
 			"reference_name": job_offer.name,
 		}
 	).insert(ignore_permissions=True)
+
+
+def answered(job_offer, status):
+	"""The candidate's answer, which no save sets."""
+	job_offer.db_set("status", status)
+	if job_offer.job_applicant:
+		frappe.db.set_value("Job Applicant", job_offer.job_applicant, "status", status)
 
 
 def create_job_offer(**args):

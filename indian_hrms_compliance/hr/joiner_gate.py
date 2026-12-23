@@ -20,7 +20,7 @@ from contextlib import contextmanager
 
 import frappe
 from frappe import _
-from frappe.utils import cint
+from frappe.utils import cint, get_link_to_form
 
 DIRECT_ADD_ROLE = "System Manager"
 FLAG = "employee_insert_approved"
@@ -61,6 +61,39 @@ def guard_employee_insert(doc, method=None):
 		),
 		title=_("Use the hiring chain"),
 	)
+
+
+HIRED_THROUGH = ("job_offer", "job_requisition", "job_applicant")
+
+
+def keep_hired_through(doc, method=None):
+	"""Employee validate: which offer, requisition and applicant a person came through stays:
+	it says which position they fill. A System Manager may correct it. One offer makes one
+	employee, whoever adds them."""
+	other = doc.get("job_offer") and frappe.db.get_value(
+		"Employee", {"job_offer": doc.job_offer, "name": ("!=", doc.name or "")}, "name"
+	)
+	if other:
+		frappe.throw(
+			_("{0} joined on Job Offer {1} already.").format(
+				get_link_to_form("Employee", other), doc.job_offer
+			),
+			title=_("Offer is taken"),
+		)
+	before = None if doc.is_new() else doc.get_doc_before_save()
+	if not before or may_add_directly():
+		return
+	changed = [
+		f
+		for f in HIRED_THROUGH
+		if (before.get(f) or "") != (doc.get(f) or "") and (before.get(f) or f != "job_applicant")
+	]
+	if changed:
+		frappe.throw(
+			_("{0} of an employee does not change: it is what they were hired through.").format(
+				", ".join(_(doc.meta.get_label(f)) for f in changed)
+			)
+		)
 
 
 def check_direct_add(doc):

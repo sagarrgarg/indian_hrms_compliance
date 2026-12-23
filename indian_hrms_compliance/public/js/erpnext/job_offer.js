@@ -10,6 +10,8 @@ const HR_ROLES = ["HR Manager", "HR User", "System Manager"];
 
 frappe.ui.form.on("Job Offer", {
 	refresh(frm) {
+		// cancelling an accepted offer ends its onboarding too: nothing to cancel first
+		frm.ignore_doctypes_on_cancel_all = ["Employee Onboarding"];
 		if (frm.is_new()) return;
 		band_actions(frm);
 		if (frm.doc.docstatus !== 1 || !frappe.user.has_role(HR_ROLES)) return;
@@ -69,7 +71,12 @@ function show_answer(frm) {
 		Accepted: [__("Accepted {0}.", [(frm.doc.response_via || "").toLowerCase()]), "green"],
 		Rejected: [__("The candidate declined."), "red"],
 		Lapsed: [__("No answer by the valid-till date: the offer lapsed and the position is free."), "orange"],
-		"Did Not Join": [__("Accepted, but the candidate did not join. The position is free."), "orange"],
+		"Did Not Join": [
+			__(
+				"Accepted, but the candidate did not join. The position is free. To offer the job again, mark the applicant Shortlisted.",
+			),
+			"orange",
+		],
 	};
 	const note = notes[frm.doc.status];
 	if (note) frm.dashboard.add_comment(note[0], note[1], true);

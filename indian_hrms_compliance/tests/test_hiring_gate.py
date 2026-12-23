@@ -218,7 +218,9 @@ class TestHiringGate(OfferFixtures):
 			self.person("ZZ Gate SM 2", job_requisition=raised.name).insert()
 		name = self.person("ZZ Gate SM 3", job_requisition=self.req.name).insert().name
 		self.assertIn(name, offer_flow.joined_through(self.req.name))
-		with self.assertRaisesRegex(frappe.ValidationError, "All 1 positions"):
+		# the person filled its only position, so the requisition is closed
+		self.assertEqual(frappe.db.get_value("Job Requisition", self.req.name, "status"), "Filled")
+		with self.assertRaisesRegex(frappe.ValidationError, "Filled"):
 			self.person("ZZ Gate SM 4", job_requisition=self.req.name).insert()
 		# an offer out holds a position too
 		other = self.approved(no_of_positions=1)

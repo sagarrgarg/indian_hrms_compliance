@@ -19,7 +19,7 @@ close their tasks from the app's Approvals, or hand them to HR.
 
 import frappe
 from frappe import _
-from frappe.utils import getdate, now_datetime, strip_html, today
+from frappe.utils import get_link_to_form, getdate, now_datetime, strip_html, today
 
 HR_HEAD = "HR Manager"
 HR_ROLES = ("HR Manager", "HR User", "System Manager")
@@ -69,6 +69,10 @@ def start(offer, application=None):
 	"""The onboarding of an accepted offer: made once, submitted, its tasks handed out.
 	Runs for the candidate too (no login), so it skips permission checks."""
 	name = hub_of(offer.name)
+	if name and frappe.db.get_value("Employee Onboarding", name, "docstatus") == 0:
+		# a draft made by hand has handed out no task: the offer's own takes its place
+		frappe.delete_doc("Employee Onboarding", name, ignore_permissions=True)
+		name = None
 	if not name:
 		template = template_for(offer.company, offer.department, offer.designation)
 		hub = frappe.new_doc("Employee Onboarding")
@@ -108,8 +112,51 @@ def start(offer, application=None):
 	return name
 
 
+def check_offer(hub):
+	"""Employee Onboarding validate: it is the onboarding of an accepted offer."""
+	offer = frappe.db.get_value(
+		"Job Offer", hub.job_offer, ["docstatus", "status", "job_applicant"], as_dict=True
+	)
+	if not offer or offer.docstatus != 1 or offer.status != "Accepted":
+		frappe.throw(
+			_("The onboarding starts by itself when the candidate accepts Job Offer {0}.").format(
+				hub.job_offer
+			),
+			title=_("Offer not accepted"),
+		)
+	if offer.job_applicant != hub.job_applicant:
+		frappe.throw(_("Job Offer {0} is not of Job Applicant {1}.").format(hub.job_offer, hub.job_applicant))
+
+
+def check_may_cancel(hub):
+	"""Employee Onboarding before_cancel: cancelling deletes the project and its tasks, those
+	required before joining too, so it ends with the offer and not on its own."""
+	if hub.flags.offer_ended:
+		return
+	employee = hub.employee or (
+		hub.job_offer and frappe.db.get_value("Employee", {"job_offer": hub.job_offer}, "name")
+	)
+	if employee:
+		frappe.throw(
+			_("{0} joined through this onboarding, so it stays as it is.").format(
+				get_link_to_form("Employee", employee)
+			),
+			title=_("Candidate has joined"),
+		)
+	offer = frappe.db.get_value("Job Offer", hub.job_offer, ["docstatus", "status"], as_dict=True)
+	if offer and offer.docstatus == 1 and offer.status == "Accepted":
+		frappe.throw(
+			_(
+				"The onboarding ends with its offer. On Job Offer {0}, use Candidate > Did Not Join, or "
+				"cancel the offer."
+			).format(get_link_to_form("Job Offer", hub.job_offer)),
+			title=_("Offer is accepted"),
+		)
+
+
 def stop(job_offer, reason):
-	"""The candidate did not join: the onboarding, its project and its tasks are cancelled."""
+	"""The offer came to nothing (a no-show, or HR took it back): the onboarding, its
+	project and its tasks are cancelled."""
 	name = hub_of(job_offer)
 	if not name:
 		return
@@ -126,8 +173,9 @@ def stop(job_offer, reason):
 		frappe.db.set_value("ToDo", todo, "status", "Cancelled")
 	# Frappe HR's cancel deletes the project and its tasks
 	hub.flags.ignore_permissions = True
+	hub.flags.offer_ended = True
 	hub.cancel()
-	hub.add_comment("Info", _("Cancelled: the candidate did not join. {0}").format(reason or ""))
+	hub.add_comment("Info", _("Cancelled. {0}").format(reason or ""))
 
 
 # The onboarding and its joining form name each other, and Frappe refuses to delete a
@@ -150,6 +198,27 @@ def release_hub(application):
 		"onboarding_application",
 		None,
 	)
+
+
+def undo_joining(employee, method=None):
+	"""Employee on_trash (one made by mistake): its joining form goes back to Verified, so
+	the employee can be made again, and nothing of the hire names it any more. Other records
+	of the employee still keep it from being deleted."""
+	for name in frappe.get_all(
+		"Employee Onboarding Application", filters={"linked_employee": employee.name}, pluck="name"
+	):
+		form = frappe.get_doc("Employee Onboarding Application", name)
+		form.db_set(
+			{"linked_employee": None, "status": "Verified" if form.status == "Converted" else form.status}
+		)
+		form.add_comment("Info", _("Employee {0} was deleted.").format(employee.name))
+	frappe.db.set_value("Employee Onboarding", {"employee": employee.name}, "employee", None)
+	if employee.get("job_applicant") and frappe.get_meta("Job Applicant").has_field("source_employee"):
+		frappe.db.set_value(
+			"Job Applicant",
+			{"name": employee.job_applicant, "source_employee": employee.name},
+			{"source_employee": None, "is_internal_applicant": 0},
+		)
 
 
 def employee_joined(hub, employee):
@@ -188,7 +257,8 @@ def check_before_joining(employee, method=None):
 
 
 def open_before_joining(hub) -> list[str]:
-	"""The tasks required before the employee is created that are not done yet."""
+	"""The tasks required before the employee is created that are not done yet. One its
+	holder cancelled is not done."""
 	if not hub or frappe.db.get_value("Employee Onboarding", hub, "docstatus") != 1:
 		return []
 	rows = frappe.get_all(
@@ -205,7 +275,11 @@ def open_before_joining(hub) -> list[str]:
 			as_list=True,
 		)
 	)
-	return [r.activity_name for r in rows if status.get(r.task) not in TASK_CLOSED]
+	return [
+		r.activity_name + (f" ({_('cancelled')})" if status.get(r.task) == "Cancelled" else "")
+		for r in rows
+		if status.get(r.task) != "Completed"
+	]
 
 
 # ----------------------------------------------------------------------- the tasks

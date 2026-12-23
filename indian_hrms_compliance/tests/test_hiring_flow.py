@@ -114,6 +114,7 @@ class HiringFixtures(HRMSTestSuite):
 		doc = {
 			"doctype": "Job Requisition",
 			"no_of_positions": 1,
+			"expected_compensation": 50000,
 			"reason_for_requesting": "More orders",
 			"description": "Runs the line. Must have: two years on a line.",
 			**fields,
@@ -289,7 +290,7 @@ class TestHiringFlow(HiringFixtures):
 				"applicant_name": "ZZ Joiner",
 				"email_id": "zz.joiner@example.com",
 				"job_title": doc.job_opening,
-				"status": "Accepted",
+				"status": "Shortlisted",
 			}
 		).insert()
 		offer = frappe.get_doc(

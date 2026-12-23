@@ -297,9 +297,12 @@ class TestOnboardingHub(HiringFixtures):
 		# whichever way the employee is made
 		with self.assertRaises(onboarding_hub.IncompleteTaskError):
 			self.employee("ZZ Hub Early", self.dept, self.op, self.manager, job_offer=offer.name)
-		# a cancelled task counts as done
+		# cancelling a required task is no way round it
 		onboarding_hub.complete_task(self.row(hub, "Welcome call").task)
-		frappe.db.set_value("Task", self.row(hub, "Laptop and email").task, "status", "Cancelled")
+		laptop = self.row(hub, "Laptop and email").task
+		frappe.db.set_value("Task", laptop, "status", "Cancelled")
+		self.assertEqual(onboarding_hub.open_before_joining(hub.name), ["Laptop and email (cancelled)"])
+		frappe.db.set_value("Task", laptop, "status", "Completed")
 		self.assertEqual(onboarding_hub.open_before_joining(hub.name), [])
 		joined = self.employee("ZZ Hub On Time", self.dept, self.op, self.manager, job_offer=offer.name)
 		self.assertEqual(frappe.db.get_value("Employee Onboarding", hub.name, "employee"), joined)
@@ -396,13 +399,16 @@ class TestOnboardingHub(HiringFixtures):
 
 	# ------------------------------------------------------------------ deleting
 	def cancelled(self):
-		"""An onboarding cancelled on its own form: the joining form still names it."""
+		"""A hire that ended with its offer: the joining form still names the onboarding."""
 		offer, hub = self.accepted()
 		form = hub.onboarding_application
 		self.assertEqual(
 			frappe.db.get_value("Employee Onboarding Application", form, "employee_onboarding"), hub.name
 		)
-		hub.cancel()
+		offer.reload()
+		offer.cancel()
+		hub.reload()
+		self.assertEqual(hub.docstatus, 2)
 		return offer, hub, form
 
 	def test_a_cancelled_onboarding_is_deleted_though_the_form_names_it(self):
@@ -437,8 +443,6 @@ class TestOnboardingHub(HiringFixtures):
 
 	def test_a_cancelled_hire_is_deleted_from_the_onboarding_back_to_the_requisition(self):
 		offer, hub, form = self.cancelled()
-		offer.reload()
-		offer.cancel()
 		frappe.delete_doc("Employee Onboarding", hub.name)
 		frappe.delete_doc("Employee Onboarding Application", form)
 		frappe.delete_doc("Job Offer", offer.name)
@@ -462,7 +466,11 @@ class TestOnboardingHub(HiringFixtures):
 		opening = frappe.get_doc("Job Opening", self.req.job_opening)
 		opening.status = "Closed"
 		opening.save()
-		self.assertEqual(frappe.db.get_value("Job Requisition", self.req.name, "status"), "Filled")
+		# nobody joined, so the requisition is not filled: it still hires until it is cancelled
+		self.assertEqual(frappe.db.get_value("Job Requisition", self.req.name, "status"), "Open & Approved")
+		with self.assertRaises(frappe.LinkExistsError):
+			frappe.delete_doc("Job Opening", opening.name)
+		decide(self.req.name, "cancel", "ZZ not needed")
 		frappe.delete_doc("Job Opening", opening.name)
 		frappe.delete_doc("Job Requisition", self.req.name)
 		self.assertFalse(frappe.db.exists("Job Requisition", self.req.name))

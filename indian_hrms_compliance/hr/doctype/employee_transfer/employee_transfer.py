@@ -24,6 +24,8 @@ class EmployeeTransfer(Document):
 		if self.create_new_employee_id:
 			new_employee = frappe.copy_doc(employee)
 			new_employee.name = None
+			# hired once, on the old record: a second one would fill a second position
+			new_employee.job_offer = new_employee.job_requisition = new_employee.job_applicant = None
 			new_employee.employee_number = None
 			new_employee = update_employee_work_history(
 				new_employee, self.transfer_details, date=self.transfer_date

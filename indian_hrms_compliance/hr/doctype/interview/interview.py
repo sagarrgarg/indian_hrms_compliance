@@ -104,8 +104,10 @@ class Interview(Document):
 		)
 
 	def get_job_applicant_status(self) -> str | None:
-		status_map = {"Cleared": "Accepted", "Rejected": "Rejected"}
-		return status_map.get(self.status, None)
+		# a cleared candidate is offered the job; they are Accepted when they accept it
+		status = {"Cleared": "Shortlisted", "Rejected": "Rejected"}.get(self.status)
+		current = frappe.db.get_value("Job Applicant", self.job_applicant, "status")
+		return None if current in (status, "Accepted") else status
 
 	@frappe.whitelist(methods=["POST"])
 	def reschedule_interview(

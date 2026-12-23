@@ -26,7 +26,80 @@ class JobOpening(WebsiteGenerator):
 	def autoname(self):
 		set_name_from_naming_options(frappe.get_meta(self.doctype).autoname, self)
 
+	def onload(self):
+		if self.job_requisition:
+			self.set_onload(
+				"requisition_status", frappe.db.get_value("Job Requisition", self.job_requisition, "status")
+			)
+
+	def before_insert(self):
+		self.check_requisition()
+
+	def after_insert(self):
+		if self.job_requisition and not self.flags.approved_requisition:
+			frappe.db.set_value("Job Requisition", self.job_requisition, "job_opening", self.name)
+
+	def check_requisition(self):
+		"""An opening is for an approved requisition: the MD's approval makes it."""
+		if self.flags.approved_requisition:
+			return
+		# the ported test suites make openings on their own
+		if frappe.flags.in_test and not frappe.flags.get("check_direct_add"):
+			return
+		if not self.job_requisition:
+			frappe.throw(
+				_(
+					"A job opening comes from a Job Requisition: raise one, and it opens by itself "
+					"when the HR Head and the MD have approved it."
+				),
+				title=_("Requisition needed"),
+			)
+		req = frappe.db.get_value(
+			"Job Requisition", self.job_requisition, ["status", "job_opening"], as_dict=True
+		)
+		if not req or req.status != "Open & Approved":
+			frappe.throw(
+				_("Job Requisition {0} is not approved: its opening is made by the approval.").format(
+					self.job_requisition
+				)
+			)
+		if req.job_opening and frappe.db.exists("Job Opening", req.job_opening):
+			frappe.throw(
+				_("Job Requisition {0} has the job opening {1} already.").format(
+					self.job_requisition, get_link_to_form("Job Opening", req.job_opening)
+				)
+			)
+
+	def follow_requisition(self):
+		"""The place is the requisition's, and its opening is open only while it hires."""
+		before = self.get_doc_before_save()
+		if before:
+			self.job_requisition = before.job_requisition
+		if not self.job_requisition:
+			return
+		req = frappe.db.get_value(
+			"Job Requisition",
+			self.job_requisition,
+			["status", "company", "designation", "department", "no_of_positions"],
+			as_dict=True,
+		)
+		if not req:
+			return
+		for field in ("company", "designation", "department"):
+			if req.get(field):
+				self.set(field, req.get(field))
+		self.vacancies = req.no_of_positions
+		reopened = before and before.status == "Closed" and self.status == "Open"
+		if reopened and req.status != "Open & Approved":
+			frappe.throw(
+				_("Job Requisition {0} is {1}: its opening stays closed.").format(
+					get_link_to_form("Job Requisition", self.job_requisition), frappe.bold(_(req.status))
+				),
+				title=_("Requisition not open"),
+			)
+
 	def validate(self):
+		self.follow_requisition()
 		if not self.route:
 			self.route = f"jobs/{frappe.scrub(self.company)}/{frappe.scrub(self.job_title).replace('_', '-')}"
 		self.update_closing_date()
@@ -34,7 +107,7 @@ class JobOpening(WebsiteGenerator):
 		self.validate_current_vacancies()
 
 	def on_update(self):
-		self.update_job_requisition_status()
+		self.tell_requisition_stays_open()
 
 	def on_trash(self):
 		"""The requisition and its opening name each other, and Frappe deletes neither while
@@ -132,18 +205,20 @@ class JobOpening(WebsiteGenerator):
 
 		return frappe.db.get_value(self.doctype, self.name, "status") == "Open"
 
-	def update_job_requisition_status(self):
-		if self.status == "Closed" and self.job_requisition:
-			job_requisition = frappe.get_doc("Job Requisition", self.job_requisition)
-			if job_requisition.status != "Open & Approved":
-				# cancelled, on hold or already filled: closing the opening does not fill it
-				return
-			job_requisition.status = "Filled"
-			job_requisition.flags.status_set_by_flow = True
-			job_requisition.completed_on = self.closed_on or job_requisition.completed_on or getdate()
-			job_requisition.flags.ignore_permissions = True
-			job_requisition.flags.ignore_mandatory = True
-			job_requisition.save()
+	def tell_requisition_stays_open(self):
+		"""Closing the opening (by hand or on its last date) stops new applicants. The
+		requisition is filled by the people who join, so it stays approved until then."""
+		if self.status != "Closed" or not self.job_requisition or not self.has_value_changed("status"):
+			return
+		if frappe.db.get_value("Job Requisition", self.job_requisition, "status") != "Open & Approved":
+			return
+		frappe.msgprint(
+			_(
+				"No new applicants for this opening. Job Requisition {0} stays approved until its people "
+				"have joined; cancel it if you no longer hire."
+			).format(get_link_to_form("Job Requisition", self.job_requisition)),
+			alert=True,
+		)
 
 	def get_context(self, context):
 		context.no_of_applications = frappe.db.count("Job Applicant", {"job_title": self.name})

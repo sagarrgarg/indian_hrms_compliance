@@ -429,6 +429,9 @@ class TestOfferFlow(OfferFixtures):
 		out = offer_flow.accept_in_person(offer.name, signed.file_url)
 		frappe.set_user("Administrator")
 		offer.reload()
+		# a public upload is moved to the private files, and the offer names it there
+		signed.reload()
+		self.assertTrue(signed.file_url.startswith("/private/files/"), signed.file_url)
 		self.assertEqual(
 			(offer.status, offer.response_via, offer.signed_offer), ("Accepted", "In Person", signed.file_url)
 		)
