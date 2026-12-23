@@ -130,6 +130,28 @@ def stop(job_offer, reason):
 	hub.add_comment("Info", _("Cancelled: the candidate did not join. {0}").format(reason or ""))
 
 
+# The onboarding and its joining form name each other, and Frappe refuses to delete a
+# document that another names, cancelled or not: neither could ever go. on_trash runs
+# before that check.
+def release_form(hub):
+	"""Employee Onboarding on_trash (a draft or a cancelled one: Frappe refuses a submitted
+	one before this): its joining form no longer names it."""
+	frappe.db.set_value(
+		"Employee Onboarding Application", {"employee_onboarding": hub.name}, "employee_onboarding", None
+	)
+
+
+def release_hub(application):
+	"""Employee Onboarding Application on_trash: an onboarding that is not in progress no
+	longer names it. One in progress keeps its form, so Frappe refuses."""
+	frappe.db.set_value(
+		"Employee Onboarding",
+		{"onboarding_application": application.name, "docstatus": ("!=", 1)},
+		"onboarding_application",
+		None,
+	)
+
+
 def employee_joined(hub, employee):
 	if hub and frappe.db.exists("Employee Onboarding", hub):
 		frappe.db.set_value("Employee Onboarding", hub, "employee", employee)

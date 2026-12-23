@@ -205,6 +205,9 @@ class EmployeeOnboardingApplication(Document):
 		if self.status == "Rejected" and self.has_value_changed("status"):
 			self._send_rejection_email()
 
+	def on_trash(self):
+		onboarding_hub.release_hub(self)
+
 	def _arrives_for_verification(self) -> bool:
 		"""The form reaches HR for verification: a candidate's own submission
 		(new, not a Draft), or a walk-in Draft that HR sends for verification.

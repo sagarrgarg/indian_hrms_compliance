@@ -36,6 +36,17 @@ class JobOpening(WebsiteGenerator):
 	def on_update(self):
 		self.update_job_requisition_status()
 
+	def on_trash(self):
+		"""The requisition and its opening name each other, and Frappe deletes neither while
+		the other names it. One still hiring keeps its opening, so Frappe refuses."""
+		frappe.db.set_value(
+			"Job Requisition",
+			{"job_opening": self.name, "status": ("not in", ("Open & Approved", "On Hold"))},
+			"job_opening",
+			None,
+		)
+		super().on_trash()
+
 	def update_closing_date(self):
 		old_doc = self.get_doc_before_save()
 		if not old_doc:

@@ -13,6 +13,7 @@ from indian_hrms_compliance.hr import offer_flow, onboarding_hub
 from indian_hrms_compliance.hr.doctype.employee_onboarding_application import (
 	employee_onboarding_application as eoa,
 )
+from indian_hrms_compliance.hr.doctype.job_requisition.job_requisition import decide
 from indian_hrms_compliance.tests.pay_fixture import active_structure
 from indian_hrms_compliance.tests.test_hiring_flow import HR_EXEC, HR_HEAD, MANAGER, HiringFixtures
 
@@ -392,6 +393,70 @@ class TestOnboardingHub(HiringFixtures):
 			0,
 		)
 		self.assertFalse(frappe.db.exists("Task", {"name": ("in", tasks)}))
+
+	# ------------------------------------------------------------------ deleting
+	def cancelled(self):
+		"""An onboarding cancelled on its own form: the joining form still names it."""
+		offer, hub = self.accepted()
+		form = hub.onboarding_application
+		self.assertEqual(
+			frappe.db.get_value("Employee Onboarding Application", form, "employee_onboarding"), hub.name
+		)
+		hub.cancel()
+		return offer, hub, form
+
+	def test_a_cancelled_onboarding_is_deleted_though_the_form_names_it(self):
+		_offer, hub, form = self.cancelled()
+		frappe.delete_doc("Employee Onboarding", hub.name)
+		self.assertFalse(frappe.db.exists("Employee Onboarding", hub.name))
+		self.assertFalse(
+			frappe.db.get_value("Employee Onboarding Application", form, "employee_onboarding")
+		)
+
+	def test_hr_deletes_the_form_of_a_cancelled_onboarding(self):
+		_offer, hub, form = self.cancelled()
+		frappe.set_user(HR_HEAD)
+		frappe.delete_doc("Employee Onboarding Application", form)
+		frappe.set_user("Administrator")
+		self.assertFalse(frappe.db.exists("Employee Onboarding Application", form))
+		self.assertFalse(frappe.db.get_value("Employee Onboarding", hub.name, "onboarding_application"))
+
+	def test_an_onboarding_in_progress_keeps_its_form(self):
+		_offer, hub = self.accepted()
+		form = hub.onboarding_application
+		with self.assertRaises(frappe.LinkExistsError):
+			frappe.delete_doc("Employee Onboarding Application", form)
+		with self.assertRaises(frappe.ValidationError):
+			frappe.delete_doc("Employee Onboarding", hub.name)
+		self.assertEqual(
+			frappe.db.get_value("Employee Onboarding", hub.name, "onboarding_application"), form
+		)
+		self.assertEqual(
+			frappe.db.get_value("Employee Onboarding Application", form, "employee_onboarding"), hub.name
+		)
+
+	def test_a_cancelled_hire_is_deleted_from_the_onboarding_back_to_the_requisition(self):
+		offer, hub, form = self.cancelled()
+		offer.reload()
+		offer.cancel()
+		frappe.delete_doc("Employee Onboarding", hub.name)
+		frappe.delete_doc("Employee Onboarding Application", form)
+		frappe.delete_doc("Job Offer", offer.name)
+		frappe.delete_doc("Job Applicant", offer.job_applicant)
+		opening = self.req.job_opening
+		decide(self.req.name, "cancel", "ZZ not needed")
+		frappe.delete_doc("Job Opening", opening)
+		frappe.delete_doc("Job Requisition", self.req.name)
+		self.assertFalse(frappe.db.exists("Job Requisition", self.req.name))
+
+	def test_the_opening_of_a_live_requisition_stays(self):
+		opening = self.req.job_opening
+		with self.assertRaises(frappe.LinkExistsError):
+			frappe.delete_doc("Job Opening", opening)
+		self.assertEqual(frappe.db.get_value("Job Requisition", self.req.name, "job_opening"), opening)
+		decide(self.req.name, "hold", "ZZ wait")
+		with self.assertRaises(frappe.LinkExistsError):
+			frappe.delete_doc("Job Opening", opening)
 
 	def test_overdue_tasks_show_on_the_command_centre(self):
 		_offer, hub = self.accepted()

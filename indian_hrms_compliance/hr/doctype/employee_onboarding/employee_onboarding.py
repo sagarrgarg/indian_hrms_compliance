@@ -69,6 +69,9 @@ class EmployeeOnboarding(EmployeeBoardingController):
 	def on_cancel(self):
 		super().on_cancel()
 
+	def on_trash(self):
+		onboarding_hub.release_form(self)
+
 	@frappe.whitelist()
 	def mark_onboarding_as_completed(self):
 		for activity in self.activities:
