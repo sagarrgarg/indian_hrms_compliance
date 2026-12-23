@@ -458,6 +458,15 @@ class TestOnboardingHub(HiringFixtures):
 		with self.assertRaises(frappe.LinkExistsError):
 			frappe.delete_doc("Job Opening", opening)
 
+	def test_an_opening_closed_with_nobody_hired_is_deleted_then_its_requisition(self):
+		opening = frappe.get_doc("Job Opening", self.req.job_opening)
+		opening.status = "Closed"
+		opening.save()
+		self.assertEqual(frappe.db.get_value("Job Requisition", self.req.name, "status"), "Filled")
+		frappe.delete_doc("Job Opening", opening.name)
+		frappe.delete_doc("Job Requisition", self.req.name)
+		self.assertFalse(frappe.db.exists("Job Requisition", self.req.name))
+
 	def test_overdue_tasks_show_on_the_command_centre(self):
 		_offer, hub = self.accepted()
 		label = "Onboarding tasks overdue"
