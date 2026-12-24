@@ -11,8 +11,10 @@
   Reports To only                 the department's head as well  HR Head or Director
 
 "HR Head or Director" is whoever holds the role Employee Change Approver, never the person
-who raised the request and never the person it is about. HR changing their own personal
-details counts as the employee.
+who raised the request and never the person it is about. The MD is the exception: nobody is
+above them, so an approver who is the MD too (HR Settings, "MD: Final Approval") approves
+what they raised and what is about themselves. What waits for the employee still does. HR
+changing their own personal details counts as the employee.
 
 An employee who cannot approve in the app (no login, left, or a login linked to the record
 less than 30 days before the request or after it) is replaced by the HR Head or Director,
@@ -347,6 +349,11 @@ def is_approver(user) -> bool:
 	return approver_roles.was_given(approver_roles.EMPLOYEE_CHANGE, user)
 
 
+def approves_alone(user) -> bool:
+	"""The MD, who has nobody above to approve what they raise or what is about themselves."""
+	return approver_roles.was_given(approver_roles.HIRING_FINAL, user)
+
+
 def why_not(doc, user=None) -> str | None:
 	"""Why this user may not decide the request; None when they may."""
 	user = user or frappe.session.user
@@ -363,10 +370,10 @@ def why_not(doc, user=None) -> str | None:
 		return _("The HR Head or the Director approves this (role {0}).").format(
 			approver_roles.named(approver_roles.EMPLOYEE_CHANGE)
 		)
-	if user == (doc.raised_by or doc.owner):
+	if user in (doc.raised_by or doc.owner, emp.user_id) and not approves_alone(user):
+		if user == emp.user_id:
+			return _("This is your own record, so someone else approves it.")
 		return _("You raised this request, so someone else approves it.")
-	if user == emp.user_id:
-		return _("This is your own record, so someone else approves it.")
 	if not frappe.has_permission(DOCTYPE, "read", doc=doc, user=user):
 		return _("Your user permissions do not let you see {0} of {1}.").format(
 			emp.employee_name, doc.company
@@ -1473,14 +1480,16 @@ def _tell_raised(doc):
 			desk=True,
 		)
 	else:
+		themselves = bool(emp.user_id) and approves_alone(emp.user_id)
+		deciders = approvers(doc.employee, doc.company, but=() if themselves else (emp.user_id,))
 		_tell(
-			approvers(doc.employee, doc.company, but=(emp.user_id,)),
+			deciders,
 			_("{0} asked to change {1} of {2}. It waits for your approval.").format(raiser, what, emp.employee_name),
 			doc,
 			desk=True,
 		)
 		_tell(
-			[emp.user_id],
+			[emp.user_id] if emp.user_id not in deciders else [],
 			_("{0} asked to change your {1}. The HR Head or the Director decides. Tell HR if this is wrong.").format(
 				raiser, what
 			),

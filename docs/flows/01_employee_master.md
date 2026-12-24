@@ -38,6 +38,7 @@ Once an Employee exists, nobody edits it. The form is read-only, and the server 
 Rules of a request:
 
 - "The HR Head or the Director" is whoever holds the role **Employee Change Approver**, given by hand. A System Manager may name other roles in HR Settings > Approvals ([Flow 4](04_approvals_access_and_exit.md)). It is not HR Manager, and Administrator does not count. Nobody approves a request they raised, nor one about their own record, nor while using somebody else's login.
+- The MD is the exception, as nobody is above them. Whoever holds a role of **MD: Final Approval** as well as Employee Change Approver approves the changes they ask for and those of their own record. A personal or bank change the MD asks for on another employee still waits for that employee, and a new bank account still needs its proof (`approves_alone`).
 - HR changing their own personal details counts as the employee, so the HR Head or the Director approves.
 - The employee cannot approve when they have left, have no login, or their login was linked less than 30 days before the request or after it. The HR Head or the Director then approves, with a letter signed by the employee attached.
 - The login of a new joiner is theirs from the first day only when it is the email they accepted the offer with, on their private link. One typed for a walk-in, or changed on the joining form, counts as linked on the day the employee was made.

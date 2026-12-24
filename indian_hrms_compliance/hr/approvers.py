@@ -6,7 +6,8 @@
 One person asks (the maker), another approves (the checker). Which roles may be the checker
 is a setting, one multi-select per approval; only a System Manager opens HR Settings. The
 rules around it are not a setting and stay with each document: nobody decides what they
-raised, nobody decides about themselves.
+raised, nobody decides about themselves. Only the MD does, for the changes of an employee's
+record (employee_profile_change_request.approves_alone).
 
 A setting is never empty: with no role chosen, the roles in DEFAULTS apply.
 """

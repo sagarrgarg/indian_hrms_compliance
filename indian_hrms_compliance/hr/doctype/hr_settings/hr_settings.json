@@ -674,7 +674,7 @@
    "fieldtype": "Table MultiSelect",
    "options": "HR Approver Role",
    "label": "MD: Final Approval",
-   "description": "After the HR Head. This approval opens the job, or lets the offer above the pay band be sent. Usually Hiring Approver."
+   "description": "After the HR Head. This approval opens the job, or lets the offer above the pay band be sent. With a role of Changes of an Employee's Record as well, the MD also approves the changes they ask for and those of their own record. Usually Hiring Approver, given to the MD only."
   },
   {
    "fieldname": "approvals_employee_section",
@@ -1494,7 +1494,7 @@
  "idx": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-24 18:00:00.000000",
+ "modified": "2026-12-25 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HR Settings",

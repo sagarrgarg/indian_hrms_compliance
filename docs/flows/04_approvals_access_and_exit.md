@@ -3,7 +3,7 @@
 **Status**: as built, December 2026.
 **Read with**: [Flow 1](01_employee_master.md) (how an Employee record is changed) and [Flow 2](02_pre_hire_to_confirmation.md) (hiring).
 
-One person asks, another approves. Nobody decides what they raised, and nobody decides about themselves, HR included. The rule is on the server; a hidden button only follows it.
+One person asks, another approves. Nobody decides what they raised, and nobody decides about themselves, HR included. The MD alone does, for changes of an employee's record ([Flow 1](01_employee_master.md)). The rule is on the server; a hidden button only follows it.
 
 ---
 

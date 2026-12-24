@@ -4,7 +4,7 @@
   the API, a row of a table on its own, an import. HR still reviews documents on the form.
 - Personal and bank fields: the employee asks and the HR Head or the Director approves, or HR
   asks and the employee approves. Job and statutory fields: HR asks, the HR Head or the
-  Director approves. Nobody approves what they raised, nor their own record.
+  Director approves. Nobody approves what they raised, nor their own record, but the MD.
 - An employee without a settled login is replaced by the HR Head or the Director, with a
   letter signed by the employee.
 - A bank change needs its proof, reaches draft payslips only, and leaves no full account
@@ -31,6 +31,7 @@ HR = "lock.hr@example.com"
 HR_TWO = "lock.hr2@example.com"
 HEAD = "lock.head@example.com"
 DIRECTOR = "lock.director@example.com"
+MD = "lock.md@example.com"
 PERSON = "lock.person@example.com"
 OTHER = "lock.other@example.com"
 DOCTYPE = "Employee Profile Change Request"
@@ -56,6 +57,7 @@ class TestEmployeeLock(HRMSTestSuite):
 			(HR_TWO, ("HR Manager", "HR User")),
 			(HEAD, ("HR Manager", "HR User", "Employee Change Approver")),
 			(DIRECTOR, ("Employee Change Approver",)),
+			(MD, ("HR Manager", "HR User", "Employee Change Approver", "Hiring Approver")),
 			(PERSON, ("Employee",)),
 			(OTHER, ("Employee",)),
 		):
@@ -347,6 +349,46 @@ class TestEmployeeLock(HRMSTestSuite):
 		job = self.by_hr({"designation": self.designations[1]}, employee=own)[0]["name"]
 		self.refused(self.approve, job, HEAD, exc=frappe.PermissionError, says="own record")
 		self.approve(job, DIRECTOR)
+
+	def test_the_md_approves_what_the_md_raised(self):
+		name = self.by_hr({"designation": self.designations[1]}, user=MD)[0]["name"]
+		self.approve(name, MD)
+		self.assertEqual(self.value("designation"), self.designations[1])
+
+	def test_the_md_approves_changes_of_the_own_record(self):
+		own = self.employee("ZZ Lock MD", user_id=MD)
+		self.settle_login(own)
+		job = self.by_hr({"attendance_not_tracked": 1}, user=MD, employee=own)[0]["name"]
+		self.approve(job, MD)
+		self.assertEqual(self.value("attendance_not_tracked", own), 1)
+		# a new bank account of one's own still needs its proof
+		self.refused(self.by_hr, ACCOUNT, user=MD, employee=own, proof=None, says="cheque")
+		bank = self.by_hr(ACCOUNT, user=MD, employee=own)[0]["name"]
+		self.approve(bank, MD)
+		self.assertEqual(self.value("bank_ac_no", own), ACCOUNT["bank_ac_no"])
+
+	def test_the_md_does_not_answer_for_the_employee(self):
+		name = self.by_hr({"cell_number": "9876500004"}, user=MD)[0]["name"]
+		self.refused(self.approve, name, MD, exc=frappe.PermissionError, says="in the app")
+		self.approve(name, PERSON)
+
+	def test_the_md_needs_the_approver_role_too(self):
+		frappe.get_doc("User", MD).remove_roles("Employee Change Approver")
+		name = self.by_hr({"designation": self.designations[1]}, user=MD)[0]["name"]
+		self.refused(self.approve, name, MD, exc=frappe.PermissionError, says="Employee Change Approver")
+
+	def test_a_change_of_the_mds_record_waits_in_the_mds_inbox(self):
+		from indian_hrms_compliance.api import _pending_profile_change_approvals
+
+		own = self.employee("ZZ Lock MD", user_id=MD)
+		told = []
+		with patch.object(pcr, "_tell", side_effect=lambda users, message, *a, **kw: told.append((set(users), message))):
+			name = self.by_hr({"designation": self.designations[1]}, employee=own)[0]["name"]
+		messages = [message for users, message in told if MD in users]
+		self.assertEqual(len(messages), 1)
+		self.assertIn("waits for your approval", messages[0])
+		frappe.set_user(MD)
+		self.assertIn(name, {r["name"] for r in _pending_profile_change_approvals(MD)})
 
 	def test_the_employee_does_not_ask_for_job_fields(self):
 		self.refused(self.by_employee, {"designation": self.designations[1]})
