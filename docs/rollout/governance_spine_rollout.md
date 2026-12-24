@@ -161,7 +161,7 @@ Once the scheduler is on and the above is set:
       Finding that **escalates** the next night.
 - [ ] (Growth+) The Scorecard shows target-vs-actual without opening an Appraisal.
 - [ ] A leaver can't be relieved while still DRI/head/holding open instances
-      (Employee Separation is blocked until handover).
+      (their Exit Request does not mark them Left until handover).
 
 ### B8. Training (per the blueprint — keep it tiny)
 - **Employees (10 min, in-app):** "Your tasks show up; tap done; some ask for a

@@ -83,8 +83,8 @@ class DisciplinaryAction(Document):
 
 	def _trigger_termination(self):
 		"""A Termination / Dismissal outcome opens a draft Exit Request, with the
-		outcome date as the last working day. HR confirms it; nothing happens to
-		the employee before that."""
+		outcome date as the last working day. HR sends it to the HR Head or the MD;
+		nothing happens to the employee before they approve."""
 		if self.outcome not in ("Termination", "Dismissal"):
 			return
 		if self.linked_exit_request:
@@ -114,7 +114,7 @@ class DisciplinaryAction(Document):
 			name = exit_request.name
 		self.db_set("linked_exit_request", name, update_modified=False)
 		frappe.msgprint(
-			_("Exit Request {0} (Termination) is ready for HR to confirm.").format(
+			_("Exit Request {0} (Termination) is ready to be sent for approval.").format(
 				frappe.utils.get_link_to_form("Exit Request", name)
 			)
 		)

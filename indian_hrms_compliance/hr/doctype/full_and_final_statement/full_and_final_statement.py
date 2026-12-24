@@ -4,16 +4,26 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt, get_link_to_form, today
+from frappe.utils import flt, get_fullname, get_link_to_form, strip_html, today
 
+from indian_hrms_compliance.hr import employee_lock
 from indian_hrms_compliance.hr.doctype.full_and_final_statement.full_and_final_statement_loan_utils import (
 	cancel_loan_repayments,
 	loan_closing_amount,
 	repay_loans,
 )
 
+# exits whose reason has to stand on the statement in words
+REASON_NEEDED = ("Termination", "Absconding")
+
 
 class FullandFinalStatement(Document):
+	def before_validate(self):
+		if self.docstatus == 0:
+			self.note_who_prepared()
+		else:
+			self.refuse_unsaved_changes()
+
 	def before_insert(self):
 		self.get_outstanding_statements()
 
@@ -23,11 +33,72 @@ class FullandFinalStatement(Document):
 		self.set_total_asset_recovery_cost()
 		self.set_totals()
 
+	def note_who_prepared(self):
+		"""One person prepares the statement, another checks and submits it. The maker is who last
+		saved it by hand, not the daily job or a document that refreshes it."""
+		before = self.get_doc_before_save()
+		self.prepared_by = before.prepared_by if before else None
+		if not self.flags.ignore_permissions and frappe.session.user != "Administrator":
+			self.prepared_by = frappe.session.user
+
+	def refuse_unsaved_changes(self):
+		"""What is submitted is what was prepared: a change made with the submit has no checker."""
+		if frappe.session.user == "Administrator":
+			return
+		before = self.get_doc_before_save()
+		if not before:
+			frappe.throw(_("Save the statement first. Then another person checks and submits it."))
+		self.refuse_if_changed(employee_lock.changed_fields(before, self))
+
+	def refuse_if_changed(self, fields):
+		if fields:
+			frappe.throw(
+				_("Save the statement first ({0}). Then another person checks and submits it.").format(
+					", ".join(_(df.label or df.fieldname) for df in fields)
+				),
+				title=_("Changed since it was prepared"),
+			)
+
+	def validate_checker(self):
+		if frappe.session.user == "Administrator":
+			return
+		if self.prepared_by == frappe.session.user:
+			frappe.throw(
+				_("{0} prepared this statement, so another HR Manager checks and submits it.").format(
+					frappe.bold(get_fullname(self.prepared_by))
+				),
+				frappe.PermissionError,
+				title=_("Somebody else submits it"),
+			)
+		# the lines are worked out again on submit: a salary slip or a claim may have come since
+		before = self.get_doc_before_save()
+		self.refuse_if_changed(
+			[
+				self.meta.get_field(total)
+				for total in ("total_payable_amount", "total_receivable_amount")
+				if flt(self.get(total), 2) != flt(before.get(total), 2)
+			]
+		)
+
 	def before_submit(self):
+		self.validate_checker()
+		self.validate_description()
 		self.validate_settlement("payables")
 		self.validate_settlement("receivables")
 		self.validate_drafts()
 		self.validate_assets()
+
+	def validate_description(self):
+		kind = self.get("exit_request") and frappe.db.get_value(
+			"Exit Request", self.exit_request, "request_type"
+		)
+		if kind in REASON_NEEDED and not strip_html(self.description or "").strip():
+			frappe.throw(
+				_("Write in the Description why {0} leaves ({1}).").format(
+					self.employee_name or self.employee, _(kind)
+				),
+				title=_("Reason missing"),
+			)
 
 	def validate_drafts(self):
 		"""A draft Gratuity or Leave Encashment has booked nothing (and taken no leave

@@ -12,6 +12,7 @@
   "column_break_12",
   "company",
   "status",
+  "prepared_by",
   "amended_from",
   "employee_details_section",
   "date_of_joining",
@@ -19,6 +20,8 @@
   "column_break_4",
   "designation",
   "department",
+  "description_section",
+  "description",
   "section_break_8",
   "payables",
   "section_break_10",
@@ -68,12 +71,34 @@
    "read_only": 1
   },
   {
+   "depends_on": "prepared_by",
+   "description": "Another person checks and submits it.",
+   "fieldname": "prepared_by",
+   "fieldtype": "Link",
+   "label": "Prepared By",
+   "no_copy": 1,
+   "options": "User",
+   "print_hide": 1,
+   "read_only": 1
+  },
+  {
    "fetch_from": "employee.department",
    "fieldname": "department",
    "fieldtype": "Link",
    "label": "Department",
    "options": "Department",
    "read_only": 1
+  },
+  {
+   "fieldname": "description_section",
+   "fieldtype": "Section Break"
+  },
+  {
+   "description": "Why the employee leaves, in words. Compulsory for a termination and for absconding.",
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "Description",
+   "print_hide": 1
   },
   {
    "fieldname": "amended_from",
@@ -193,7 +218,7 @@
    "link_fieldname": "full_and_final_statement"
   }
  ],
- "modified": "2026-12-17 15:00:00.000000",
+ "modified": "2026-12-25 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Full and Final Statement",
@@ -236,7 +261,8 @@
    "role": "HR Manager",
    "share": 1,
    "submit": 1,
-   "write": 1
+   "write": 1,
+   "amend": 1
   }
  ],
  "sort_field": "modified",

@@ -213,6 +213,8 @@ permission_query_conditions = {
 	"PWA Notification": "indian_hrms_compliance.hr.employee_access.notification_conditions",
 	# their own, or their team's, whatever User Permissions the login has
 	**{doctype: "indian_hrms_compliance.hr.employee_access.query_conditions" for doctype in (*_OWN, *_TEAM)},
+	# an exit HR raised is kept from the person until it is approved
+	"Exit Request": "indian_hrms_compliance.hr.doctype.exit_request.exit_request.query_conditions",
 }
 
 has_permission = {
@@ -229,6 +231,7 @@ has_permission = {
 	"Employee Profile Change Request": "indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request.has_permission",
 	"PWA Notification": "indian_hrms_compliance.hr.employee_access.notification_permission",
 	**{doctype: "indian_hrms_compliance.hr.employee_access.has_permission" for doctype in (*_OWN, *_TEAM)},
+	"Exit Request": "indian_hrms_compliance.hr.doctype.exit_request.exit_request.has_permission",
 }
 
 extend_bootinfo = "indian_hrms_compliance.boot.extend_bootinfo"
@@ -266,6 +269,7 @@ before_request = ["indian_hrms_compliance.overrides.reportview_guard.install"]
 # Hook on document methods and events
 
 doc_events = {
+	"*": {"validate": "indian_hrms_compliance.hr.employee_access.guard_company"},
 	# the papers of an employee change stay what the approver saw. Before validate, which
 	# already moves the file on the disk
 	"File": {
@@ -474,7 +478,6 @@ doc_events = {
 		"on_update": [
 			"indian_hrms_compliance.overrides.employee_separation_no_dues.route_no_dues_todos",
 			"indian_hrms_compliance.overrides.employee_separation_no_dues.close_no_dues_todos_on_cleared",
-			"indian_hrms_compliance.overrides.employee_separation_no_dues.stamp_relieving_date_on_completion",
 		],
 		"before_submit": [
 			"indian_hrms_compliance.overrides.employee_separation_no_dues.block_submit_if_no_dues_pending",

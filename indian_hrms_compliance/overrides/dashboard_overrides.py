@@ -30,7 +30,7 @@ def get_dashboard_for_employee(data):
 			{
 				"label": _("Employee Exit"),
 				"items": [
-					"Employee Separation",
+					"Exit Request",
 					"Exit Interview",
 					"Full and Final Statement",
 					"Salary Withholding",

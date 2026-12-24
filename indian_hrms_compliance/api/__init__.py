@@ -133,7 +133,7 @@ def _broadcast_hr_inbox_refresh() -> None:
 
 	inboxes = {
 		*get_users_with_roles("HR Manager", "HR User"),
-		*approvers.holders(approvers.EMPLOYEE_CHANGE, approvers.PAY, approvers.EXIT),
+		*approvers.holders(approvers.EMPLOYEE_CHANGE, approvers.PAY, approvers.EXIT, approvers.HR_EXIT),
 	}
 	for u in sorted(inboxes):
 		_pwa_refetch(list(_INBOX_CACHE_KEYS), user=u)
@@ -2463,6 +2463,10 @@ _RESIGNATION_STATUS_FIELDS = [
 ]
 
 
+# what the leaver may know of (exit_request.kept_from_leaver)
+_EXIT_KNOWN_TO_LEAVER = {"request_type": "Resignation", "status": ("in", ("Approved", "Completed"))}
+
+
 @frappe.whitelist()
 def get_my_resignation_status() -> dict:
 	"""The current employee's most recent Exit Request, or {} if none.
@@ -2474,6 +2478,7 @@ def get_my_resignation_status() -> dict:
 	rows = frappe.get_all(
 		"Exit Request",
 		filters={"employee": employee},
+		or_filters=_EXIT_KNOWN_TO_LEAVER,
 		fields=_RESIGNATION_STATUS_FIELDS,
 		order_by="submission_date desc, creation desc",
 		limit=1,
@@ -2573,15 +2578,17 @@ def get_my_exit_clearance() -> dict:
 	"""Read-only no-dues clearance of the active employee's latest Exit Request,
 	or {} when there is none. Requests approved before clearance moved onto the
 	Exit Request keep theirs on the linked Employee Separation."""
-	name = frappe.db.get_value(
+	names = frappe.get_all(
 		"Exit Request",
-		{"employee": get_current_employee()},
-		"name",
+		filters={"employee": get_current_employee()},
+		or_filters=_EXIT_KNOWN_TO_LEAVER,
 		order_by="submission_date desc, creation desc",
+		limit=1,
+		pluck="name",
 	)
-	if not name:
+	if not names:
 		return {}
-	doc = frappe.get_doc("Exit Request", name)
+	doc = frappe.get_doc("Exit Request", names[0])
 	rows = doc.get("no_dues_items") or []
 	if not rows and doc.linked_employee_separation:
 		rows = (
@@ -3796,30 +3803,40 @@ def _pending_task_approvals(user: str) -> list[dict]:
 
 
 def _pending_resignation_approvals(user: str) -> list[dict]:
-	"""Exit Requests awaiting their one approval. A reporting manager sees their
-	direct reports'; an exit approver of HR Settings sees every one in their companies, so
-	it can be decided when the manager does not. Nobody sees their own."""
+	"""Exit Requests this user may decide (exit_request.why_not): the resignations of their
+	direct reports, and what the roles of HR Settings give them. Nobody sees their own."""
 	from indian_hrms_compliance.hr import approvers
+	from indian_hrms_compliance.hr.doctype.exit_request.exit_request import (
+		DECISION_FIELDS,
+		raised_by_leaver,
+		why_not,
+	)
 
 	filters: dict = {"status": "Pending Approval"}
-	if approvers.holds(approvers.EXIT, user):
-		scope = _hr_company_scope(user)
-		if scope is not None:
-			filters["company"] = ("in", scope or ["__none__"])
-	else:
+	if not (approvers.holds(approvers.EXIT, user) or approvers.holds(approvers.HR_EXIT, user)):
 		reports = _resignation_reports_to_user(user)
 		if not reports:
 			return []
 		filters["employee"] = ("in", list(reports))
 
-	own = set(_approver_employees_for_user(user))
+	def subtitle(exit) -> str:
+		parts = [_("Last working day: {0}").format(exit.intended_last_working_date or "—")]
+		if not raised_by_leaver(exit):
+			raiser = exit.sent_by or exit.owner
+			parts += [
+				_("Raised by {0}").format(frappe.utils.get_fullname(raiser)),
+				_(exit.reason_category or ""),
+				exit.reason_details,
+			]
+		return " · ".join(part for part in parts if part)
+
 	return [
 		{
 			"doctype": "Exit Request",
 			"name": r.name,
 			"category": "Exit",
 			"title": _("{0} — Approve").format(_(r.request_type)),
-			"subtitle": _("Last working day: {0}").format(r.intended_last_working_date or "—"),
+			"subtitle": subtitle(r),
 			"employee": r.employee,
 			"employee_name": r.employee_name,
 			"date": str(r.submission_date) if r.submission_date else None,
@@ -3829,16 +3846,16 @@ def _pending_resignation_approvals(user: str) -> list[dict]:
 			"Exit Request",
 			filters=filters,
 			fields=[
-				"name",
-				"employee",
+				*DECISION_FIELDS,
 				"employee_name",
-				"request_type",
 				"intended_last_working_date",
 				"submission_date",
+				"reason_category",
+				"reason_details",
 			],
 			order_by="submission_date desc",
 		)
-		if r.employee not in own
+		if not why_not(r, user)
 	]
 
 
@@ -4322,9 +4339,7 @@ def _validate_approver(doc) -> None:
 	elif dt == "Attendance Request":
 		_assert_attendance_approver(doc)
 	elif dt == "Exit Request":
-		# One approval: the reporting manager, or an exit approver of HR Settings.
-		if doc.employee not in _resignation_reports_to_user(frappe.session.user):
-			doc.check_may_decide()
+		doc.check_may_decide()
 	elif dt == "Goal":
 		_assert_task_approver(doc)
 	elif dt == "Employee Profile Change Request":

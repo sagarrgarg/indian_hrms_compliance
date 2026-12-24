@@ -57,7 +57,7 @@ frappe.ui.form.on("Exit Request", {
 	},
 
 	add_actions(frm) {
-		const is_hr = frappe.user.has_role(["HR Manager", "HR User", "System Manager"]);
+		const is_hr = frappe.user.has_role(["HR Manager", "HR User"]);
 		const run = (method, args = {}) =>
 			frappe
 				.call({ method: `${EXIT_REQUEST}.${method}`, args: { name: frm.doc.name, ...args }, freeze: true })
@@ -71,22 +71,27 @@ frappe.ui.form.on("Exit Request", {
 		const save_then = (action) => (frm.is_dirty() ? frm.save().then(action) : action());
 		const status = frm.doc.status;
 
+		// never the person who raised it, nor the leaver (exit_request.why_not)
 		const may_decide = frm.doc.__onload?.may_decide;
+		// an approver only reads a draft
+		const may_send = is_hr || frm.doc.owner === frappe.session.user;
 
-		if (status === "Draft" && is_hr && may_decide) {
-			frm.page.set_primary_action(__("Confirm Exit"), () => save_then(() => run("approve")));
-		} else if (status === "Draft") {
-			frm.page.set_primary_action(__("Submit"), () => save_then(() => run("request_approval")));
+		if (status === "Draft" && may_send) {
+			frm.page.set_primary_action(__("Send for Approval"), () =>
+				save_then(() => run("request_approval"))
+			);
 		} else if (status === "Pending Approval" && may_decide) {
 			frm.page.set_primary_action(__("Approve"), () => save_then(() => run("approve")));
 			frm.add_custom_button(__("Reject"), () => with_comment(__("Reject Exit Request"), "reject"));
 		}
 
-		if (["Draft", "Pending Approval"].includes(status)) {
+		if (["Draft", "Pending Approval"].includes(status) && may_send) {
 			frm.add_custom_button(__("Withdraw"), () => run("withdraw"));
 		} else if (status === "Approved" && is_hr) {
 			frm.add_custom_button(__("Call Off Exit"), () => with_comment(__("Call Off Exit"), "withdraw"));
-			if (frm.doc.intended_last_working_date < frappe.datetime.get_today()) {
+			// the site's day, as the server counts it, not that of the user's time zone
+			const today = frappe.datetime.system_datetime().slice(0, 10);
+			if (frm.doc.intended_last_working_date < today) {
 				frm.add_custom_button(__("Run Exit Steps"), () => run("settle"));
 			}
 		}

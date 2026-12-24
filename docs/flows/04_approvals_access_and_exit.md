@@ -19,7 +19,8 @@ Only a **System Manager** opens or changes HR Settings. What HR needs from it is
 | MD: Final Approval | Hiring Approver | The same, after the HR Head |
 | Changes of an Employee's Record | Employee Change Approver | Employee Profile Change Requests |
 | Pay Grants and Advances | HR Manager, HR User | Additional Salary, Employee Advance |
-| Resignations and Exits | HR Manager, HR User | Exit Requests, besides the reporting manager |
+| Resignations | HR Manager, HR User | An employee's own resignation, besides the reporting manager |
+| Exits Raised by HR | HR Manager, Hiring Approver | Every other exit: one approval, by the HR Head or the MD |
 | Old Attendance | HRMS Master Manager | Attendance older than the limit |
 | Reopening a Filed Return | HR Manager | Filed statutory returns |
 
@@ -48,6 +49,7 @@ What another document works out by itself needs no second approval: an Arrear, a
 - Pay, tax and grievances: one's own only. A manager does not see the payslips of the team.
 - Everything else about a person: one's own and the team's. An approver sees what is shared with them. Accounts see claims and advances, which they pay.
 - Bank, identity, home, family and health fields of the Employee are permission level 1, for HR. The app shows people their own (`api.get_my_profile_details`).
+- Whoever is limited to some companies (User Permission on Company) writes about the people of those only, also when a request leaves the company out and the server fills it in (`guard_company`).
 - A POSH complaint is open to its committee, and to read for the complainant and the linked respondent. A committee member who is a party to it does not sit on it, and is not told of it (`overrides/posh_access.py`). When no member is left, HR Managers are asked to add one, without a word about the complaint.
 
 ---
@@ -62,15 +64,25 @@ What another document works out by itself needs no second approval: an Arrear, a
 
 ## Exit
 
-An **Exit Request** goes Draft → Pending Approval → Approved → Completed, or Rejected or Withdrawn. The status moves only through its buttons.
+An **Exit Request** goes Draft → Pending Approval → Approved → Completed, or Rejected or Withdrawn. The status moves only through its buttons. It is the only way an employee becomes Left.
 
 | Rule | Where |
 |---|---|
-| A resignation is decided by the reporting manager, or by a role of Resignations and Exits. With no manager, those roles are told. | `exit_request.why_not` |
-| An exit raised by HR (termination, retirement, end of contract, absconding, death) is confirmed by such a role. There is no second person yet. | `exit_request.approve` |
+| An employee's own resignation is decided by the reporting manager, or by a role of Resignations. With no manager, those roles are told. | `exit_request.why_not` |
+| What HR raises (termination, retirement, end of contract, absconding, death) is approved by a role of Exits Raised by HR: the HR Head or the MD. A resignation HR writes for somebody: those, or the reporting manager. | `exit_request.approval_of` |
+| Neither who raised an exit nor who sent it for approval approves it. When nobody else can, it is not sent. | `why_not`, `request_approval` |
+| The person is not shown or told of an exit HR raised before it is approved, nor when it is refused. Nor is the reporting manager. | `kept_from_leaver` |
+| After the approval HR changes the last working day, the notice or its waiver without another approval. The employee and the kind of exit stay as they were sent. | `validate` |
+| HR here is HR Manager and HR User. A System Manager without one of those roles does not raise, send or call off an exit. | `exit_request.HR_ROLES` |
 | HR limited to some companies acts on the exits of those only. | `exit_request.in_companies_of_user` |
 | Once sent, an exit stays with its employee and is not deleted: it is withdrawn. | `validate`, `on_trash` |
 | Somebody in HR resigns like anybody else: their own resignation, a draft only, with the notice period of their record. Somebody else decides it, changes it, calls it off and clears it. | `validate_editor`, `set_clearance` |
 | The clearance comes from the template on approval. A row the template gives to the leaver goes to their manager. | `fill_clearance` |
+| One person prepares the Full and Final Statement, another HR Manager submits it. The maker is whoever saved it last by hand, and what is submitted is exactly what they saved. | `full_and_final_statement.py` |
+| The Description of the statement says in words why the person leaves. It starts from the Remarks of the Exit Request, and a termination or an absconding is not settled without it. | `validate_description` |
 | Nobody submits their own Full and Final Statement, and none is submitted while a blocking clearance is open. | `hooks.py`, `sync_settlement` |
 | After the last working day a daily job moves the reports to the next manager, marks the employee Left and drafts the settlement. | `process_exits` |
+
+**No other way to leave.** An Employee Profile Change Request no longer asks for the status Left, nor for a relieving date of somebody who works here. It still corrects the date of somebody who has left, and brings them back as Active. A virtual record closes by itself (Flow 1), and a transfer to another company with a new ID closes the old record on the transfer date, because the person stays.
+
+**Employee Separation is retired.** New ones are refused and no longer set a relieving date; the existing ones stay readable and can be finished. The Employee Separation *Template* stays: the clearance of an Exit Request comes from it.

@@ -4,10 +4,15 @@
 """Exit Request: one record for a leaver, from notice to settlement.
 
 Draft -> Pending Approval -> Approved -> Completed, or Rejected / Withdrawn.
-An employee's resignation needs one decision, by the reporting manager or by a role
-of HR Settings > Approvals > Exits. Exits raised by HR (termination, retirement, end of
-contract, absconding, death) are confirmed by such a role with no approval step.
-Nobody decides, changes or clears their own exit, HR included.
+Every exit takes one approval, never by the person who raised it. An employee's own
+resignation: the reporting manager, or a role of HR Settings > Approvals > Resignations.
+What HR raises (termination, retirement, end of contract, absconding, death): the HR Head or
+the MD (Exits Raised by HR); a resignation HR writes for somebody, those or the manager.
+Nobody decides, changes or clears their own exit, HR included, and the person sees an exit
+HR raised only once it is approved.
+
+After the approval HR may change the last working day and the notice without another one.
+Whose exit it is and of what kind stay as approved.
 
 Approval sets the relieving date on the Employee and opens the no-dues
 clearance. Once the last working day has passed, the daily job marks the
@@ -22,12 +27,24 @@ from frappe.model.document import Document
 from frappe.model.naming import make_autoname
 from frappe.utils import add_days, cint, date_diff, formatdate, getdate, strip_html, today
 
-from indian_hrms_compliance.hr import approvers
+from indian_hrms_compliance.hr import approvers, employee_access
 from indian_hrms_compliance.hr.employee_lock import approved_change
+from indian_hrms_compliance.hr.kept_fields import keep
 
 OPEN_STATUSES = ("Draft", "Pending Approval", "Approved")
 CLOSED_STATUSES = ("Completed", "Rejected", "Withdrawn")
-HR_ROLES = ("HR Manager", "HR User", "System Manager")
+DECIDED_STATUSES = ("Approved", "Completed")
+# written by the buttons and the daily job, never by a save
+WRITTEN_BY_FLOW = (
+	"approver",
+	"sent_by",
+	"decided_by",
+	"decided_on",
+	"decision_comment",
+	"linked_full_and_final",
+	"exit_blocker",
+)
+HR_ROLES = ("HR Manager", "HR User")
 # The date of these exits is fixed by the event itself: no notice arithmetic.
 NO_NOTICE_TYPES = ("Retirement", "End of Contract", "Death")
 # The employee has already stopped coming: the last working day may precede the record.
@@ -60,10 +77,17 @@ class ExitRequest(Document):
 		before = self.get_doc_before_save()
 		if before and before.status in CLOSED_STATUSES and not self.flags.status_transition:
 			frappe.throw(_("A {0} exit request cannot be changed.").format(_(before.status)))
-		if before and before.status != "Draft" and before.employee != self.employee:
-			frappe.throw(
-				_("This exit is for {0}. For somebody else, raise another one.").format(before.employee)
-			)
+		if before and before.status != "Draft":
+			if before.employee != self.employee:
+				frappe.throw(
+					_("This exit is for {0}. For somebody else, raise another one.").format(before.employee)
+				)
+			if before.request_type != self.request_type:
+				frappe.throw(
+					_("This exit was sent for approval as {0}. Call it off and raise another one.").format(
+						frappe.bold(_(before.request_type))
+					)
+				)
 
 		if (
 			self.is_new()
@@ -120,6 +144,7 @@ class ExitRequest(Document):
 		if self.flags.status_transition:
 			return
 		self.status = before.status if before else "Draft"
+		keep(self, WRITTEN_BY_FLOW)
 
 	def set_defaults(self, emp):
 		if self.request_type in IMPLIED_REASON:
@@ -167,12 +192,15 @@ class ExitRequest(Document):
 		other = frappe.db.get_value(
 			"Exit Request",
 			{"employee": self.employee, "status": ("in", OPEN_STATUSES), "name": ("!=", self.name or "")},
-			"name",
+			["name", "request_type", "status"],
+			as_dict=True,
 		)
+		if other and self.is_own() and kept_from_leaver(other):
+			frappe.throw(_("You cannot resign here at the moment. Please speak to HR."))
 		if other:
 			frappe.throw(
 				_("{0} already has an open Exit Request: {1}").format(
-					self.employee_name or self.employee, frappe.get_desk_link("Exit Request", other)
+					self.employee_name or self.employee, frappe.get_desk_link("Exit Request", other.name)
 				)
 			)
 
@@ -238,22 +266,46 @@ class ExitRequest(Document):
 
 	# ------------------------------------------------------------------ transitions
 	def request_approval(self):
-		"""Draft -> Pending Approval: the leaver's resignation goes to the reporting
-		manager, or to the exit approvers when there is no manager with a login."""
+		"""Draft -> Pending Approval: a resignation goes to the reporting manager. Without one
+		who may decide it, and for every other exit, to the roles of the setting."""
 		self.require_status("Draft")
-		self.approver = manager_user(self.employee)
+		if self.is_own() and self.request_type != "Resignation":
+			frappe.throw(_("This is your own exit: somebody else in HR sends it."), frappe.PermissionError)
+		self.sent_by = frappe.session.user
+		manager = manager_user(self.employee) if self.request_type == "Resignation" else None
+		self.approver = manager if manager and not why_not(self, manager) else None
+		deciders = [self.approver] if self.approver else self.deciders()
+		if not deciders and raised_by_leaver(self):
+			deciders = hr_managers()  # a resignation is taken all the same: HR finds who decides it
+		elif not deciders:
+			frappe.throw(
+				_("Nobody can approve this exit: it takes somebody other than you with the role {0}.").format(
+					approvers.named(approval_of(self))
+				),
+				title=_("No approver"),
+			)
 		self.transition("Pending Approval")
 		self.notify(
-			[self.approver] if self.approver else approvers.holders(approvers.EXIT),
+			deciders,
 			_("{0} has resigned. Last working day: {1}. Approve or reject the request.").format(
 				self.employee_name, short_date(self.intended_last_working_date)
+			)
+			if raised_by_leaver(self)
+			else _("{0} of {1}, raised by {2}. Last working day: {3}. Approve or reject the request.").format(
+				_(self.request_type),
+				self.employee_name,
+				full_name(self.sent_by),
+				short_date(self.intended_last_working_date),
 			),
 		)
 
+	def deciders(self) -> list:
+		"""The users with a role of the setting who may decide this exit."""
+		return [user for user in approvers.holders(approval_of(self)) if not why_not(self, user)]
+
 	def approve(self, comment=None):
-		"""Pending Approval -> Approved by the manager or an exit approver; Draft -> Approved by
-		an exit approver."""
-		self.require_status("Draft", "Pending Approval")
+		"""Pending Approval -> Approved."""
+		self.require_status("Pending Approval")
 		self.check_may_decide()
 		self.fill_clearance()
 		self.transition("Approved", comment)
@@ -272,22 +324,30 @@ class ExitRequest(Document):
 		if not strip_html(comment or "").strip():
 			frappe.throw(_("A comment is required to reject an exit request."))
 		self.transition("Rejected", comment)
-		self.notify(
-			[self.employee_details().user_id],
-			_("Your {0} request was rejected: {1}").format(_(self.request_type), self.decision_comment),
-		)
+		if raised_by_leaver(self):
+			self.notify(
+				[self.employee_details().user_id],
+				_("Your {0} request was rejected: {1}").format(_(self.request_type), self.decision_comment),
+			)
+		else:
+			self.notify(
+				[self.sent_by],
+				_("{0} of {1} was rejected: {2}").format(
+					_(self.request_type), self.employee_name, self.decision_comment
+				),
+			)
 
 	def withdraw(self, comment=None):
 		"""The leaver may withdraw before a decision. HR may call off an approved
 		exit, which undoes the relieving date, the clearance tasks and a draft
 		Full and Final."""
 		self.require_status(*OPEN_STATUSES)
-		own = self.employee_details().user_id == frappe.session.user
+		leaver = self.employee_details().user_id
+		own = leaver == frappe.session.user
+		if own and (self.status == "Approved" or self.request_type != "Resignation"):
+			frappe.throw(_("This is your own exit: somebody else calls it off."), frappe.PermissionError)
+		unseen = kept_from_leaver(self)
 		if self.status == "Approved":
-			if own:
-				frappe.throw(
-					_("This is your own exit: somebody else calls it off."), frappe.PermissionError
-				)
 			if not self.is_for_hr():
 				frappe.throw(_("Only HR can call off an approved exit."), frappe.PermissionError)
 			if not strip_html(comment or "").strip():
@@ -297,7 +357,7 @@ class ExitRequest(Document):
 			frappe.throw(_("You cannot withdraw this exit request."), frappe.PermissionError)
 		self.transition("Withdrawn", comment)
 		self.notify(
-			[self.employee_details().user_id, self.approver, *hr_managers()],
+			{leaver, self.approver, *hr_managers()} - ({leaver} if unseen else set()),
 			_("The {0} request of {1} was withdrawn.").format(_(self.request_type), self.employee_name),
 		)
 
@@ -305,22 +365,8 @@ class ExitRequest(Document):
 		if self.status not in allowed:
 			frappe.throw(_("This exit request is {0}; the action is not available.").format(_(self.status)))
 
-	def why_not(self) -> str | None:
-		"""Why this user may not decide it; None when they may."""
-		if self.is_own():
-			return _("You cannot decide your own exit request.")
-		if self.status == "Pending Approval" and frappe.session.user == manager_user(self.employee):
-			return None
-		if not approvers.holds(approvers.EXIT):
-			return _("Only the reporting manager, or somebody with the role {0}, can decide this.").format(
-				approvers.named(approvers.EXIT)
-			)
-		if not in_companies_of_user(self.company):
-			return _("You do not look after {0}.").format(self.company)
-		return None
-
 	def check_may_decide(self):
-		reason = self.why_not()
+		reason = why_not(self)
 		if reason:
 			frappe.throw(reason, frappe.PermissionError)
 
@@ -329,8 +375,8 @@ class ExitRequest(Document):
 		return is_hr_user() and in_companies_of_user(self.company)
 
 	def may_decide(self) -> bool:
-		"""onload: the Confirm Exit, Approve and Reject buttons on the form."""
-		return self.status in ("Draft", "Pending Approval") and not self.why_not()
+		"""onload: the Approve and Reject buttons on the form."""
+		return self.status == "Pending Approval" and not why_not(self)
 
 	def transition(self, status, comment=None):
 		self.flags.status_transition = True
@@ -591,7 +637,8 @@ class ExitRequest(Document):
 		elif called_off:
 			approval = ("blocked", " - ".join(filter(None, [_(self.status), self.decision_comment])))
 		elif self.status == "Pending Approval":
-			approval = ("current", _("Waiting for {0}").format(full_name(self.approver) or _("HR")))
+			waits_for = full_name(self.approver) or approvers.named(approval_of(self))
+			approval = ("current", _("Waiting for {0}").format(waits_for))
 		else:
 			approval = ("current", _("Not submitted yet"))
 
@@ -677,12 +724,77 @@ def is_hr_user(user=None):
 	return bool(set(HR_ROLES) & set(frappe.get_roles(user)))
 
 
-def in_companies_of_user(company) -> bool:
+def in_companies_of_user(company, user=None) -> bool:
 	"""HR may be limited to some companies by User Permissions."""
 	from indian_hrms_compliance.api import _hr_company_scope
 
-	scope = _hr_company_scope(frappe.session.user)
+	scope = _hr_company_scope(user or frappe.session.user)
 	return scope is None or company in scope
+
+
+# ---------------------------------------------------------------------- who decides, who sees
+# `exit` is the document, or a row with DECISION_FIELDS: the app's inbox lists many at once
+DECISION_FIELDS = ("name", "employee", "company", "request_type", "status", "owner", "sent_by")
+
+
+def raised_by_leaver(exit) -> bool:
+	"""The employee resigned in their own login. Anything else was raised by HR."""
+	return (
+		exit.request_type == "Resignation"
+		and exit.owner == frappe.db.get_value("Employee", exit.employee, "user_id")
+	)
+
+
+def approval_of(exit) -> str:
+	"""The setting that names who approves it."""
+	return approvers.EXIT if raised_by_leaver(exit) else approvers.HR_EXIT
+
+
+def why_not(exit, user=None) -> str | None:
+	"""Why this user may not decide the exit; None when they may."""
+	user = user or frappe.session.user
+	if user == frappe.db.get_value("Employee", exit.employee, "user_id"):
+		return _("You cannot decide your own exit request.")
+	if user in (exit.owner, exit.sent_by):
+		return _("You raised this exit, so somebody else approves it.")
+	resignation = exit.request_type == "Resignation"
+	if resignation and user == manager_user(exit.employee):
+		return None
+	approval = approval_of(exit)
+	if not approvers.holds(approval, user):
+		who = approvers.named(approval)
+		if resignation:
+			return _("Only the reporting manager, or somebody with the role {0}, can decide this.").format(who)
+		return _("Only somebody with the role {0} can decide this.").format(who)
+	if not in_companies_of_user(exit.company, user):
+		return _("You do not look after {0}.").format(exit.company)
+	return None
+
+
+def kept_from_leaver(exit) -> bool:
+	"""An exit HR raised is not the person's to read before it is approved, nor when it is not."""
+	return exit.request_type != "Resignation" and exit.status not in DECIDED_STATUSES
+
+
+def query_conditions(user=None, doctype=None) -> str:
+	"""permission_query_conditions: somebody in HR does not find in the list what is kept from
+	them as the leaver. Outside HR people read only the requests they raised."""
+	user = user or frappe.session.user
+	own = ", ".join(frappe.db.escape(name) for name in sorted(employee_access.own(user)))
+	if user == "Administrator" or not own:
+		return ""
+	decided = ", ".join(frappe.db.escape(status) for status in DECIDED_STATUSES)
+	return (
+		f"(`tabExit Request`.employee not in ({own}) or `tabExit Request`.request_type = 'Resignation'"
+		f" or `tabExit Request`.status in ({decided}))"
+	)
+
+
+def has_permission(doc, ptype=None, user=None, debug=False) -> bool:
+	user = user or frappe.session.user
+	return user == "Administrator" or not (
+		doc.employee and kept_from_leaver(doc) and doc.employee in employee_access.own(user)
+	)
 
 
 def hr_managers():
@@ -773,12 +885,15 @@ def settle(name: str):
 @frappe.whitelist()
 def get_exit_progress(name: str):
 	doc = frappe.get_doc("Exit Request", name)
-	user = frappe.session.user
-	if not (
+	own = doc.is_own()
+	hr_side = not own and (
 		doc.is_for_hr()
-		or (approvers.holds(approvers.EXIT) and in_companies_of_user(doc.company))
-		or user in (doc.employee_details().user_id, manager_user(doc.employee))
-	):
+		or not why_not(doc)
+		or (approvers.holds(approval_of(doc)) and in_companies_of_user(doc.company))
+	)
+	# the leaver and their manager, once it is theirs to know
+	theirs = own or frappe.session.user == manager_user(doc.employee)
+	if not (hr_side or (theirs and not kept_from_leaver(doc))):
 		frappe.throw(_("Not permitted."), frappe.PermissionError)
 	return doc.get_progress()
 

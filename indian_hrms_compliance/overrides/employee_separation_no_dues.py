@@ -137,33 +137,3 @@ def close_no_dues_todos_on_cleared(doc, method=None):
 				frappe.db.set_value("ToDo", name, "status", "Closed")
 			except Exception:
 				pass
-
-
-def stamp_relieving_date_on_completion(doc, method=None):
-	"""on_update: when boarding_status flips to Completed, set
-	Employee.relieving_date if not already set.
-
-	Uses the linked Exit Request's last working day when available;
-	otherwise today."""
-	before = doc.get_doc_before_save()
-	prev_status = getattr(before, "boarding_status", None) if before else None
-	if doc.boarding_status != "Completed" or prev_status == "Completed":
-		return
-	if not doc.employee:
-		return
-	current = frappe.db.get_value("Employee", doc.employee, "relieving_date")
-	if current:
-		return
-	from frappe.utils import today
-
-	# Prefer the exit request's last working day if linked.
-	rr = frappe.db.get_value(
-		"Exit Request",
-		{"linked_employee_separation": doc.name, "status": ("in", ("Approved", "Completed"))},
-		"intended_last_working_date",
-	)
-	relieving = rr or today()
-	frappe.db.set_value("Employee", doc.employee, "relieving_date", relieving, update_modified=True)
-	frappe.msgprint(
-		_("Set Employee {0} relieving_date = {1}").format(doc.employee, relieving)
-	)

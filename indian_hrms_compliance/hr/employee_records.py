@@ -43,5 +43,7 @@ TEAM = {
 	"Training Feedback": "employee",
 	"Travel Request": "employee",
 }
+# about a place in the chart, below this employee
+BELOW = {"Job Requisition": "reports_to"}
 # besides, what the user wrote about somebody else
 WRITTEN_BY = {"Employee Performance Feedback": "user"}

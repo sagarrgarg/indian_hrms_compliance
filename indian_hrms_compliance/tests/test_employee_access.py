@@ -50,6 +50,46 @@ class TestEmployeeAccess(HiringFixtures):
 		frappe.set_user(user)
 		self.forget()
 
+	def attendance(self, employee, **values):
+		return frappe.get_doc(
+			{"doctype": "Attendance", "employee": employee, "attendance_date": today(), "status": "Present", **values}
+		)
+
+	def limit_to(self, user, company):
+		frappe.db.delete("User Permission", {"user": user})
+		frappe.get_doc(
+			{"doctype": "User Permission", "user": user, "allow": "Company", "for_value": company}
+		).insert(ignore_permissions=True)
+
+	def test_hr_of_another_company_does_not_write_about_people_here(self):
+		other = frappe.db.get_value("Company", {"name": ("!=", self.company)}, "name")
+		self.limit_to(HR_HEAD, other)
+		self.as_user(HR_HEAD)
+		# the company left out: Frappe has nothing to check it against
+		self.assertRaisesRegex(frappe.PermissionError, "look after", self.attendance(self.staff).insert)
+		frappe.set_user("Administrator")
+		self.limit_to(HR_HEAD, self.company)
+		self.as_user(HR_HEAD)
+		doc = self.attendance(self.staff).insert()
+		# nor is a record of one's own company moved to them
+		frappe.set_user("Administrator")
+		frappe.db.set_value("Employee", self.outside, "company", other)
+		self.as_user(HR_HEAD)
+		doc.employee = self.outside
+		self.assertRaisesRegex(frappe.PermissionError, "look after", doc.save)
+
+	def test_nor_asks_for_a_post_here(self):
+		self.limit_to(HR_HEAD, frappe.db.get_value("Company", {"name": ("!=", self.company)}, "name"))
+		self.as_user(HR_HEAD)
+		with self.assertRaisesRegex(frappe.PermissionError, "look after"):
+			self.requisition(reports_to=self.manager, designation=self.op)
+
+	def test_what_the_server_makes_itself_is_not_held_up(self):
+		other = frappe.db.get_value("Company", {"name": ("!=", self.company)}, "name")
+		self.limit_to(HR_HEAD, other)
+		self.as_user(HR_HEAD)
+		self.assertTrue(self.attendance(self.staff).insert(ignore_permissions=True).name)
+
 	def grievance(self, employee, **extra):
 		doc = frappe.get_doc(
 			{

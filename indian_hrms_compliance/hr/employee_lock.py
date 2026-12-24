@@ -103,6 +103,7 @@ NOT_BY_TRANSFER = (
 	*KEPT_BY_SYSTEM,
 	"user_id",
 	"status",
+	"relieving_date",
 	"attendance_not_tracked",
 	"is_virtual_employee",
 	"uan_number",

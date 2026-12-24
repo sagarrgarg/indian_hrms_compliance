@@ -15,11 +15,13 @@ from indian_hrms_compliance.tests.test_hiring_flow import (
 	HR_EXEC,
 	HR_HEAD,
 	MANAGER,
+	MD,
 	OTHER_MANAGER,
 	HiringFixtures,
 )
 
 LEAVER = "exit.rules.leaver@example.com"
+SECOND_HEAD = "exit.rules.head2@example.com"
 DIRECTOR = "exit.rules.director@example.com"
 ROLE = "ZZ Exit Director"
 
@@ -30,6 +32,7 @@ class TestExitRules(HiringFixtures):
 		super().setUpClass()
 		cls.user(LEAVER, ["Employee"])
 		cls.user(DIRECTOR, ["Employee"])
+		cls.user(SECOND_HEAD, ["HR Manager"])
 		cls.leaver = cls.employee("ZZ Exit Leaver", cls.dept, cls.op, cls.manager, LEAVER)
 		cls.hr_person = cls.employee("ZZ Exit HR", cls.dept, cls.op, cls.manager, HR_EXEC)
 		for employee in (cls.leaver, cls.hr_person):
@@ -122,6 +125,22 @@ class TestExitRules(HiringFixtures):
 			self.assertRaises(frappe.PermissionError, act, name)
 		self.assertEqual(frappe.db.get_value("Exit Request", name, "status"), "Pending Approval")
 
+	def test_hr_of_another_company_does_not_raise_one_here(self):
+		other = frappe.db.get_value("Company", {"name": ("!=", self.company)}, "name")
+		frappe.get_doc(
+			{"doctype": "User Permission", "user": HR_HEAD, "allow": "Company", "for_value": other}
+		).insert(ignore_permissions=True)
+		with self.assertRaises(frappe.PermissionError):
+			self.raised_by_hr(HR_HEAD)
+
+	def test_a_system_manager_is_not_hr(self):
+		cls = type(self)
+		cls.user("exit.rules.system@example.com", ["System Manager"])
+		name = self.resigned()
+		frappe.set_user("exit.rules.system@example.com")
+		for act in (exits.request_approval, exits.approve, exits.withdraw, exits.settle, exits.get_exit_progress):
+			self.assertRaises(frappe.PermissionError, act, name)
+
 	def test_hr_of_another_company_does_not_read_how_it_goes(self):
 		name = self.resigned()
 		frappe.set_user(HR_HEAD)
@@ -140,6 +159,311 @@ class TestExitRules(HiringFixtures):
 		name = self.resigned()
 		told = frappe.get_all("PWA Notification", {"reference_document_name": name}, pluck="to_user")
 		self.assertEqual(told, [DIRECTOR])
+
+	# ------------------------------------------------------------------ raised by HR
+	def raised_by_hr(self, user=HR_EXEC, **values):
+		values = {
+			"request_type": "Termination",
+			"reason_category": "Performance (Termination)",
+			"reason_details": "Missed the targets of two review periods",
+			"intended_last_working_date": add_days(today(), 5),
+			**values,
+		}
+		return self.exit_of(self.leaver, user, **values)
+
+	def sent_by_hr(self, user=HR_EXEC, **values):
+		doc = self.raised_by_hr(user, **values)
+		doc.request_approval()
+		frappe.set_user("Administrator")
+		return doc.name
+
+	def told(self, name):
+		return set(frappe.get_all("PWA Notification", {"reference_document_name": name}, pluck="to_user"))
+
+	def status(self, name):
+		return frappe.db.get_value("Exit Request", name, "status")
+
+	def test_hr_does_not_confirm_an_exit_they_raise(self):
+		for user in (HR_EXEC, HR_HEAD):
+			frappe.db.delete("Exit Request", {"employee": self.leaver})
+			doc = self.raised_by_hr(user)
+			self.assertRaisesRegex(frappe.ValidationError, "is Draft", doc.approve)
+			doc.request_approval()
+			self.assertEqual(doc.sent_by, user)
+			self.assertFalse(doc.may_decide())
+			self.assertRaisesRegex(frappe.PermissionError, "somebody else approves", doc.approve)
+			self.assertRaises(frappe.PermissionError, api._validate_approver, doc)
+
+	def test_the_hr_head_or_the_md_approves_it_and_not_the_manager(self):
+		for user in (HR_HEAD, MD):
+			frappe.db.delete("Exit Request", {"employee": self.leaver})
+			name = self.sent_by_hr()
+			self.assertTrue({HR_HEAD, MD} <= self.told(name))
+			self.assertFalse({LEAVER, MANAGER} & self.told(name))
+			for other in (MANAGER, HR_EXEC, LEAVER):
+				self.assertRaises(frappe.PermissionError, self.approve, name, other)
+				self.assertNotIn(name, [i["name"] for i in api._pending_resignation_approvals(other)])
+			card = next(i for i in api._pending_resignation_approvals(user) if i["name"] == name)
+			self.assertIn("Missed the targets", card["subtitle"])
+			self.approve(name, user)
+			self.assertEqual(self.status(name), "Approved")
+
+	def test_the_md_opens_what_they_approve(self):
+		name = self.sent_by_hr()
+		frappe.set_user(MD)
+		self.assertTrue(frappe.has_permission("Exit Request", "read", name))
+		self.assertFalse(frappe.has_permission("Exit Request", "write", name))
+		self.assertIn(name, frappe.get_list("Exit Request", pluck="name"))
+		self.assertEqual(exits.get_exit_progress(name)["steps"][0]["state"], "current")
+
+	def test_whoever_sends_it_does_not_approve_it_either(self):
+		doc = self.raised_by_hr(SECOND_HEAD)
+		frappe.set_user(HR_HEAD)
+		frappe.get_doc("Exit Request", doc.name).request_approval()
+		for user in (HR_HEAD, SECOND_HEAD):
+			self.assertRaises(frappe.PermissionError, self.approve, doc.name, user)
+		self.approve(doc.name, MD)
+
+	def test_who_sent_it_is_not_written_by_hand(self):
+		doc = self.raised_by_hr(HR_HEAD)
+		doc.sent_by = doc.approver = HR_EXEC
+		doc.save()
+		self.assertEqual((doc.sent_by, doc.approver), (None, None))
+		doc.request_approval()
+		doc.reload()
+		doc.sent_by = None
+		doc.save()
+		self.assertEqual(doc.sent_by, HR_HEAD)
+
+	def test_a_resignation_hr_writes_waits_for_the_manager_or_the_hr_head(self):
+		name = self.sent_by_hr(request_type="Resignation", reason_category="Better Opportunity")
+		self.assertEqual(frappe.db.get_value("Exit Request", name, "approver"), MANAGER)
+		self.assertRaises(frappe.PermissionError, self.approve, name, HR_EXEC)
+		frappe.set_user(MANAGER)
+		self.assertIsNone(exits.why_not(frappe.get_doc("Exit Request", name)))
+		self.assertIsNone(exits.why_not(frappe.get_doc("Exit Request", name), MD))
+		self.approve(name, HR_HEAD)
+
+	def test_with_nobody_to_approve_it_is_not_sent(self):
+		settings = frappe.get_doc("HR Settings")
+		settings.set(approvers.HR_EXIT, [{"role": ROLE}])
+		settings.flags.ignore_mandatory = True
+		settings.save(ignore_permissions=True)
+		frappe.get_doc("User", DIRECTOR).remove_roles(ROLE)
+		doc = self.raised_by_hr()
+		self.assertRaisesRegex(frappe.ValidationError, "Nobody can approve", doc.request_approval)
+		frappe.set_user("Administrator")
+		self.assertEqual(self.status(doc.name), "Draft")
+
+	def test_the_kind_of_exit_stays_as_it_was_sent(self):
+		name = self.sent_by_hr()
+		self.approve(name, MD)
+		frappe.set_user(HR_EXEC)
+		doc = frappe.get_doc("Exit Request", name)
+		doc.request_type = "Resignation"
+		self.assertRaisesRegex(frappe.ValidationError, "was sent for approval as", doc.save)
+
+	def test_the_last_day_moves_without_another_approval(self):
+		name = self.sent_by_hr()
+		self.approve(name, MD)
+		frappe.set_user(HR_EXEC)
+		doc = frappe.get_doc("Exit Request", name)
+		doc.intended_last_working_date = add_days(today(), 12)
+		doc.save()
+		self.assertEqual(self.status(name), "Approved")
+		self.assertEqual(
+			str(frappe.db.get_value("Employee", self.leaver, "relieving_date")), add_days(today(), 12)
+		)
+
+	def test_the_person_does_not_see_it_before_it_is_approved(self):
+		name = self.sent_by_hr(no_dues_items=[{"clearance_area": "IT", "status": "Pending"}])
+		frappe.set_user(MANAGER)
+		self.assertRaises(frappe.PermissionError, exits.get_exit_progress, name)
+		frappe.set_user(LEAVER)
+		self.assertRaises(frappe.PermissionError, exits.get_exit_progress, name)
+		self.assertRaises(frappe.PermissionError, exits.withdraw, name)
+		self.assertEqual(api.get_my_resignation_status(), {})
+		self.assertEqual(api.get_my_exit_clearance(), {})
+		# nor does the app name it when they resign themselves
+		with self.assertRaises(frappe.ValidationError) as refused:
+			self.exit_of(self.leaver, LEAVER)
+		self.assertNotIn(name, str(refused.exception))
+		self.approve(name, MD)
+		frappe.set_user(LEAVER)
+		self.assertEqual(api.get_my_resignation_status()["name"], name)
+		self.assertEqual(api.get_my_exit_clearance()["name"], name)
+		self.assertEqual(exits.get_exit_progress(name)["status"], "Approved")
+
+	def test_somebody_in_hr_does_not_find_their_own_in_the_list(self):
+		doc = self.exit_of(
+			self.hr_person, HR_HEAD, request_type="Termination", reason_category="Performance (Termination)"
+		)
+		doc.request_approval()
+
+		def sees(user):
+			frappe.set_user(user)
+			return (
+				frappe.has_permission("Exit Request", "read", doc.name),
+				doc.name in frappe.get_list("Exit Request", pluck="name"),
+			)
+
+		self.assertEqual(sees(HR_EXEC), (False, False))
+		self.assertEqual(sees(SECOND_HEAD), (True, True))
+		self.approve(doc.name, MD)
+		self.assertEqual(sees(HR_EXEC), (True, True))
+
+	def test_the_person_is_not_told_of_one_that_was_refused_or_withdrawn(self):
+		name = self.sent_by_hr()
+		frappe.set_user(MD)
+		frappe.get_doc("Exit Request", name).reject("Give them another quarter")
+		self.assertIn(HR_EXEC, self.told(name))
+		second = self.sent_by_hr()
+		frappe.set_user(HR_EXEC)
+		frappe.get_doc("Exit Request", second).withdraw()
+		self.assertNotIn(LEAVER, self.told(name) | self.told(second))
+
+	# ------------------------------------------------------------------ the settlement
+	def settlement(self, **values):
+		"""The statement the exit starts by itself once the last day has passed."""
+		name = self.sent_by_hr(
+			submission_date=add_days(today(), -4), intended_last_working_date=add_days(today(), -1), **values
+		)
+		self.approve(name, MD)
+		return frappe.db.get_value("Exit Request", name, "linked_full_and_final")
+
+	def prepared(self, name, user=HR_EXEC, **values):
+		frappe.set_user(user)
+		doc = frappe.get_doc("Full and Final Statement", name)
+		for row in [*doc.payables, *doc.receivables]:
+			row.status = "Settled"
+		doc.update(values)
+		doc.save()
+		return doc
+
+	def checked(self, name, user, **values):
+		frappe.set_user(user)
+		doc = frappe.get_doc("Full and Final Statement", name)
+		doc.update(values)
+		doc.submit()
+		return doc
+
+	def test_who_prepares_the_settlement_does_not_submit_it(self):
+		name = self.settlement()
+		frappe.set_user("Administrator")
+		self.assertFalse(frappe.db.get_value("Full and Final Statement", name, "prepared_by"))
+		self.assertEqual(self.prepared(name, HR_HEAD).prepared_by, HR_HEAD)
+		self.assertRaisesRegex(frappe.PermissionError, "prepared this statement", self.checked, name, HR_HEAD)
+		self.assertRaises(frappe.PermissionError, self.checked, name, HR_EXEC)  # an HR User prepares only
+		self.assertEqual(self.checked(name, SECOND_HEAD).docstatus, 1)
+
+	def test_what_is_submitted_is_what_was_prepared(self):
+		name = self.settlement()
+		self.prepared(name)
+		for values in ({"description": "Something else"}, {"prepared_by": None}, {"prepared_by": SECOND_HEAD}):
+			self.assertRaisesRegex(
+				frappe.ValidationError, "Save the statement first", self.checked, name, HR_HEAD, **values
+			)
+		frappe.set_user(HR_HEAD)
+		doc = frappe.get_doc("Full and Final Statement", name)
+		doc.append("payables", {"component": "Bonus", "amount": 900, "status": "Settled"})
+		self.assertRaisesRegex(frappe.ValidationError, "Save the statement first", doc.submit)
+		# whoever corrects it is its maker from then on
+		self.prepared(name, HR_HEAD, description="Corrected")
+		self.assertRaises(frappe.PermissionError, self.checked, name, HR_HEAD)
+		self.checked(name, SECOND_HEAD)
+
+	def test_an_amount_that_changed_since_goes_back_to_the_maker(self):
+		name = self.settlement()
+		self.prepared(name)
+		frappe.db.set_value("Full and Final Statement", name, "total_payable_amount", 12345)
+		self.assertRaisesRegex(frappe.ValidationError, "Total Payable", self.checked, name, HR_HEAD)
+
+	def test_a_statement_is_not_made_and_submitted_in_one_go(self):
+		frappe.db.set_value("Employee", self.leaver, "relieving_date", today())
+		frappe.set_user(HR_HEAD)
+		doc = frappe.new_doc("Full and Final Statement")
+		doc.update({"employee": self.leaver, "company": self.company, "transaction_date": today(), "docstatus": 1})
+		self.assertRaisesRegex(frappe.ValidationError, "Save the statement first", doc.insert)
+
+	def test_a_refresh_by_the_system_does_not_change_the_maker(self):
+		name = self.settlement()
+		self.prepared(name, HR_HEAD)
+		frappe.set_user(SECOND_HEAD)
+		doc = frappe.get_doc("Full and Final Statement", name)
+		doc.save(ignore_permissions=True)
+		self.assertEqual(doc.prepared_by, HR_HEAD)
+
+	def test_a_termination_is_settled_with_its_reason(self):
+		for request_type in ("Termination", "Absconding"):
+			frappe.db.delete("Exit Request", {"employee": self.leaver})
+			frappe.db.delete("Full and Final Statement", {"employee": self.leaver})
+			frappe.db.set_value("Employee", self.leaver, {"status": "Active", "relieving_date": None})
+			name = self.settlement(request_type=request_type)
+			self.assertEqual(
+				frappe.db.get_value("Full and Final Statement", name, "description"),
+				"Missed the targets of two review periods",
+			)
+			self.prepared(name, description=" ")
+			self.assertRaisesRegex(frappe.ValidationError, "Write in the Description", self.checked, name, HR_HEAD)
+			self.prepared(name, description="Did not come since the notice")
+			self.checked(name, HR_HEAD)
+
+	def test_a_settlement_is_not_tied_to_somebody_elses_exit(self):
+		name = self.settlement()
+		other = self.exit_of(self.hr_person, HR_HEAD)
+		frappe.set_user("Administrator")
+		doc = frappe.get_doc("Full and Final Statement", name)
+		doc.exit_request = other.name
+		self.assertRaisesRegex(frappe.ValidationError, "somebody else", doc.save)
+
+	# ------------------------------------------------------------------ the only way to leave
+	def ask(self, user=HR_EXEC, **changes):
+		from indian_hrms_compliance.hr.doctype.employee_profile_change_request import (
+			employee_profile_change_request as requests,
+		)
+
+		frappe.set_user(user)
+		try:
+			return requests.raise_changes(
+				self.leaver, [{"fieldname": f, "new_value": v} for f, v in changes.items()], reason="Asked"
+			)
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_a_change_request_does_not_mark_anybody_left(self):
+		self.assertRaisesRegex(
+			frappe.ValidationError, "Exit Request", self.ask, status="Left", relieving_date=today()
+		)
+		self.assertRaisesRegex(frappe.ValidationError, "Exit Request", self.ask, relieving_date=today())
+
+	def test_one_that_waited_since_before_is_refused_on_approval(self):
+		from indian_hrms_compliance.hr.doctype.employee_profile_change_request import (
+			employee_profile_change_request as requests,
+		)
+
+		emp = frappe.get_doc("Employee", self.leaver)
+		rows = [frappe._dict(fieldname="status", new_value="Left"), frappe._dict(fieldname="relieving_date", new_value=today())]
+		request = frappe._dict(employee=emp.name, changes=rows)
+		still = "_still_a_change"
+		original = getattr(requests, still)
+		setattr(requests, still, lambda *args: True)
+		try:
+			self.assertRaisesRegex(frappe.ValidationError, "Exit Request", requests.apply_changes, request)
+		finally:
+			setattr(requests, still, original)
+
+	def test_a_change_request_corrects_the_day_somebody_left(self):
+		frappe.db.set_value("Employee", self.leaver, {"status": "Left", "relieving_date": add_days(today(), -3)})
+		self.assertTrue(self.ask(relieving_date=add_days(today(), -2)))
+
+	def test_a_change_request_brings_somebody_back(self):
+		frappe.db.set_value("Employee", self.leaver, {"status": "Left", "relieving_date": add_days(today(), -3)})
+		self.assertTrue(self.ask(status="Active", relieving_date=None))
+
+	def test_there_are_no_new_separations(self):
+		doc = frappe.new_doc("Employee Separation")
+		doc.update({"employee": self.leaver, "company": self.company, "boarding_begins_on": today()})
+		self.assertRaisesRegex(frappe.ValidationError, "Exit Request", doc.insert)
 
 	# ------------------------------------------------------------------ one's own exit
 	def test_hr_resigns_like_anybody_else(self):

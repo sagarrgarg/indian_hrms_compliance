@@ -91,8 +91,7 @@ class ProbationReview(Document):
 		)
 
 	def _apply_release(self):
-		# Mark the Employee. The actual Separation workflow is HR-initiated;
-		# we don't auto-create a Separation record here.
+		# Mark the Employee. The exit itself is HR's: they raise an Exit Request.
 		frappe.db.set_value(
 			"Employee",
 			self.employee,

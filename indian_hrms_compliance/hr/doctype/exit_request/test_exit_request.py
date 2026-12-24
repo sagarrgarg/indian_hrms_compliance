@@ -35,6 +35,9 @@ class TestExitRequest(FrappeTestCase):
 		# HR works on every employee, not only on its own record.
 		frappe.db.delete("User Permission", {"user": self.hr_user})
 		frappe.clear_cache(user=self.hr_user)
+		self.md = "exit_md@example.com"
+		self.make_person(self.md)
+		frappe.get_doc("User", self.md).add_roles("Hiring Approver")
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
@@ -65,6 +68,15 @@ class TestExitRequest(FrappeTestCase):
 		)
 		doc.insert()
 		return doc
+
+	def confirm(self, doc):
+		"""HR sends an exit it raised; the MD approves it."""
+		doc.request_approval()
+		user = frappe.session.user
+		frappe.set_user(self.md)
+		frappe.get_doc("Exit Request", doc.name).approve()
+		frappe.set_user(user)
+		doc.reload()
 
 	def resign(self, last_day=None):
 		"""The leaver resigns from the app."""
@@ -137,7 +149,7 @@ class TestExitRequest(FrappeTestCase):
 		fnf.cancel()
 		self.assertEqual(frappe.db.get_value("Exit Request", doc.name, "status"), "Approved")
 
-	def test_hr_exit_needs_no_approval_and_settles_at_once(self):
+	def test_an_exit_of_hr_takes_one_approval_and_settles_at_once(self):
 		frappe.set_user(self.hr_user)
 		doc = self.make_exit(
 			request_type="Termination",
@@ -149,7 +161,7 @@ class TestExitRequest(FrappeTestCase):
 		self.assertEqual(doc.notice_shortfall_days, 28)
 		self.assertEqual(doc.notice_disposition, "Pay in Lieu of Notice")
 
-		doc.approve()
+		self.confirm(doc)
 		self.assertEqual(doc.status, "Approved")
 		self.assertEqual(frappe.db.get_value("Employee", self.employee, "status"), "Left")
 		self.assertTrue(frappe.db.get_value("Exit Request", doc.name, "linked_full_and_final"))
@@ -199,6 +211,7 @@ class TestExitRequest(FrappeTestCase):
 	def test_hr_cannot_decide_its_own_exit(self):
 		frappe.set_user(self.hr_user)
 		doc = self.make_exit(employee=frappe.db.get_value("Employee", {"user_id": self.hr_user}))
+		doc.request_approval()
 		self.assertRaises(frappe.PermissionError, doc.approve)
 
 	def test_reject_needs_a_comment_and_frees_the_employee_to_resign_again(self):
@@ -358,7 +371,7 @@ class TestExitRequest(FrappeTestCase):
 			submission_date=add_days(today(), -3),
 			intended_last_working_date=add_days(today(), -1),
 		)
-		doc.approve()
+		self.confirm(doc)
 		fnf = frappe.get_doc("Full and Final Statement", doc.reload().linked_full_and_final)
 		# Nothing to settle on a line without an amount.
 		fnf.append("payables", {"component": "Reward"})
@@ -387,7 +400,7 @@ class TestExitRequest(FrappeTestCase):
 			submission_date=add_days(today(), -3),
 			intended_last_working_date=add_days(today(), -1),
 		)
-		doc.approve()
+		self.confirm(doc)
 		self.assertEqual(frappe.db.get_value("Employee", self.manager, "status"), "Left")
 		self.assertEqual(frappe.db.get_value("Employee", self.employee, "reports_to"), self.head)
 
@@ -401,7 +414,7 @@ class TestExitRequest(FrappeTestCase):
 		with patch.object(
 			exit_module.ExitRequest, "mark_left", side_effect=frappe.ValidationError("KRA owner")
 		):
-			doc.approve()
+			self.confirm(doc)
 		doc.reload()
 		self.assertEqual(doc.status, "Approved")
 		self.assertIn("KRA owner", doc.exit_blocker)

@@ -22,6 +22,7 @@ HIRING_FINAL = "hiring_final_approvers"
 EMPLOYEE_CHANGE = "employee_change_approvers"
 PAY = "pay_approvers"
 EXIT = "exit_approvers"
+HR_EXIT = "hr_exit_approvers"
 FILED_RETURNS = "filed_return_reopeners"
 OLD_ATTENDANCE = "backdated_attendance_approvers"
 
@@ -31,6 +32,8 @@ DEFAULTS = {
 	EMPLOYEE_CHANGE: ("Employee Change Approver",),
 	PAY: ("HR Manager", "HR User"),
 	EXIT: ("HR Manager", "HR User"),
+	# the HR Head or the MD, one of them
+	HR_EXIT: ("HR Manager", "Hiring Approver"),
 	FILED_RETURNS: ("HR Manager",),
 	OLD_ATTENDANCE: ("HRMS Master Manager",),
 }
@@ -42,6 +45,7 @@ READS = {
 	EMPLOYEE_CHANGE: ("Employee Profile Change Request", "Employee"),
 	PAY: ("Additional Salary", "Employee Advance"),
 	EXIT: ("Exit Request",),
+	HR_EXIT: ("Exit Request",),
 }
 
 # held by everybody, or by every employee: such a role would make everybody an approver
@@ -58,7 +62,8 @@ def roles(approval: str) -> tuple:
 		pluck="role",
 		order_by="idx",
 	)
-	return tuple(chosen) or DEFAULTS[approval]
+	# the form refuses them; a row written past it would make everybody an approver
+	return tuple(role for role in chosen if role not in NOT_APPROVERS) or DEFAULTS[approval]
 
 
 def holds(approval: str, user: str | None = None) -> bool:
@@ -166,4 +171,6 @@ def seed():
 					"role": role,
 				}
 			).insert(ignore_permissions=True)
+			for doctype in READS.get(approval, ()):
+				_give_read(doctype, role)
 	frappe.clear_document_cache(SETTINGS, SETTINGS)

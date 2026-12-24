@@ -18,10 +18,11 @@ stays open to them: Frappe adds shares on its own.
 from functools import wraps
 
 import frappe
+from frappe import _
 from frappe.permissions import AUTOMATIC_ROLES, get_valid_perms
 from frappe.utils.caching import request_cache
 
-from indian_hrms_compliance.hr.employee_records import OWN, TEAM, WRITTEN_BY
+from indian_hrms_compliance.hr.employee_records import BELOW, OWN, TEAM, WRITTEN_BY
 
 # what accounts pay, whether or not the site gives their roles read
 PAID_BY_ACCOUNTS = {"Expense Claim", "Employee Advance"}
@@ -93,6 +94,31 @@ def has_permission(doc, ptype=None, user=None, debug=False) -> bool:
 	if doc.doctype in WRITTEN_BY and doc.get(WRITTEN_BY[doc.doctype]) == user:
 		return True
 	return employee in seen(doc.doctype, user)
+
+
+def guard_company(doc, method=None):
+	"""validate of every document that names an employee: whoever is limited to some companies
+	writes about the people of those only. Frappe checks the right to create before the server
+	fills in the company of the employee, so a request without a company passed that check."""
+	user = frappe.session.user
+	if doc.flags.ignore_permissions or frappe.flags.in_migrate or user == "Administrator":
+		return
+	fieldname = {**OWN, **TEAM, **BELOW}.get(doc.doctype, "employee")
+	df = doc.meta.get_field(fieldname)
+	employee = df and df.options == "Employee" and doc.get(fieldname)
+	if not employee or not (doc.is_new() or doc.has_value_changed(fieldname)) or employee in own(user):
+		return
+
+	from frappe.core.doctype.user_permission.user_permission import get_user_permissions
+
+	limits = {
+		row.get("doc")
+		for row in get_user_permissions(user).get("Company") or []
+		if row.get("applicable_for") in (None, "", doc.doctype)
+	}
+	company = limits and frappe.db.get_value("Employee", employee, "company")
+	if company and company not in limits:
+		frappe.throw(_("You do not look after {0}.").format(company), frappe.PermissionError)
 
 
 def own_team_only(execute, doctype="Employee"):

@@ -90,6 +90,18 @@ class TestApproverRoles(ApproverFixtures):
 					frappe.ValidationError, "held by everybody", self.choose, approvers.PAY, role
 				)
 
+	def test_a_role_that_everybody_holds_does_not_count_when_written_past_the_form(self):
+		frappe.get_doc(
+			{
+				"doctype": "HR Approver Role",
+				"parent": SETTINGS,
+				"parenttype": SETTINGS,
+				"parentfield": approvers.HR_EXIT,
+				"role": "Employee",
+			}
+		).insert(ignore_permissions=True)
+		self.assertNotIn("Employee", approvers.roles(approvers.HR_EXIT))
+
 	def test_a_disabled_role_is_refused(self):
 		frappe.db.set_value("Role", NEW_ROLE, "disabled", 1)
 		self.assertRaisesRegex(frappe.ValidationError, "disabled", self.choose, approvers.PAY, NEW_ROLE)
@@ -119,6 +131,30 @@ class TestApproverRoles(ApproverFixtures):
 		self.choose(approvers.PAY, NEW_ROLE)
 		approvers.seed()
 		self.assertEqual(approvers.roles(approvers.PAY), (NEW_ROLE,))
+
+	def test_the_seed_lets_its_roles_read_where_the_site_has_its_own_permissions(self):
+		def may_read():
+			return frappe.db.exists(
+				"Custom DocPerm", {"parent": "Exit Request", "role": "Hiring Approver", "permlevel": 0, "read": 1}
+			)
+
+		frappe.db.delete("Custom DocPerm", {"parent": "Exit Request"})
+		frappe.get_doc(
+			{
+				"doctype": "Custom DocPerm",
+				"parent": "Exit Request",
+				"parenttype": "DocType",
+				"parentfield": "permissions",
+				"role": "HR Manager",
+				"read": 1,
+				"write": 1,
+			}
+		).insert(ignore_permissions=True)
+		self.assertFalse(may_read())
+		frappe.db.delete("HR Approver Role", {"parentfield": approvers.HR_EXIT})
+		approvers.seed()
+		self.assertEqual(approvers.roles(approvers.HR_EXIT), ("HR Manager", "Hiring Approver"))
+		self.assertTrue(may_read())
 
 	def test_the_old_attendance_role_moves_to_its_list(self):
 		from indian_hrms_compliance.patches.v15_0.close_hr_settings_to_system_managers import (

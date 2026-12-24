@@ -32,6 +32,7 @@
   "clearance_section",
   "no_dues_items",
   "trail_section",
+  "sent_by",
   "approver",
   "decided_by",
   "decided_on",
@@ -235,6 +236,15 @@
    "label": "Approval and Settlement"
   },
   {
+   "depends_on": "sent_by",
+   "fieldname": "sent_by",
+   "fieldtype": "Link",
+   "label": "Sent for Approval By",
+   "no_copy": 1,
+   "options": "User",
+   "read_only": 1
+  },
+  {
    "fieldname": "approver",
    "fieldtype": "Link",
    "label": "Approver",
@@ -296,7 +306,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-17 12:00:00.000000",
+ "modified": "2026-12-24 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Exit Request",
@@ -343,6 +353,15 @@
    "read": 1,
    "role": "HR User",
    "write": 1
+  },
+  {
+   "read": 1,
+   "role": "Hiring Approver"
+  },
+  {
+   "permlevel": 1,
+   "read": 1,
+   "role": "Hiring Approver"
   }
  ],
  "sort_field": "modified",

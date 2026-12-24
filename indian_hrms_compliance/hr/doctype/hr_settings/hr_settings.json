@@ -82,6 +82,7 @@
   "approvals_employee_section",
   "employee_change_approvers",
   "exit_approvers",
+  "hr_exit_approvers",
   "column_break_approvals_2",
   "pay_approvers",
   "approvals_records_section",
@@ -691,8 +692,15 @@
    "fieldname": "exit_approvers",
    "fieldtype": "Table MultiSelect",
    "options": "HR Approver Role",
-   "label": "Resignations and Exits",
+   "label": "Resignations",
    "description": "Besides the reporting manager. Usually HR Manager and HR User."
+  },
+  {
+   "fieldname": "hr_exit_approvers",
+   "fieldtype": "Table MultiSelect",
+   "options": "HR Approver Role",
+   "label": "Exits Raised by HR",
+   "description": "Termination, retirement, end of contract, absconding, death, and a resignation HR writes for somebody. One approval, never by who raised it. Usually HR Manager and Hiring Approver: the HR Head or the MD."
   },
   {
    "fieldname": "column_break_approvals_2",
@@ -1486,7 +1494,7 @@
  "idx": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-24 15:00:00.000000",
+ "modified": "2026-12-24 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HR Settings",

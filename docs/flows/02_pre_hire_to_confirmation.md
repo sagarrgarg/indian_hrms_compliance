@@ -223,7 +223,7 @@ Six deliverables. Total ~2 weeks. Ordered by *unblock value* (compliance hard re
 - **On Probation Review submit**:
   - `Confirm`: Employee.confirmation_status = Confirmed; Employee.final_confirmation_date = today; generate Confirmation Letter (next item)
   - `Extend Probation`: Employee.scheduled_confirmation_date = old + extension_days; status stays Probation
-  - `Release`: trigger Employee Separation workflow with reason "Probation Released"
+  - `Release`: HR raises an Exit Request (Flow 4)
 - **New print format `confirmation_letter`** — Jinja that renders Employee.confirmation_letter_template (a new Custom Field referencing a Confirmation Letter Template, modelled after Appointment Letter Template pattern — or reuse Appointment Letter Template doctype with `template_type` field).
 
 **Decision needed**: separate Confirmation Letter Template doctype, or reuse Appointment Letter Template with a `letter_type` discriminator? My recommendation: reuse with discriminator. Less doctype proliferation.

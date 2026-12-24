@@ -8,9 +8,22 @@ frappe.ui.form.on("Full and Final Statement", {
 	refresh(frm) {
 		// what the statement could not settle by itself, one point per line
 		const points = (frm.doc.settlement_notes || "").split("\n").filter(Boolean);
-		if (points.length && frm.doc.docstatus === 0) {
-			const list = points.map((point) => `<li>${frappe.utils.escape_html(point)}</li>`).join("");
-			frm.set_intro(`<b>${__("Needs attention before paying")}</b><ul class="mb-0">${list}</ul>`, "orange");
+		if (frm.doc.docstatus === 0) {
+			let intro = "";
+			if (points.length) {
+				const list = points.map((point) => `<li>${frappe.utils.escape_html(point)}</li>`).join("");
+				intro = `<b>${__("Needs attention before paying")}</b><ul class="mb-0">${list}</ul>`;
+			}
+			// one person prepares, another submits (full_and_final_statement.py)
+			if (frm.doc.prepared_by) {
+				const who = frappe.utils.escape_html(frappe.user.full_name(frm.doc.prepared_by));
+				intro += `<div>${
+					frm.doc.prepared_by === frappe.session.user
+						? __("You prepared this statement. Another HR Manager checks and submits it.")
+						: __("Prepared by {0}. Check it and submit it without changing it.", [who])
+				}</div>`;
+			}
+			if (intro) frm.set_intro(intro, points.length ? "orange" : "blue");
 		}
 		if (frm.is_new()) return;
 

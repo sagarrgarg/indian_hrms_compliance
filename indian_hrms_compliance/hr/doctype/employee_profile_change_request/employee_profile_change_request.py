@@ -526,6 +526,7 @@ def _check_request(doc, emp, joining):
 			_("Only a System Manager asks to change the offer, requisition or applicant an employee was hired through."),
 			frappe.PermissionError,
 		)
+	_refuse_an_exit(emp, doc.changes)
 	waiting = _waiting_with(emp.name, fields)
 	if waiting:
 		frappe.throw(
@@ -550,6 +551,20 @@ def _check_request(doc, emp, joining):
 	if problem and not joining:
 		frappe.throw(problem, title=_("Signed letter needed"))
 	_check_would_save(emp.name, doc.changes)
+
+
+def _refuse_an_exit(emp, rows):
+	"""Somebody leaves through an Exit Request only: it brings the clearance and the settlement.
+	A request still corrects the relieving date of who has left, or makes them Active again."""
+	asked = {row.fieldname: row.new_value for row in rows}
+	status = asked.get("status") or emp.status
+	if (status == "Left" and emp.status != "Left") or (status != "Left" and asked.get("relieving_date")):
+		frappe.throw(
+			_("{0} leaves through an {1}: it marks them Left and sets the relieving date.").format(
+				emp.employee_name, frappe.bold(_("Exit Request"))
+			),
+			title=_("Raise an Exit Request"),
+		)
 
 
 def _waiting_with(employee, fields) -> list:
@@ -732,6 +747,7 @@ def apply_changes(req: "EmployeeProfileChangeRequest") -> list:
 	rows = [row for row in req.changes if _still_a_change(req, emp, row)]
 	if not rows:
 		return []
+	_refuse_an_exit(emp, rows)
 	fields = [row.fieldname for row in rows]
 	with approved_change():
 		if set(fields) <= set(BANK):

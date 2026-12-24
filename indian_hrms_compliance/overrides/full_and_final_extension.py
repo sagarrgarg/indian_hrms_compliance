@@ -51,6 +51,8 @@ def link_exit_request(doc, method=None):
 	"""If exit_request is not set, link this employee's approved Exit Request.
 	Best effort: HR can pick a different one manually."""
 	if doc.get("exit_request"):
+		if frappe.db.get_value("Exit Request", doc.exit_request, "employee") != doc.employee:
+			frappe.throw(_("{0} is the exit of somebody else.").format(doc.exit_request))
 		return
 	if not (doc.employee and doc.company):
 		return
@@ -71,6 +73,9 @@ def compute_phase4_lines(doc, method=None):
 	what needs attention. Idempotent: a second save changes nothing."""
 	notes = []
 	link_exit_request(doc)
+	if doc.is_new() and doc.exit_request and not doc.description:
+		# the reason in words, from the Exit Request; whoever prepares it completes it
+		doc.description = frappe.db.get_value("Exit Request", doc.exit_request, "reason_details")
 	_drop_blank_lines(doc)
 	_compute_notice_math(doc, notes)
 	_apply_notice_line(doc)
