@@ -41,7 +41,7 @@ class EmployeePaymentEntry(PaymentEntry):
 				):
 					continue
 
-				ref_details = get_payment_reference_details(
+				ref_details = payment_reference_details(
 					d.reference_doctype,
 					d.reference_name,
 					self.party_account_currency,
@@ -108,6 +108,12 @@ def update_paid_amounts(doc, method=None):
 
 @frappe.whitelist()
 def get_payment_entry_for_employee(dt, dn, party_amount=None, bank_account=None, bank_amount=None):
+	"""The Payment button on the four documents, for whoever may open the document."""
+	frappe.has_permission(dt, doc=dn, throw=True)
+	return payment_entry_for(dt, dn, party_amount, bank_account, bank_amount)
+
+
+def payment_entry_for(dt, dn, party_amount=None, bank_account=None, bank_amount=None):
 	"""Function to make Payment Entry for Employee Advance, Gratuity, Expense Claim, Leave Encashment"""
 	doc = frappe.get_doc(dt, dn)
 
@@ -250,6 +256,16 @@ def get_paid_amount_and_received_amount(
 def get_payment_reference_details(
 	reference_doctype, reference_name, party_account_currency, party_type=None, party=None
 ):
+	"""For a row picked on the Payment Entry form."""
+	frappe.has_permission("Payment Entry", "write", throw=True)
+	return payment_reference_details(
+		reference_doctype, reference_name, party_account_currency, party_type, party
+	)
+
+
+def payment_reference_details(
+	reference_doctype, reference_name, party_account_currency, party_type=None, party=None
+):
 	if reference_doctype in ("Expense Claim", "Employee Advance", "Gratuity", "Leave Encashment"):
 		return get_reference_details_for_employee(reference_doctype, reference_name, party_account_currency)
 	else:
@@ -258,7 +274,6 @@ def get_payment_reference_details(
 		)
 
 
-@frappe.whitelist()
 def get_reference_details_for_employee(reference_doctype, reference_name, party_account_currency):
 	"""
 	Returns payment reference details for employee related doctypes:

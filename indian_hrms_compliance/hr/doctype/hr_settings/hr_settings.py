@@ -7,6 +7,8 @@ import frappe
 from frappe.model.document import Document
 from frappe.utils import format_date
 
+from indian_hrms_compliance.hr import approvers
+
 # Wether to proceed with frequency change
 PROCEED_WITH_FREQUENCY_CHANGE = False
 
@@ -14,12 +16,16 @@ PROCEED_WITH_FREQUENCY_CHANGE = False
 class HRSettings(Document):
 	def validate(self):
 		self.set_naming_series()
+		approvers.check_setting(self)
 
 		# Based on proceed flag
 		global PROCEED_WITH_FREQUENCY_CHANGE
 		if not PROCEED_WITH_FREQUENCY_CHANGE:
 			self.validate_frequency_change()
 		PROCEED_WITH_FREQUENCY_CHANGE = False
+
+	def on_update(self):
+		approvers.let_approvers_read(self)
 
 	def set_naming_series(self):
 		from erpnext.utilities.naming import set_by_naming_series
@@ -93,5 +99,6 @@ class HRSettings(Document):
 @frappe.whitelist()
 def set_proceed_with_frequency_change():
 	"""Enables proceed with frequency change"""
+	frappe.only_for("System Manager")
 	global PROCEED_WITH_FREQUENCY_CHANGE
 	PROCEED_WITH_FREQUENCY_CHANGE = True

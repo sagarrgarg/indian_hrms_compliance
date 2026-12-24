@@ -10,7 +10,7 @@ from frappe.utils import flt, formatdate, get_link_to_form, getdate
 from indian_hrms_compliance.payroll.doctype.employee_benefit_ledger.employee_benefit_ledger import (
 	delete_employee_benefit_ledger_entry,
 )
-from indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure import make_salary_slip
+from indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure import build_salary_slip
 from indian_hrms_compliance.payroll.utils import (
 	cancel_linked_additional_salaries,
 	statutory_amounts,
@@ -398,7 +398,7 @@ class Arrear(Document):
 			).run(pluck=True)
 			total_days_to_reverse = total_days_to_reverse[0] or 0.0
 
-			preview_slip = make_salary_slip(
+			preview_slip = build_salary_slip(
 				self.salary_structure,
 				salary_slip_doc,
 				self.employee,
@@ -562,6 +562,7 @@ class Arrear(Document):
 					"overwrite_salary_structure_amount": 0,
 				}
 			)
+			additional_salary.flags.made_by_source = True
 			additional_salary.insert()
 			additional_salary.submit()
 

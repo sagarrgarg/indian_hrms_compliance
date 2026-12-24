@@ -536,6 +536,20 @@ class TestEmployeeLock(HRMSTestSuite):
 		screen["modified"] = "2020-01-01 00:00:00"
 		self.refused(pcr.request_change, screen, reason="x", says="Reload")
 
+	def test_a_field_closed_to_the_user_is_no_wish_to_clear_it(self):
+		"""Without permission level 1 the bank fields are not on the screen at all."""
+		frappe.set_user(HR)
+		screen = self.screen(cell_number="9876500009")
+		for field in ("bank_name", "bank_ac_no", "ifsc_code"):
+			screen.pop(field)
+		with patch.object(
+			type(frappe.get_doc("Employee", self.emp)),
+			"has_permlevel_access_to",
+			lambda doc, field, df=None, permission_type="read": field not in ("bank_name", "bank_ac_no", "ifsc_code"),
+		):
+			asked = [row["label"] for part in pcr.preview_change(screen) for row in part["changes"]]
+		self.assertEqual(asked, ["Mobile"])
+
 	def test_a_tick_and_a_number_that_were_empty(self):
 		name = self.by_hr({"differently_abled": 1})[0]["name"]
 		self.approve(name, PERSON)

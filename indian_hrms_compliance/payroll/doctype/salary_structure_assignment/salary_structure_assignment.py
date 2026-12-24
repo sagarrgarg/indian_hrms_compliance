@@ -80,14 +80,14 @@ class SalaryStructureAssignment(Document):
 		"""Full-cycle rows by type, in the shape Frappe HR v16 consumers expect
 		(Job Offer CTC breakup): earnings, deductions and employer_contributions,
 		each row carrying salary_component and default_amount. Built from
-		preview_salary so it agrees with calculate_ctc_and_gross: employer
+		salary_preview so it agrees with calculate_ctc_and_gross: employer
 		contributions are the statistical earnings not excluded from CTC, plus the
 		yearly flexible benefits spread over the payroll cycles."""
 		rows = frappe._dict(earnings=[], deductions=[], employer_contributions=[])
 		if not (self.salary_structure and (flt(self.base) or flt(self.variable))):
 			return rows
 
-		preview = preview_salary(
+		preview = salary_preview(
 			self.salary_structure,
 			base=self.base,
 			variable=self.variable,
@@ -427,6 +427,12 @@ def _income_tax_breakup(slab_name, monthly_gross):
 
 @frappe.whitelist()
 def preview_salary(salary_structure, base=0, variable=0, leave_encashment=0, employee=None, income_tax_slab=None):
+	"""For the browser: whoever may open the structure."""
+	frappe.has_permission("Salary Structure", doc=salary_structure, throw=True)
+	return salary_preview(salary_structure, base, variable, leave_encashment, employee, income_tax_slab)
+
+
+def salary_preview(salary_structure, base=0, variable=0, leave_encashment=0, employee=None, income_tax_slab=None):
 	"""Interactive payslip preview — evaluates the Salary Structure's formulas
 	against the supplied base / variable / leave-encashment.
 

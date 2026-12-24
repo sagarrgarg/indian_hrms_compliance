@@ -46,4 +46,5 @@ class EmployeeIncentive(Document):
 		additional_salary.company = company
 		additional_salary.ref_doctype = self.doctype
 		additional_salary.ref_docname = self.name
+		additional_salary.flags.made_by_source = True
 		additional_salary.submit()

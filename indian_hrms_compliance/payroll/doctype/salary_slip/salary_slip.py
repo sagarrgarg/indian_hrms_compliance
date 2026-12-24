@@ -979,7 +979,7 @@ class SalarySlip(AccountsController):
 			)
 
 	def pull_sal_struct(self):
-		from indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure import make_salary_slip
+		from indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure import build_salary_slip
 
 		if self.salary_slip_based_on_timesheet:
 			self.salary_structure = self._salary_structure_doc.name
@@ -990,7 +990,7 @@ class SalarySlip(AccountsController):
 
 			self.add_earning_for_hourly_wages(self, self._salary_structure_doc.salary_component, wages_amount)
 
-		make_salary_slip(self._salary_structure_doc.name, self)
+		build_salary_slip(self._salary_structure_doc.name, self)
 
 	def get_working_days_details(self, lwp=None, for_preview=0, lwp_days_corrected=None):
 		payroll_settings = frappe.get_cached_value(
@@ -4617,6 +4617,7 @@ def _check_attributes(code: str) -> None:
 @frappe.whitelist()
 def enqueue_email_salary_slips(names) -> None:
 	"""enqueue bulk emailing salary slips"""
+	frappe.only_for(("HR Manager", "HR User"))
 	import json
 
 	if isinstance(names, str):

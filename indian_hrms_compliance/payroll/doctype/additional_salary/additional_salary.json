@@ -34,6 +34,7 @@
   "approval_section",
   "approval_status",
   "approver",
+  "sent_by",
   "approval_col",
   "approved_by",
   "approved_on",
@@ -270,6 +271,16 @@
    "description": "Resolved on submit-for-approval: HR, or (if the beneficiary is HR) the beneficiary's reporting manager."
   },
   {
+   "depends_on": "sent_by",
+   "fieldname": "sent_by",
+   "fieldtype": "Link",
+   "label": "Sent for Approval By",
+   "no_copy": 1,
+   "options": "User",
+   "print_hide": 1,
+   "read_only": 1
+  },
+  {
    "fieldname": "approval_col",
    "fieldtype": "Column Break"
   },
@@ -295,7 +306,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-17 14:00:00.000000",
+ "modified": "2026-12-24 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "Additional Salary",

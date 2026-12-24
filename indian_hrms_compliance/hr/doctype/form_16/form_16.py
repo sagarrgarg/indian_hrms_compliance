@@ -127,6 +127,7 @@ def generate_form_16(employee, fiscal_year, company):
 def bulk_generate_form_16(company, fiscal_year):
 	"""Generate Form 16 for every Employee of this Company who has at
 	least one submitted Salary Slip in the FY. Returns count + names."""
+	frappe.has_permission("Form 16", "create", throw=True)
 	fy = frappe.db.get_value(
 		"Fiscal Year", fiscal_year, ["year_start_date", "year_end_date"], as_dict=True
 	)

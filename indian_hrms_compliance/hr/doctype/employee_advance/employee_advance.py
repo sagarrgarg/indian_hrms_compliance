@@ -12,15 +12,12 @@ import erpnext
 from erpnext.accounts.doctype.journal_entry.journal_entry import get_default_bank_cash_account
 
 import indian_hrms_compliance
+from indian_hrms_compliance.hr import pay_approval
 from indian_hrms_compliance.hr.utils import validate_active_employee
 
 
 class EmployeeAdvanceOverPayment(frappe.ValidationError):
 	pass
-
-
-# Set only by Send for Approval, Approve and Reject (which flag the document), never by a plain save
-APPROVAL_FIELDS = ("approval_status", "approver", "decided_by")
 
 
 class EmployeeAdvance(Document):
@@ -37,13 +34,14 @@ class EmployeeAdvance(Document):
 		self.get("__onload").make_payment_via_journal_entry = frappe.db.get_single_value(
 			"Accounts Settings", "make_payment_via_journal_entry"
 		)
+		self.set_onload("may_decide", pay_approval.may_decide(self))
 
 	def validate(self):
 		validate_active_employee(self.employee)
 		if self.is_new():
 			self.send_new_advance_for_approval()
 		else:
-			self.validate_approval_fields()
+			pay_approval.guard_saved(self)
 		if not self.get("approval_status"):
 			self.approval_status = "Draft"
 		self.validate_exchange_rate()
@@ -51,54 +49,14 @@ class EmployeeAdvance(Document):
 		self.set_status()
 		self.set_pending_amount()
 
-	def _approval_set_elsewhere(self) -> bool:
-		flags = frappe.flags
-		return bool(self.flags.approval_action or flags.in_patch or flags.in_install or flags.in_migrate or flags.in_import)
-
 	def send_new_advance_for_approval(self):
 		"""Raising an advance asks for it, as a leave or expense request does: it goes straight
 		to the approver's inbox (the app has no other way to send it). However it was made (a
 		copy, an amendment, the API), a new advance starts unapproved."""
-		if self._approval_set_elsewhere():
+		if pay_approval.set_elsewhere(self):
 			return
 		self.update({"decided_by": None, "decided_on": None, "clarification_note": None})
-		self.approver = self.resolve_approver()
-		self.approval_status = "Pending Approval"
-
-	def validate_approval_fields(self):
-		"""The read-only approval fields are read-only on the server too. Otherwise a
-		requester could save their own advance as Approved through the API, and the next
-		person with submit rights could pay it without anyone approving it."""
-		if self._approval_set_elsewhere():
-			return
-		before = self.get_doc_before_save()
-		for field in APPROVAL_FIELDS:
-			old = before.get(field) if before else None
-			new = self.get(field)
-			if field == "approval_status":
-				old, new = old or "Draft", new or "Draft"
-			if (old or None) != (new or None):
-				frappe.throw(
-					_("{0} is set by Send for Approval, Approve and Reject, not by editing the advance.").format(
-						_(self.meta.get_label(field))
-					),
-					frappe.PermissionError,
-					title=_("Not Permitted"),
-				)
-
-	def _is_hr_employee(self) -> bool:
-		"""True if the requester's user holds an HR role — so their own advance
-		routes to their reporting manager instead of HR (no self-approval)."""
-		user = frappe.db.get_value("Employee", self.employee, "user_id") if self.employee else None
-		return bool(user and (set(frappe.get_roles(user)) & {"HR Manager", "HR User"}))
-
-	def resolve_approver(self):
-		"""HR approves by default; if the REQUESTER is HR, route to their reporting
-		manager (segregation of duties). None = the HR pool."""
-		if self._is_hr_employee():
-			mgr = frappe.db.get_value("Employee", self.employee, "reports_to")
-			return frappe.db.get_value("Employee", mgr, "user_id") if mgr else None
-		return None
+		pay_approval.send(self)
 
 	def before_submit(self):
 		# Approval gate: an advance can only be submitted once Approved (approval
@@ -393,15 +351,13 @@ def get_paying_amount_paying_exchange_rate(payment_account, doc):
 
 
 @frappe.whitelist()
-@frappe.whitelist()
 def submit_advance_for_approval(name):
 	"""Send a draft advance for approval — resolves the approver (HR, or the
 	requester's reporting manager when the requester is HR) and marks it Pending."""
 	doc = frappe.get_doc("Employee Advance", name)
 	if doc.docstatus != 0 or doc.approval_status not in ("Draft", "Rejected", "Needs Clarification"):
 		frappe.throw(_("Only a draft advance can be sent for approval."))
-	doc.approver = doc.resolve_approver()
-	doc.approval_status = "Pending Approval"
+	pay_approval.send(doc)
 	doc.clarification_note = None
 	doc.flags.approval_action = True
 	doc.save()
@@ -471,7 +427,13 @@ def _ensure_advance_recovery_component(company: str) -> str:
 
 
 @frappe.whitelist()
-def schedule_salary_recovery(name: str, quiet: bool = False) -> dict:
+def schedule_salary_recovery(name: str) -> dict:
+	"""The button on the advance: it takes money off salaries, so for whoever may submit one."""
+	frappe.has_permission("Employee Advance", "submit", doc=name, throw=True)
+	return plan_salary_recovery(name)
+
+
+def plan_salary_recovery(name: str, quiet: bool = False) -> dict:
 	"""Create the Advance Recovery salary deductions for the chosen plan (1 / 3 /
 	6 equal monthly installments). Each is an Additional Salary deduction that
 	references this advance, so payroll books it against the advance account and
@@ -515,6 +477,7 @@ def schedule_salary_recovery(name: str, quiet: bool = False) -> dict:
 		add_sal.ref_doctype = "Employee Advance"
 		add_sal.ref_docname = name
 		add_sal.overwrite_salary_structure_amount = 0
+		add_sal.flags.made_by_source = True
 		add_sal.insert(ignore_permissions=True)
 		add_sal.submit()
 		created.append(add_sal.name)
@@ -563,7 +526,7 @@ def ensure_recoveries_scheduled(employees, company, period_start):
 					"Employee Advance", adv.name, "recovery_start_date", period_start, update_modified=False
 				)
 			try:
-				schedule_salary_recovery(adv.name, quiet=True)
+				plan_salary_recovery(adv.name, quiet=True)
 				scheduled.append(adv.name)
 			except Exception:
 				frappe.log_error(

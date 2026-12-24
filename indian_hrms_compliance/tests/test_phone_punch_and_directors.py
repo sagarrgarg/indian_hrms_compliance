@@ -145,7 +145,13 @@ class TestPhonePunchAndDirectors(HRMSTestSuite):
 		self.assertFalse(doc.device_id)
 
 	def test_a_phone_punch_is_refused_otherwise(self):
-		self.refused("only for yourself", FIELD_USER, self.office)
+		# somebody else's record is not even open to an employee
+		self.assertRaises(frappe.PermissionError, self.phone, FIELD_USER, self.office)
+		someone_else = frappe._dict(employee=self.office, is_new=lambda: True)
+		frappe.set_user(FIELD_USER)
+		with self.assertRaisesRegex(PhonePunchError, "only for yourself"):
+			guard_checkin(someone_else)
+		frappe.set_user("Administrator")
 		# inside the shift window the check-in itself asks first; outside it, this rule does
 		with self.assertRaisesRegex(frappe.ValidationError, "needs your location|Latitude and longitude"):
 			self.phone(FIELD_USER, self.field, latitude=0, longitude=0)

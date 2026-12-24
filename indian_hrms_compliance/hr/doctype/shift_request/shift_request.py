@@ -9,6 +9,7 @@ from frappe.utils import get_link_to_form
 
 import indian_hrms_compliance
 from indian_hrms_compliance.hr.doctype.shift_assignment.shift_assignment import has_overlapping_timings
+from indian_hrms_compliance.hr.request_approvers import check_choice, choices
 from indian_hrms_compliance.hr.utils import (
 	share_doc_with_approver,
 	validate_active_employee,
@@ -85,24 +86,12 @@ class ShiftRequest(Document, PWANotificationsMixin):
 			)
 
 	def validate_approver(self):
-		from indian_hrms_compliance.overrides.employee_master import resolve_employee_approver
-
-		department = frappe.get_value("Employee", self.employee, "department")
-		# Employee-level approver is now an Employee link; compare against its User.
-		shift_approver = resolve_employee_approver(
-			frappe.get_value("Employee", self.employee, "shift_request_approver")
-		)
-		# The approver field is a User; replaces the old fetch_from the Employee approver.
 		if not self.approver:
-			self.approver = shift_approver
-		approvers = frappe.db.sql(
-			"""select approver from `tabDepartment Approver` where parent= %s and parentfield = 'shift_request_approver'""",
-			(department),
-		)
-		approvers = [approver[0] for approver in approvers]
-		approvers.append(shift_approver)
-		if self.approver not in approvers:
-			frappe.throw(_("Only Approvers can Approve this Request."))
+			usual = choices(self.doctype, self.employee)
+			self.approver = usual[0].name if usual else None
+		if not self.approver:
+			frappe.throw(_("Set a shift request approver for {0} or for the department.").format(self.employee))
+		check_choice(self)
 
 	def validate_overlapping_shift_requests(self):
 		overlapping_dates = self.get_overlapping_dates()

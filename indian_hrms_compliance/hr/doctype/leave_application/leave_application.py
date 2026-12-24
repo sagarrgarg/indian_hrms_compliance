@@ -33,6 +33,7 @@ from indian_hrms_compliance.hr.doctype.attendance_request.attendance_request imp
 )
 from indian_hrms_compliance.hr.doctype.leave_block_list.leave_block_list import get_applicable_block_dates
 from indian_hrms_compliance.hr.doctype.leave_ledger_entry.leave_ledger_entry import create_leave_ledger_entry
+from indian_hrms_compliance.hr.request_approvers import check_choice, choices
 from indian_hrms_compliance.hr.utils import (
 	get_holiday_dates_for_employee,
 	get_leave_period,
@@ -106,6 +107,7 @@ class LeaveApplication(Document, PWANotificationsMixin):
 		self.validate_applicable_after()
 		self.validate_for_self_approval()
 		self.validate_leave_approver()
+		check_choice(self)
 		self.set_leave_approver_name()
 
 	def on_update(self):
@@ -1677,25 +1679,9 @@ def get_leave_approver(employee: str, leave_application: str | None = None) -> s
 	return get_employee_leave_approver(employee)
 
 
-def get_employee_leave_approver(employee: str) -> str:
-	from indian_hrms_compliance.overrides.employee_master import resolve_employee_approver
-
-	leave_approver, department = frappe.db.get_value("Employee", employee, ["leave_approver", "department"])
-	# Employee-level approver is now an Employee link; resolve to its User for the approval doc.
-	leave_approver = resolve_employee_approver(leave_approver)
-
-	if not leave_approver and department:
-		leave_approver = frappe.db.get_value(
-			"Department Approver",
-			{"parent": department, "parentfield": "leave_approvers", "idx": 1},
-			"approver",
-		)
-
-	return leave_approver
-
-
-def on_doctype_update():
-	frappe.db.add_index("Leave Application", ["employee", "from_date", "to_date"])
+def get_employee_leave_approver(employee: str) -> str | None:
+	usual = choices("Leave Application", employee)
+	return usual[0].name if usual else None
 
 
 @frappe.whitelist()

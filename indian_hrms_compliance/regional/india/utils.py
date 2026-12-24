@@ -5,7 +5,7 @@ from frappe import _
 from frappe.utils import add_days, date_diff, flt, get_link_to_form, month_diff
 
 from indian_hrms_compliance.hr.utils import get_salary_assignments
-from indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure import make_salary_slip
+from indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure import build_salary_slip
 
 
 def calculate_annual_eligible_hra_exemption(doc):
@@ -104,7 +104,7 @@ def get_end_date_for_assignment(assignment_dates, idx, payroll_period):
 
 
 def get_component_amt_from_salary_slip(employee, salary_structure, basic_component, hra_component, from_date):
-	salary_slip = make_salary_slip(
+	salary_slip = build_salary_slip(
 		salary_structure,
 		employee=employee,
 		for_preview=1,

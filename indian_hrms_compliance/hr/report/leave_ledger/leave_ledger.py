@@ -5,9 +5,12 @@ import frappe
 from frappe import _
 from frappe.query_builder.functions import Date
 
+from indian_hrms_compliance.hr.employee_access import own_team_only
+
 Filters = frappe._dict
 
 
+@own_team_only
 def execute(filters: Filters = None) -> tuple:
 	columns = get_columns()
 	data = get_data(filters)

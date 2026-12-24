@@ -43,7 +43,7 @@ STATUTORY_SEEDERS = (
 @frappe.whitelist()
 def apply_indian_statutory_defaults():
 	"""Re-apply India-law-aligned HR defaults as of today. Idempotent."""
-	frappe.only_for(("HR Manager", "System Manager"))
+	frappe.only_for("System Manager")
 
 	results = []
 	for label, module in STATUTORY_SEEDERS:
@@ -78,7 +78,7 @@ RECOMMENDED_POLICY_SETTINGS = {
 @frappe.whitelist()
 def apply_recommended_policy_settings():
 	"""Hard-set the governance toggles to their recommended (ON) baseline."""
-	frappe.only_for(("HR Manager", "System Manager"))
+	frappe.only_for("System Manager")
 
 	hr = frappe.get_single("HR Settings")
 	changed = []
@@ -101,7 +101,7 @@ def run_ai_compliance_analysis():
 
 	Writes the response to HR Settings.ai_remarks and stamps last_ran.
 	"""
-	frappe.only_for(("HR Manager", "System Manager"))
+	frappe.only_for("System Manager")
 
 	response = _ask_flow_model(_build_analysis_prompt())
 

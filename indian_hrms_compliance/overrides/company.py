@@ -143,6 +143,8 @@ def set_default_hr_accounts(doc, method=None):
 
 		doc.db_set("default_employee_advance_account", employe_advance_account)
 
+	_make_advance_account_receivable(doc.default_employee_advance_account)
+
 	if not doc.default_expense_claim_payable_account:
 		# The standard chart of accounts has no "Expense Claim Payable", so
 		# create it (alongside Payroll Payable) then set it as the default —
@@ -153,6 +155,16 @@ def set_default_hr_accounts(doc, method=None):
 		) or _ensure_expense_claim_payable_account(doc)
 		if account:
 			doc.db_set("default_expense_claim_payable_account", account)
+
+
+def _make_advance_account_receivable(account):
+	"""ERPNext's standard chart types the asset account Employee Advances as Payable, and an
+	Employee Advance takes only a Receivable one: no employee could ask for an advance. An
+	account with entries is left alone, for the accountant to decide."""
+	if not account or frappe.db.exists("GL Entry", {"account": account}):
+		return
+	if frappe.db.get_value("Account", account, ["root_type", "account_type"]) == ("Asset", "Payable"):
+		frappe.db.set_value("Account", account, "account_type", "Receivable")
 
 
 def ensure_hr_default_accounts_backfill():

@@ -185,7 +185,7 @@ class TestFiledReturns(HiringFixtures):
 			PF,
 			doc.name,
 			"Mistake",
-			says="Only the HR Manager",
+			says="Only the role HR Manager",
 			error=frappe.PermissionError,
 		)
 		frappe.set_user(HR_HEAD)

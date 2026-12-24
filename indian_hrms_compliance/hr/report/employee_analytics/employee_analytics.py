@@ -9,7 +9,10 @@ from frappe.query_builder.functions import Count
 
 from erpnext.accounts.utils import build_qb_match_conditions
 
+from indian_hrms_compliance.hr.employee_access import own_team_only
 
+
+@own_team_only
 def execute(filters=None):
 	if not filters:
 		filters = {}

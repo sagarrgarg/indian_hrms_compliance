@@ -2,13 +2,15 @@
 
 A return is made for one company and period. Its figures come from payroll and its status
 moves only by its own actions: Generate, Mark as Filed and Reopen. Once filed, it stays as
-it was filed. The HR Manager can reopen a return marked as filed by mistake, with a reason
+it was filed. A role chosen in HR Settings > Approvals (the HR Manager) can reopen a return marked as filed by mistake, with a reason
 that stays on the document."""
 
 import frappe
 from frappe import _
 from frappe.model import no_value_fields, table_fields
 from frappe.utils import cint, cstr, flt, get_datetime, getdate
+
+from indian_hrms_compliance.hr import approvers
 
 # The rows each return takes from payroll. Form 24Q is not here: HR works on its rows by hand.
 PAYROLL_ROWS = {
@@ -88,6 +90,11 @@ def guard_deletion(doc, method=None):
 		frappe.db.set_value("Compliance Filing", row.name, update)
 
 
+def say_who_reopens(doc, method=None):
+	"""onload: the button on the form, by the rule of `reopen_return`."""
+	doc.set_onload("may_reopen", approvers.holds(approvers.FILED_RETURNS))
+
+
 @frappe.whitelist()
 def reopen_return(doctype, name, reason):
 	"""Undo Mark as Filed on a return, with the reason kept on it."""
@@ -95,8 +102,11 @@ def reopen_return(doctype, name, reason):
 		frappe.throw(_("{0} is not a statutory return.").format(doctype))
 	doc = frappe.get_doc(doctype, name)
 	doc.check_permission("write")
-	if "HR Manager" not in frappe.get_roles():
-		frappe.throw(_("Only the HR Manager can reopen a filed return."), frappe.PermissionError)
+	if not approvers.holds(approvers.FILED_RETURNS):
+		frappe.throw(
+			_("Only the role {0} can reopen a filed return.").format(approvers.named(approvers.FILED_RETURNS)),
+			frappe.PermissionError,
+		)
 	reason = cstr(reason).strip()
 	if not reason:
 		frappe.throw(_("Write why the return is reopened."))

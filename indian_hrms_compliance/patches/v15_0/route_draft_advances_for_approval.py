@@ -1,5 +1,7 @@
 import frappe
 
+from indian_hrms_compliance.hr import pay_approval
+
 
 def execute():
 	"""An advance raised in the app stayed a Draft: the app has no Send for Approval, and
@@ -14,5 +16,5 @@ def execute():
 	for name in drafts:
 		doc = frappe.get_doc("Employee Advance", name)
 		doc.db_set(
-			{"approver": doc.resolve_approver(), "approval_status": "Pending Approval"}, update_modified=False
+			{"approver": pay_approval.approver_for(doc), "approval_status": "Pending Approval"}, update_modified=False
 		)

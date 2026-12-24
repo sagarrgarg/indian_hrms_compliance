@@ -83,7 +83,7 @@ class EmployeeBenefitClaim(Document):
 		)
 
 	def create_additional_salary(self):
-		frappe.get_doc(
+		additional_salary = frappe.get_doc(
 			{
 				"doctype": "Additional Salary",
 				"company": self.company,
@@ -96,7 +96,9 @@ class EmployeeBenefitClaim(Document):
 				"ref_doctype": self.doctype,
 				"ref_docname": self.name,
 			}
-		).submit()
+		)
+		additional_salary.flags.made_by_source = True
+		additional_salary.submit()
 
 	@frappe.whitelist()
 	def get_benefit_details(self) -> None:
@@ -194,10 +196,10 @@ class EmployeeBenefitClaim(Document):
 
 	def preview_salary_slip_and_fetch_current_month_benefit_amount(self):
 		"""Preview salary slip and fetch current month benefit amount for accrual components."""
-		from indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure import make_salary_slip
+		from indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure import build_salary_slip
 
 		salary_structure = get_assigned_salary_structure(self.employee, self.payroll_date)
-		salary_slip = make_salary_slip(
+		salary_slip = build_salary_slip(
 			salary_structure, employee=self.employee, posting_date=self.payroll_date, for_preview=1
 		)
 		accrued_benefits = salary_slip.get("accrued_benefits", [])

@@ -1,5 +1,8 @@
 import frappe
 
+from indian_hrms_compliance.hr.employee_records import OWN as _OWN
+from indian_hrms_compliance.hr.employee_records import TEAM as _TEAM
+
 app_name = "indian_hrms_compliance"
 app_title = "Indian HRMS & Compliance"
 app_publisher = "Frappe Technologies Pvt. Ltd."
@@ -150,9 +153,12 @@ after_migrate = [
 	"indian_hrms_compliance.setup.seed_governance_profile",
 	"indian_hrms_compliance.setup.seed_backdated_attendance_role",
 	"indian_hrms_compliance.setup.seed_hiring_roles",
+	# the roles above exist: HR Settings names who approves what
+	"indian_hrms_compliance.hr.approvers.seed",
 	# old virtual records get their link to the real employee (needs sync_custom_fields first)
 	"indian_hrms_compliance.hr.virtual_employee.link_virtual_records",
 	"indian_hrms_compliance.setup.apply_property_setters",
+	"indian_hrms_compliance.hr.employee_access.hide_private_fields",
 	"indian_hrms_compliance.compat.hide_half_day_holidays",
 	"indian_hrms_compliance.compat.prune_missing_workspace_links",
 	"indian_hrms_compliance.regional.india.tax_defaults.seed_all",
@@ -204,6 +210,9 @@ permission_query_conditions = {
 	"Job Opening": "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.opening_query_conditions",
 	"Job Applicant": "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.applicant_query_conditions",
 	"Employee Profile Change Request": "indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request.get_permission_query_conditions",
+	"PWA Notification": "indian_hrms_compliance.hr.employee_access.notification_conditions",
+	# their own, or their team's, whatever User Permissions the login has
+	**{doctype: "indian_hrms_compliance.hr.employee_access.query_conditions" for doctype in (*_OWN, *_TEAM)},
 }
 
 has_permission = {
@@ -218,6 +227,8 @@ has_permission = {
 	"Job Opening": "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.opening_has_permission",
 	"Job Applicant": "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.applicant_has_permission",
 	"Employee Profile Change Request": "indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request.has_permission",
+	"PWA Notification": "indian_hrms_compliance.hr.employee_access.notification_permission",
+	**{doctype: "indian_hrms_compliance.hr.employee_access.has_permission" for doctype in (*_OWN, *_TEAM)},
 }
 
 extend_bootinfo = "indian_hrms_compliance.boot.extend_bootinfo"
@@ -432,6 +443,7 @@ doc_events = {
 	"Attendance Request": {
 		"after_insert": "indian_hrms_compliance.api.notify_approver_of_new_request",
 		"before_submit": [
+			"indian_hrms_compliance.hr.request_approvers.forbid_own_decision",
 			"indian_hrms_compliance.overrides.attendance_backdated.guard_attendance_request",
 			"indian_hrms_compliance.hr.attendance_lock.guard_attendance_request",
 		],
@@ -469,13 +481,32 @@ doc_events = {
 			"indian_hrms_compliance.overrides.accountability_lifecycle.block_submit_if_accountability_pending",
 		],
 	},
+	# what gives an employee days, pay or a post: nobody submits their own
+	**{
+		doctype: {"before_submit": "indian_hrms_compliance.hr.request_approvers.forbid_own_decision"}
+		for doctype in (
+			"Asset Request",
+			"Compensatory Leave Request",
+			"Employee Benefit Claim",
+			"Employee Incentive",
+			"Employee Promotion",
+			"Payroll Correction",
+			"Retention Bonus",
+			"Shift Request",
+			"Travel Request",
+		)
+	},
 	"Employee Transfer": {
+		"before_submit": "indian_hrms_compliance.hr.request_approvers.forbid_own_decision",
 		"validate": "indian_hrms_compliance.overrides.accountability_lifecycle.warn_mover_accountability",
 	},
 	"Full and Final Statement": {
 		"validate": "indian_hrms_compliance.overrides.full_and_final_extension.compute_phase4_lines",
 		"after_insert": "indian_hrms_compliance.hr.doctype.exit_request.exit_request.sync_settlement",
-		"before_submit": "indian_hrms_compliance.hr.doctype.exit_request.exit_request.sync_settlement",
+		"before_submit": [
+			"indian_hrms_compliance.hr.request_approvers.forbid_own_decision",
+			"indian_hrms_compliance.hr.doctype.exit_request.exit_request.sync_settlement",
+		],
 		"on_submit": [
 			"indian_hrms_compliance.overrides.full_and_final_extension.withdraw_pending_recoveries",
 			"indian_hrms_compliance.overrides.full_and_final_extension.auto_generate_exit_letters_on_submit",
@@ -485,12 +516,15 @@ doc_events = {
 		"on_trash": "indian_hrms_compliance.hr.doctype.exit_request.exit_request.sync_settlement",
 	},
 	"Gratuity": {
+		"before_submit": "indian_hrms_compliance.hr.request_approvers.forbid_own_decision",
 		"on_submit": "indian_hrms_compliance.overrides.full_and_final_extension.refresh_statements",
 	},
 	"Leave Encashment": {
+		"before_submit": "indian_hrms_compliance.hr.request_approvers.forbid_own_decision",
 		"on_submit": "indian_hrms_compliance.overrides.full_and_final_extension.refresh_statements",
 	},
 	"Employee Grievance": {
+		"before_submit": "indian_hrms_compliance.hr.request_approvers.forbid_own_decision",
 		"validate": "indian_hrms_compliance.overrides.grievance_workflow.compute_sla_due_date",
 		"on_update": "indian_hrms_compliance.overrides.grievance_workflow.route_grievance_todos",
 	},
@@ -500,6 +534,7 @@ doc_events = {
 		"before_update_after_submit": "indian_hrms_compliance.hr.pay_assignment.guard_structure_deactivation",
 	},
 	"Salary Structure Assignment": {
+		"before_submit": "indian_hrms_compliance.hr.request_approvers.forbid_own_decision",
 		"validate": [
 			"indian_hrms_compliance.overrides.employee_master.block_salary_for_virtual_employee",
 			"indian_hrms_compliance.hr.pay_assignment.refuse_inactive_structure",
@@ -511,21 +546,25 @@ doc_events = {
 		"validate": "indian_hrms_compliance.overrides.salary_structure_validator.validate_salary_slip_basic_floor",
 	},
 	"PF ECR Filing": {
+		"onload": "indian_hrms_compliance.overrides.filed_returns.say_who_reopens",
 		"validate": "indian_hrms_compliance.overrides.filed_returns.guard_return",
 		"on_update": "indian_hrms_compliance.overrides.compliance_calendar.auto_link_filing_on_save",
 		"on_trash": "indian_hrms_compliance.overrides.filed_returns.guard_deletion",
 	},
 	"ESI Monthly Contribution": {
+		"onload": "indian_hrms_compliance.overrides.filed_returns.say_who_reopens",
 		"validate": "indian_hrms_compliance.overrides.filed_returns.guard_return",
 		"on_update": "indian_hrms_compliance.overrides.compliance_calendar.auto_link_filing_on_save",
 		"on_trash": "indian_hrms_compliance.overrides.filed_returns.guard_deletion",
 	},
 	"ESI Half Yearly Return": {
+		"onload": "indian_hrms_compliance.overrides.filed_returns.say_who_reopens",
 		"validate": "indian_hrms_compliance.overrides.filed_returns.guard_return",
 		"on_update": "indian_hrms_compliance.overrides.compliance_calendar.auto_link_filing_on_save",
 		"on_trash": "indian_hrms_compliance.overrides.filed_returns.guard_deletion",
 	},
 	"TDS Return Form 24Q": {
+		"onload": "indian_hrms_compliance.overrides.filed_returns.say_who_reopens",
 		"validate": "indian_hrms_compliance.overrides.filed_returns.guard_return",
 		"on_update": "indian_hrms_compliance.overrides.compliance_calendar.auto_link_filing_on_save",
 		"on_trash": "indian_hrms_compliance.overrides.filed_returns.guard_deletion",
@@ -534,11 +573,13 @@ doc_events = {
 		"on_update": "indian_hrms_compliance.overrides.compliance_calendar.auto_link_filing_on_save",
 	},
 	"Professional Tax Return": {
+		"onload": "indian_hrms_compliance.overrides.filed_returns.say_who_reopens",
 		"validate": "indian_hrms_compliance.overrides.filed_returns.guard_return",
 		"on_update": "indian_hrms_compliance.overrides.compliance_calendar.auto_link_filing_on_save",
 		"on_trash": "indian_hrms_compliance.overrides.filed_returns.guard_deletion",
 	},
 	"LWF Return": {
+		"onload": "indian_hrms_compliance.overrides.filed_returns.say_who_reopens",
 		"validate": "indian_hrms_compliance.overrides.filed_returns.guard_return",
 		"on_update": "indian_hrms_compliance.overrides.compliance_calendar.auto_link_filing_on_save",
 		"on_trash": "indian_hrms_compliance.overrides.filed_returns.guard_deletion",

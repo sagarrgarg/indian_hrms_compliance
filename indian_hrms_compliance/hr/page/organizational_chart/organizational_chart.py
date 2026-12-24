@@ -4,10 +4,10 @@ import frappe
 from frappe.query_builder.functions import Count
 from frappe.utils import add_days, cint, get_datetime, getdate, to_timedelta, today
 
+from indian_hrms_compliance.hr import approvers
 from indian_hrms_compliance.hr.day_counts import get_employee_holidays
 from indian_hrms_compliance.hr.doctype.job_requisition.job_requisition import (
 	HIRING_MANAGER,
-	MD,
 	_scoped,
 	is_hr,
 	joined,
@@ -36,7 +36,12 @@ def get_org_chart(company: str | None = None) -> dict:
 	if company and company not in companies:
 		frappe.throw(frappe._("You cannot see company {0}.").format(company), frappe.PermissionError)
 	scope = [company] if company else companies
-	hiring = is_hr(user) or bool(roles & {MD, HIRING_MANAGER})
+	hiring = (
+		is_hr(user)
+		or HIRING_MANAGER in roles
+		or approvers.holds(approvers.HIRING_FIRST, user)
+		or approvers.holds(approvers.HIRING_FINAL, user)
+	)
 
 	people = frappe.get_all(
 		"Employee",

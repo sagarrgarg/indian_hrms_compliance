@@ -106,7 +106,8 @@
    "fieldtype": "Link",
    "options": "Employee",
    "label": "Complainant",
-   "reqd": 1
+   "reqd": 1,
+   "ignore_user_permissions": 1
   },
   {
    "fieldname": "complainant_name_masked",
@@ -162,7 +163,8 @@
    "options": "Employee",
    "label": "Accused — Resolved Employee Record (IC use only)",
    "no_copy": 1,
-   "description": "Filled in by the IC once the accused is positively identified. This is what grants the accused system access to respond to the complaint (Sec 11 POSH Act, principles of natural justice). The complainant cannot edit this field."
+   "description": "Filled in by the IC once the accused is positively identified. This is what grants the accused system access to respond to the complaint (Sec 11 POSH Act, principles of natural justice). The complainant cannot edit this field.",
+   "ignore_user_permissions": 1
   },
   {
    "fieldname": "incident_section",
@@ -326,7 +328,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-05-30 14:00:00.000000",
+ "modified": "2026-12-24 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "POSH Complaint",
@@ -360,12 +362,30 @@
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": [
-  {"color": "Red", "title": "Filed"},
-  {"color": "Yellow", "title": "Acknowledged"},
-  {"color": "Yellow", "title": "Inquiry"},
-  {"color": "Orange", "title": "Findings Recorded"},
-  {"color": "Orange", "title": "Action Recommended"},
-  {"color": "Green", "title": "Closed"}
+  {
+   "color": "Red",
+   "title": "Filed"
+  },
+  {
+   "color": "Yellow",
+   "title": "Acknowledged"
+  },
+  {
+   "color": "Yellow",
+   "title": "Inquiry"
+  },
+  {
+   "color": "Orange",
+   "title": "Findings Recorded"
+  },
+  {
+   "color": "Orange",
+   "title": "Action Recommended"
+  },
+  {
+   "color": "Green",
+   "title": "Closed"
+  }
  ],
  "title_field": "complainant_name_masked",
  "track_changes": 1

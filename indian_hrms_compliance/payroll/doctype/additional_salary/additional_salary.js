@@ -31,10 +31,10 @@ frappe.ui.form.on("Additional Salary", {
 
 	// Wire the grant approval workflow (backend: submit_for_approval /
 	// approve_additional_salary / reject_additional_salary) into the Desk form.
-	// Grants born from another document (ref_doctype: advance recovery, legacy
-	// wrappers) are auto-approved and need no buttons.
+	// What another document makes by itself (an advance's recovery, an arrear) is born
+	// Approved and gets no buttons.
 	render_approval_actions: function (frm) {
-		if (frm.is_new() || frm.doc.docstatus !== 0 || frm.doc.ref_doctype) return;
+		if (frm.is_new() || frm.doc.docstatus !== 0) return;
 
 		const status = frm.doc.approval_status;
 		const call = (method, args) =>
@@ -51,15 +51,8 @@ frappe.ui.form.on("Additional Salary", {
 			);
 		}
 
-		// Only the resolved approver, HR, or a System Manager can decide.
-		const roles = frappe.user_roles || [];
-		const can_decide =
-			roles.includes("System Manager") ||
-			roles.includes("HR Manager") ||
-			roles.includes("HR User") ||
-			frm.doc.approver === frappe.session.user;
-
-		if (status === "Pending Approval" && can_decide) {
+		// whoever may decide it: never the one who raised it (hr/pay_approval.py)
+		if (status === "Pending Approval" && frm.doc.__onload?.may_decide) {
 			frm.add_custom_button(__("Approve"), () => {
 				frappe.confirm(__("Approve this grant? It will be submitted and feed payroll."), () =>
 					call("approve_additional_salary"),

@@ -37,7 +37,6 @@ class TestBackdatedAttendanceApproval(FrappeTestCase):
 				ignore_permissions=True
 			)
 		frappe.db.set_single_value("HR Settings", "backdated_attendance_approval_months", 2)
-		frappe.db.set_single_value("HR Settings", "role_allowed_to_approve_backdated_attendance", ROLE)
 
 	def tearDown(self):
 		frappe.set_user("Administrator")

@@ -363,6 +363,12 @@ class FullandFinalStatement(Document):
 
 @frappe.whitelist()
 def get_account_and_amount(ref_doctype, ref_document, company, posting_date=None):
+	"""For the form: an amount of somebody's pay, so only for whoever settles exits."""
+	frappe.has_permission("Full and Final Statement", "write", throw=True)
+	return account_and_amount(ref_doctype, ref_document, company, posting_date)
+
+
+def account_and_amount(ref_doctype, ref_document, company, posting_date=None):
 	if not ref_doctype or not ref_document:
 		return None
 

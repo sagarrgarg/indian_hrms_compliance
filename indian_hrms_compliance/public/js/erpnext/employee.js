@@ -1,6 +1,12 @@
 // Copyright (c) 2016, Frappe Technologies Pvt. Ltd. and contributors
 // For license information, please see license.txt
 
+// what the form follows from HR Settings, which only a System Manager opens
+const form_settings = (frm) =>
+	(frm.ihc_form_settings ||= frappe.xcall(
+		"indian_hrms_compliance.overrides.employee_master.get_form_settings"
+	));
+
 frappe.ui.form.on("Employee", {
 	// Branch is mandatory for active, non-virtual employees (see
 	// employee_master.validate_branch_required).
@@ -201,8 +207,8 @@ frappe.ui.form.on("Employee", {
 		});
 
 		// hide naming series field based on hr settings
-		frappe.db.get_single_value("HR Settings", "emp_created_by").then((value) => {
-			frm.toggle_display("naming_series", value === "Naming Series");
+		form_settings(frm).then(({ emp_created_by }) => {
+			frm.toggle_display("naming_series", emp_created_by === "Naming Series");
 		});
 
 		frm.trigger("setup_biometric_id");
@@ -242,7 +248,7 @@ frappe.ui.form.on("Employee", {
 		const has_value = !!(frm.doc[fieldname] && String(frm.doc[fieldname]).trim());
 		const can_write = frm.perm && frm.perm[0] && frm.perm[0].write;
 
-		frappe.db.get_single_value("HR Settings", "biometric_id_mode").then((mode) => {
+		form_settings(frm).then(({ biometric_id_mode: mode }) => {
 			// the locked form edits nothing (employee_change_request.js)
 			if (frm.ihc_locked) return;
 			mode = mode || "Manual";

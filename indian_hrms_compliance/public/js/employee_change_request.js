@@ -157,7 +157,8 @@ function ask(frm, parts) {
 					${
 						p.nobody
 							? `<div class="text-danger small">${__(
-									"Nobody else holds the role Employee Change Approver for this company, so nobody can approve this yet."
+									"Nobody else holds the role {0} for this company, so nobody can approve this yet.",
+									[frappe.utils.escape_html(p.nobody)]
 							  )}</div>`
 							: ""
 					}</div>`

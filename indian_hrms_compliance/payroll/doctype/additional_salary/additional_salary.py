@@ -18,21 +18,9 @@ from frappe.utils import (
 	now_datetime,
 )
 
+from indian_hrms_compliance.hr import pay_approval
+from indian_hrms_compliance.hr.request_approvers import forbid_own_decision
 from indian_hrms_compliance.hr.utils import validate_active_employee
-
-
-# Documents that create their own Additional Salary on submit; they are the approval.
-APPROVAL_EXEMPT_SOURCES = (
-	"Arrear",
-	"Payroll Correction",
-	"Employee Benefit Claim",
-	"Employee Advance",
-	"Gratuity",
-	"Leave Encashment",
-	"Retention Bonus",
-	"Employee Incentive",
-	"Employee Referral",
-)
 
 
 def month_label(day) -> str:
@@ -40,6 +28,9 @@ def month_label(day) -> str:
 
 
 class AdditionalSalary(Document):
+	def onload(self):
+		self.set_onload("may_decide", pay_approval.may_decide(self))
+
 	def before_validate(self):
 		if self.payroll_date and self.is_recurring:
 			self.payroll_date = None
@@ -50,6 +41,9 @@ class AdditionalSalary(Document):
 		# submitted. The Salary Slip's on_submit/on_cancel updates the advance
 		# (see Salary Slip._update_recovered_advances).
 		self.update_employee_referral()
+
+	def before_cancel(self):
+		forbid_own_decision(self)
 
 	def on_cancel(self):
 		self.update_employee_referral(cancel=True)
@@ -100,9 +94,8 @@ class AdditionalSalary(Document):
 
 	def before_submit(self):
 		# Approval gate: a manually-created grant only submits (→ feeds payroll)
-		# once Approved. Grants created by another system document (Employee Advance
-		# return, the legacy Incentive / Retention Bonus wrappers) are controlled by
-		# that parent and are auto-approved, so they pass.
+		# once Approved. What another document makes by itself (an advance's recovery,
+		# an arrear, a gratuity) is controlled by that document and born Approved.
 		if self.get("approval_status") != "Approved":
 			frappe.throw(
 				_("This {0} must be Approved before it can take effect.").format(
@@ -112,42 +105,36 @@ class AdditionalSalary(Document):
 			)
 
 	def _is_approval_exempt(self) -> bool:
-		"""Grants created by another system document or a controlled backfill skip
-		the manual approval gate — the parent document is the control. Only a real,
-		submitted parent of a known source doctype counts: a reference typed in by
-		hand (or set by a report) must not bypass approval."""
-		if frappe.flags.get("ignore_additional_salary_approval"):
-			return True
-		if self.get("ref_doctype") not in APPROVAL_EXEMPT_SOURCES or not self.get("ref_docname"):
-			return False
-		docstatus = frappe.db.get_value(self.ref_doctype, self.ref_docname, "docstatus")
-		if docstatus is None:
-			return False
-		return not frappe.get_meta(self.ref_doctype).is_submittable or docstatus == 1
+		"""What another document makes with an amount it worked out, or a controlled
+		backfill: that document is the control. A reference on a form proves nothing
+		(the amount beside it is typed), so the code that makes it says so."""
+		return bool(self.flags.made_by_source or frappe.flags.get("ignore_additional_salary_approval"))
 
-	def _set_default_approval_status(self):
-		"""Exempt grants are born Approved; user-created grants start Draft and must
-		be sent for approval. Never downgrades a Pending/Approved/Rejected status."""
-		if not self.get("approval_status") or self.approval_status == "Draft":
-			self.approval_status = "Approved" if self._is_approval_exempt() else "Draft"
-
-	def _is_hr_employee(self) -> bool:
-		"""True if the beneficiary's user holds an HR role — used to route their own
-		grant to their reporting manager instead of HR (no self-approval)."""
-		user = frappe.db.get_value("Employee", self.employee, "user_id") if self.employee else None
-		return bool(user and (set(frappe.get_roles(user)) & {"HR Manager", "HR User"}))
-
-	def resolve_approver(self) -> str | None:
-		"""Who must approve. HR by default; but if the BENEFICIARY is HR, route to
-		their reporting manager (segregation of duties). None = the HR pool."""
-		if self._is_hr_employee():
-			mgr = frappe.db.get_value("Employee", self.employee, "reports_to")
-			return frappe.db.get_value("Employee", mgr, "user_id") if mgr else None
-		return None
+	def guard_approval(self):
+		"""An exempt grant is born Approved. Any other starts as a Draft, however it was made (a
+		copy of an approved one, an amendment, the API), and is approved by somebody else
+		(hr/pay_approval.py)."""
+		if self._is_approval_exempt():
+			self.approval_status = "Approved"
+			return
+		if self.is_new() and not pay_approval.set_elsewhere(self):
+			self.update(
+				{
+					"approval_status": "Draft",
+					"approver": None,
+					"sent_by": None,
+					"approved_by": None,
+					"approved_on": None,
+					"rejection_reason": None,
+				}
+			)
+		pay_approval.guard_saved(self)
+		if not self.get("approval_status"):
+			self.approval_status = "Draft"
 
 	def validate(self):
 		validate_active_employee(self.employee)
-		self._set_default_approval_status()
+		self.guard_approval()
 		self.validate_grant_mode()
 		self.validate_dates()
 
@@ -479,35 +466,27 @@ class AdditionalSalary(Document):
 		return amount_per_day * no_of_days
 
 	def before_update_after_submit(self):
+		if self.has_value_changed("disabled"):
+			forbid_own_decision(self)
 		if not self.disabled:
 			self.validate_recurring_additional_salary_overlap()
 
 
-def _check_can_decide(doc):
-	"""Only the resolved approver may decide: the named approver (beneficiary's
-	manager, when the beneficiary is HR) or, when no single approver, any HR user.
-	System Manager always allowed."""
-	user = frappe.session.user
-	roles = set(frappe.get_roles(user))
-	if "System Manager" in roles:
-		return
-	if doc.approver:
-		if user != doc.approver:
-			frappe.throw(_("Only {0} can decide this grant.").format(doc.approver), frappe.PermissionError)
-	elif not (roles & {"HR Manager", "HR User"}):
-		frappe.throw(_("Only HR can decide this grant."), frappe.PermissionError)
-
-
 @frappe.whitelist()
 def submit_for_approval(name):
-	"""Send a draft grant for approval — resolves the approver (HR, or the
-	beneficiary's manager when the beneficiary is HR) and marks it Pending."""
+	"""Send a draft grant for approval: to the roles of HR Settings > Approvals, or to the
+	reporting manager when the grant is for somebody who holds such a role."""
 	doc = frappe.get_doc("Additional Salary", name)
+	doc.check_permission("write")
+	return send_for_approval(doc)
+
+
+def send_for_approval(doc) -> dict:
 	if doc.docstatus != 0 or doc.approval_status not in ("Draft", "Rejected"):
 		frappe.throw(_("Only a draft grant can be sent for approval."))
-	doc.approver = doc.resolve_approver()
-	doc.approval_status = "Pending Approval"
+	pay_approval.send(doc)
 	doc.rejection_reason = None
+	doc.flags.approval_action = True
 	doc.save()
 	_notify_grant_approver(doc)
 	return {"approval_status": doc.approval_status, "approver": doc.approver}
@@ -547,13 +526,12 @@ def approve_additional_salary(name, comment=None):
 	"""Approve a pending grant — stamps the decider and submits it, so it feeds
 	payroll for its period."""
 	doc = frappe.get_doc("Additional Salary", name)
-	_check_can_decide(doc)
-	if doc.approval_status != "Pending Approval":
-		frappe.throw(_("This grant is not awaiting approval."))
+	pay_approval.check(doc)
 	doc.approval_status = "Approved"
 	doc.approved_by = frappe.session.user
 	doc.approved_on = now_datetime()
-	doc.save()
+	doc.flags.approval_action = True
+	doc.flags.ignore_permissions = True  # the approver may be a manager without an HR role
 	doc.submit()
 	return {"approval_status": doc.approval_status}
 
@@ -563,13 +541,13 @@ def reject_additional_salary(name, reason=None):
 	"""Reject a pending grant with a reason — it stays a draft and never feeds
 	payroll."""
 	doc = frappe.get_doc("Additional Salary", name)
-	_check_can_decide(doc)
-	if doc.approval_status != "Pending Approval":
-		frappe.throw(_("This grant is not awaiting approval."))
+	pay_approval.check(doc)
 	doc.approval_status = "Rejected"
 	doc.approved_by = frappe.session.user
 	doc.approved_on = now_datetime()
 	doc.rejection_reason = reason
+	doc.flags.approval_action = True
+	doc.flags.ignore_permissions = True
 	doc.save()
 	return {"approval_status": doc.approval_status}
 

@@ -14,10 +14,12 @@ from indian_hrms_compliance.hr.doctype.leave_application.leave_application impor
 	get_leave_balance_on,
 	get_leaves_for_period,
 )
+from indian_hrms_compliance.hr.employee_access import own_team_only
 
 Filters = frappe._dict
 
 
+@own_team_only
 def execute(filters: Filters | None = None) -> tuple:
 	if filters.to_date <= filters.from_date:
 		frappe.throw(_('"From Date" can not be greater than or equal to "To Date"'))

@@ -59,6 +59,7 @@ class ExitInterview(Document):
 
 @frappe.whitelist()
 def send_exit_questionnaire(interviews):
+	frappe.has_permission("Exit Interview", "write", throw=True)
 	interviews = get_interviews(interviews)
 	validate_questionnaire_settings()
 

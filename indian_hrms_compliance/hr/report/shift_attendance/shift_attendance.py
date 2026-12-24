@@ -10,7 +10,10 @@ from frappe.utils import cint, flt, format_datetime, format_duration
 
 from erpnext.accounts.utils import build_qb_match_conditions
 
+from indian_hrms_compliance.hr.employee_access import own_team_only
 
+
+@own_team_only
 def execute(filters=None):
 	columns = get_columns()
 	data = get_data(filters)

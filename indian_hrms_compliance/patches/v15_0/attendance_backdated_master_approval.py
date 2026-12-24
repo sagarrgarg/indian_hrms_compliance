@@ -3,11 +3,10 @@
 
 """Back-dated attendance approval — role + defaults.
 
-The two tunables `backdated_attendance_approval_months` and
-`role_allowed_to_approve_backdated_attendance` are standard fields on the
-HR Settings doctype (hr_settings.json), so they sync on every migrate — no
-custom fields. This patch only ensures the approval Role exists and seeds the
-defaults. Idempotent.
+`backdated_attendance_approval_months` is a standard field on the HR Settings
+doctype (hr_settings.json), so it syncs on every migrate — no custom field. This
+patch only ensures the approval Role exists and seeds the months. The role is
+chosen in HR Settings > Approvals (hr/approvers.py). Idempotent.
 """
 
 import frappe
@@ -23,5 +22,3 @@ def execute():
 
 	if not frappe.db.get_single_value("HR Settings", "backdated_attendance_approval_months"):
 		frappe.db.set_single_value("HR Settings", "backdated_attendance_approval_months", 2)
-	if not frappe.db.get_single_value("HR Settings", "role_allowed_to_approve_backdated_attendance"):
-		frappe.db.set_single_value("HR Settings", "role_allowed_to_approve_backdated_attendance", ROLE)

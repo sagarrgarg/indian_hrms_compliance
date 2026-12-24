@@ -21,6 +21,8 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import add_days, getdate, today
 
+from indian_hrms_compliance.hr.utils import get_users_with_roles
+from indian_hrms_compliance.overrides.posh_access import is_party, sits_on
 
 POSH_STATUTORY_SLA_DAYS = 90  # Sec 11 of POSH Act 2013
 
@@ -64,18 +66,7 @@ class POSHComplaint(Document):
 		roles = set(frappe.get_roles(user))
 		if roles & {"System Manager", "HR Manager"}:
 			return
-		# IC membership for this Company?
-		if self.internal_committee and frappe.db.exists(
-			"POSH IC Member",
-			{
-				"parent": self.internal_committee,
-				"is_active": 1,
-				"employee": (
-					"in",
-					frappe.get_all("Employee", filters={"user_id": user}, pluck="name") or [""],
-				),
-			},
-		):
+		if sits_on(self, user):
 			return
 		frappe.throw(
 			_("Only IC members (or HR Manager / System Manager) can set the resolved Employee record for the accused."),
@@ -135,12 +126,18 @@ class POSHComplaint(Document):
 		if not before:
 			self._alert_ic_members_new_filing()
 
+	def get_committee_users(self, committee) -> list[str]:
+		"""The members who work on it: one who is a party does not sit on their own complaint."""
+		return [user for user in committee.get_active_member_users() if not is_party(self, user)]
+
 	def _alert_ic_members_new_filing(self):
 		ic_doc = frappe.get_doc("POSH Internal Committee", self.internal_committee)
 		if not int(getattr(ic_doc, "send_complaint_alerts", 1) or 0):
 			return
-		users = ic_doc.get_active_member_users()
-		for user in users:
+		members = self.get_committee_users(ic_doc)
+		if not members:
+			self._ask_for_a_member(ic_doc)
+		for user in members:
 			_safe_pwa_notification(
 				to_user=user,
 				message=_("A new POSH complaint has been filed. Please review confidentially."),
@@ -149,10 +146,11 @@ class POSHComplaint(Document):
 			)
 			# Also a ToDo so it shows in their inbox.
 			try:
-				frappe.get_doc(
+				todo = frappe.get_doc(
 					{
 						"doctype": "ToDo",
 						"allocated_to": user,
+						"assigned_by": "Administrator",
 						"description": _(
 							"Confidential POSH complaint filed {0}. SLA due {1}."
 						).format(self.filing_date, self.sla_due_date),
@@ -162,8 +160,28 @@ class POSHComplaint(Document):
 						"date": self.sla_due_date,
 					}
 				).insert(ignore_permissions=True)
+				_written_by_nobody(todo)
 			except Exception:
 				pass
+
+
+	def _ask_for_a_member(self, committee):
+		"""Every member is a party, or none is serving. HR keeps the committee and may not read the
+		complaint, so the notice says nothing about it."""
+		from indian_hrms_compliance.api import _hr_company_scope
+
+		for user in get_users_with_roles("HR Manager"):
+			scope = _hr_company_scope(user)
+			if (scope is None or self.company in scope) and not is_party(self, user):
+				_safe_pwa_notification(
+					to_user=user,
+					message=_(
+						"A POSH complaint was filed, and no member of the Internal Committee of {0} can take "
+						"it up. Add a member today and ask them to open the POSH Complaint list."
+					).format(committee.company),
+					ref_type="POSH Internal Committee",
+					ref_name=committee.name,
+				)
 
 
 # ---- module-level scheduler ----
@@ -194,7 +212,7 @@ def send_posh_overdue_reminders():
 			ic = frappe.get_doc("POSH Internal Committee", complaint.internal_committee)
 		except Exception:
 			continue
-		for user in ic.get_active_member_users():
+		for user in complaint.get_committee_users(ic):
 			_safe_pwa_notification(
 				to_user=user,
 				message=_(
@@ -212,19 +230,26 @@ def send_posh_overdue_reminders():
 # ---- helpers ----
 
 
+def _written_by_nobody(doc):
+	"""The author of the notice would name whoever filed."""
+	doc.db_set({"owner": "Administrator", "modified_by": "Administrator"}, update_modified=False)
+
+
 def _safe_pwa_notification(to_user, message, ref_type, ref_name):
 	msg_count_before = len(getattr(frappe.local, "message_log", []) or [])
 	try:
-		frappe.get_doc(
+		notice = frappe.get_doc(
 			{
 				"doctype": "PWA Notification",
 				"to_user": to_user,
-				"from_user": frappe.session.user or "Administrator",
+				# never the person who files: the notice would name an anonymous complainant
+				"from_user": "Administrator",
 				"message": message,
 				"reference_document_type": ref_type,
 				"reference_document_name": ref_name,
 			}
 		).insert(ignore_permissions=True)
+		_written_by_nobody(notice)
 	except Exception:
 		try:
 			if hasattr(frappe.local, "message_log") and frappe.local.message_log:

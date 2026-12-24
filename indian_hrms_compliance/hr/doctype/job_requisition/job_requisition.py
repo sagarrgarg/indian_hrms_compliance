@@ -39,10 +39,9 @@ from frappe.utils import (
 )
 
 from indian_hrms_compliance.compat import agg
+from indian_hrms_compliance.hr import approvers
 from indian_hrms_compliance.hr.kept_fields import keep
 
-HR_HEAD = "HR Manager"
-MD = "Hiring Approver"
 HIRING_MANAGER = "Hiring Manager"
 HR_ROLES = {"HR Manager", "HR User", "System Manager"}
 
@@ -289,9 +288,12 @@ def decide(name: str, action: str, note: str | None = None) -> dict:
 	note = (note or "").strip()
 	raised_it = user in _requesters(doc)
 
-	def need(role, label):
-		if role not in roles:
-			frappe.throw(_("Only the {0} can do this at this step.").format(label), frappe.PermissionError)
+	def need(approval, label):
+		if not approvers.holds(approval, user):
+			frappe.throw(
+				_("Only the {0} can do this at this step (role {1}).").format(label, approvers.named(approval)),
+				frappe.PermissionError,
+			)
 
 	def reason():
 		if not note:
@@ -299,13 +301,18 @@ def decide(name: str, action: str, note: str | None = None) -> dict:
 
 	if action in ("approve", "send_back", "reject"):
 		if doc.status == "Pending":
-			need(HR_HEAD, _("HR Head"))
+			need(approvers.HIRING_FIRST, _("HR Head"))
 		elif doc.status == "Waiting for MD":
-			need(MD, _("MD"))
+			need(approvers.HIRING_FINAL, _("MD"))
 		else:
 			frappe.throw(_("This requisition is not waiting for an approval."))
 		if action != "approve":
 			reason()
+		elif _nobody_else(doc, user):
+			frappe.throw(
+				_("You raised this requisition and approved it as the HR Head, so another person gives the final approval."),
+				frappe.PermissionError,
+			)
 		elif doc.status == "Pending" and flt(doc.expected_compensation) <= 0:
 			frappe.throw(
 				_("Fill Expected Pay per Month first: an offer above it needs an approval of its own."),
@@ -332,7 +339,7 @@ def decide(name: str, action: str, note: str | None = None) -> dict:
 		doc.status, doc.hr_approver, doc.hr_approved_on = "Pending", None, None
 		said = _("Sent again for approval.")
 	elif action in ("hold", "resume"):
-		need(HR_HEAD, _("HR Head"))
+		need(approvers.HIRING_FIRST, _("HR Head"))
 		if (action, doc.status) not in (("hold", "Open & Approved"), ("resume", "On Hold")):
 			frappe.throw(_("Only an approved requisition is put on hold, and only one on hold is resumed."))
 		if action == "hold":
@@ -343,7 +350,7 @@ def decide(name: str, action: str, note: str | None = None) -> dict:
 		if doc.status in ("Filled", "Rejected", "Cancelled"):
 			frappe.throw(_("This requisition is already closed."))
 		approved = doc.status in ("Open & Approved", "On Hold")
-		if not (HR_HEAD in roles or (not approved and (raised_it or roles & HR_ROLES))):
+		if not (approvers.holds(approvers.HIRING_FIRST, user) or (not approved and (raised_it or roles & HR_ROLES))):
 			frappe.throw(
 				_("Only the HR Head cancels an approved requisition.")
 				if approved
@@ -371,6 +378,12 @@ def decide(name: str, action: str, note: str | None = None) -> dict:
 	return {"status": doc.status, "job_opening": doc.job_opening}
 
 
+def _nobody_else(doc, user) -> bool:
+	"""The final approval by the person who raised the requisition and gave the first one too:
+	then nobody else has looked at it."""
+	return doc.status == "Waiting for MD" and doc.hr_approver == user and user in _requesters(doc)
+
+
 def _check_no_offers_out(doc):
 	"""A candidate who holds an offer keeps it: HR ends the offer first."""
 	from indian_hrms_compliance.hr.offer_flow import offers_holding
@@ -394,22 +407,23 @@ def allowed_actions(doc, user=None) -> list[str]:
 	roles = set(frappe.get_roles(user))
 	raised_it = user in _requesters(doc)
 	actions = []
-	decider = (doc.status == "Pending" and HR_HEAD in roles) or (
-		doc.status == "Waiting for MD" and MD in roles
-	)
-	if decider:
-		actions += ["approve", "send_back", "reject"]
+	first = approvers.holds(approvers.HIRING_FIRST, user)
+	final = doc.status == "Waiting for MD" and approvers.holds(approvers.HIRING_FINAL, user)
+	if final or (doc.status == "Pending" and first):
+		if not _nobody_else(doc, user):
+			actions.append("approve")
+		actions += ["send_back", "reject"]
 	if doc.status == "Sent Back" and (raised_it or roles & HR_ROLES):
 		actions.append("resubmit")
-	if HR_HEAD in roles and doc.status == "Open & Approved":
+	if first and doc.status == "Open & Approved":
 		actions.append("hold")
-	if HR_HEAD in roles and doc.status == "On Hold":
+	if first and doc.status == "On Hold":
 		actions.append("resume")
 	if doc.status in ("Open & Approved", "On Hold"):
-		if HR_HEAD in roles:
+		if first:
 			actions.append("cancel")
 	elif doc.status not in ("Filled", "Rejected", "Cancelled") and (
-		HR_HEAD in roles or raised_it or roles & HR_ROLES
+		first or raised_it or roles & HR_ROLES
 	):
 		actions.append("cancel")
 	return actions
@@ -480,13 +494,13 @@ def _reopen_opening(doc):
 def _tell_next(doc, said):
 	"""A bell (and an email, by the user's settings) for whoever acts next."""
 	if doc.status == "Pending":
-		users = set(users_with_role(HR_HEAD))
+		users = set(approvers.holders(approvers.HIRING_FIRST))
 	elif doc.status == "Waiting for MD":
-		users = set(users_with_role(MD))
+		users = set(approvers.holders(approvers.HIRING_FINAL))
 	else:
 		users = _requesters(doc)
 		if doc.status == "Open & Approved":
-			users |= set(users_with_role("HR User")) | set(users_with_role(HR_HEAD))
+			users |= set(users_with_role("HR User")) | set(approvers.holders(approvers.HIRING_FIRST))
 	users = sorted(u for u in users if u not in ("Administrator", "Guest", frappe.session.user))
 	if not users:
 		return
@@ -708,7 +722,9 @@ def _has_text(html) -> bool:
 def _scoped(user) -> bool:
 	"""A Hiring Manager without HR or MD rights: sees their part of the chart only."""
 	roles = set(frappe.get_roles(user))
-	return user != "Administrator" and HIRING_MANAGER in roles and not roles & (HR_ROLES | {MD})
+	if user == "Administrator" or HIRING_MANAGER not in roles or roles & HR_ROLES:
+		return False
+	return not (approvers.holds(approvers.HIRING_FIRST, user) or approvers.holds(approvers.HIRING_FINAL, user))
 
 
 def get_permission_query_conditions(user=None):

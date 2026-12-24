@@ -4,7 +4,10 @@
 import frappe
 from frappe import _
 
+from indian_hrms_compliance.hr.employee_access import own_team_only
 
+
+@own_team_only
 def execute(filters: dict | None = None) -> tuple:
 	filters = frappe._dict(filters or {})
 	columns = get_columns()

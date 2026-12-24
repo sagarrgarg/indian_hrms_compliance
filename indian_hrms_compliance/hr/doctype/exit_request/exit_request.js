@@ -26,7 +26,7 @@ frappe.ui.form.on("Exit Request", {
 			const steps = progress.steps
 				.map(
 					(s) => `
-				<div class="exit-step" data-step="${s.key}" style="flex:1 1 0;min-width:110px;padding:10px 12px;
+				<div class="exit-step" data-step="${s.key}" style="flex:1 1 0;min-width:140px;padding:10px 12px;
 					border:1px solid var(--border-color);border-radius:8px;cursor:pointer;">
 					<span class="indicator-pill ${STEP_COLOURS[s.state] || "gray"}">${frappe.utils.escape_html(s.label)}</span>
 					<div class="text-muted small" style="margin-top:6px;white-space:pre-line;">${frappe.utils.escape_html(
@@ -71,11 +71,13 @@ frappe.ui.form.on("Exit Request", {
 		const save_then = (action) => (frm.is_dirty() ? frm.save().then(action) : action());
 		const status = frm.doc.status;
 
-		if (status === "Draft" && is_hr) {
+		const may_decide = frm.doc.__onload?.may_decide;
+
+		if (status === "Draft" && is_hr && may_decide) {
 			frm.page.set_primary_action(__("Confirm Exit"), () => save_then(() => run("approve")));
 		} else if (status === "Draft") {
 			frm.page.set_primary_action(__("Submit"), () => save_then(() => run("request_approval")));
-		} else if (status === "Pending Approval" && is_hr) {
+		} else if (status === "Pending Approval" && may_decide) {
 			frm.page.set_primary_action(__("Approve"), () => save_then(() => run("approve")));
 			frm.add_custom_button(__("Reject"), () => with_comment(__("Reject Exit Request"), "reject"));
 		}

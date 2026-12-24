@@ -32,11 +32,11 @@ from frappe.utils import (
 )
 
 from indian_hrms_compliance.compat import agg
-from indian_hrms_compliance.hr.employee_lock import APPROVER_ROLE, unapproved_accounts
+from indian_hrms_compliance.hr import approvers
+from indian_hrms_compliance.hr.employee_lock import unapproved_accounts
 from indian_hrms_compliance.hr.pay_assignment import without_working_assignment
 from indian_hrms_compliance.hr.statutory_ids import pf_ceiling_today, without_esi_number, without_uan
 from indian_hrms_compliance.hr.untracked import untracked
-from indian_hrms_compliance.hr.utils import get_users_with_roles
 from indian_hrms_compliance.overrides.salary_structure_validator import enforcement_level
 
 ROLES = ("HR Manager", "HR User", "System Manager")
@@ -444,14 +444,14 @@ def _actions(scope):
 			"paying; a new approved request puts it right."
 		),
 	)
-	if not get_users_with_roles(APPROVER_ROLE):
+	if not approvers.holders(approvers.EMPLOYEE_CHANGE):
 		_names_action(
 			actions,
 			_("Nobody can approve changes of an employee"),
 			"Role",
-			[APPROVER_ROLE],
+			list(approvers.roles(approvers.EMPLOYEE_CHANGE)),
 			tone="red",
-			hint=_("Give this role to the HR Head and the Director. Until then no change goes through."),
+			hint=_("Give this role to the HR Head and the Director, or choose another under Approvals in HR Settings. Until then no change goes through."),
 		)
 
 	# attendance and leave
@@ -722,7 +722,7 @@ def _checks_not_enforced(actions):
 				format_datetime(lowered[0].creation), get_fullname(lowered[0].owner)
 			)
 		)
-	hint.append(_("The figure is what went through. Set Wage Code Enforcement back to HARD in HR Settings."))
+	hint.append(_("The figure is what went through. A System Manager sets Wage Code Enforcement back to HARD in HR Settings."))
 	actions.append(
 		{
 			"label": _("Statutory checks on pay are switched off")

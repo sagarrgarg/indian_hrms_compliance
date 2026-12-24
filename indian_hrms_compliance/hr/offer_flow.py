@@ -42,10 +42,8 @@ from frappe.utils import (
 	today,
 )
 
-from indian_hrms_compliance.hr import onboarding_hub
+from indian_hrms_compliance.hr import approvers, onboarding_hub
 
-HR_HEAD = "HR Manager"
-MD = "Hiring Approver"
 HR_ROLES = ("HR Manager", "HR User", "System Manager")
 # sent, or about to be, and not answered
 AWAITING = ("Ready to Send", "Awaiting Response")
@@ -339,12 +337,29 @@ def check_pay_band(offer):
 	)
 
 
+def _nobody_else(offer, user=None) -> bool:
+	"""The final approval by the person who made the offer and gave the first one too: then
+	nobody else has looked at the pay."""
+	return (user or frappe.session.user) == offer.owner == offer.band_approved_by
+
+
+def may_approve_band(offer, user=None) -> bool:
+	"""Whether the user is the one the pay above the band waits for: the button on the form."""
+	if offer.docstatus != 0 or not offer.above_band or offer.band_md_approved_by:
+		return False
+	if not offer.band_approved_by:
+		return approvers.holds(approvers.HIRING_FIRST, user)
+	return approvers.holds(approvers.HIRING_FINAL, user) and not _nobody_else(offer, user)
+
+
 @frappe.whitelist(methods=["POST"])
 def approve_above_band(job_offer: str) -> dict:
 	"""Pay above the band: the HR Head approves, then the MD. One person with both roles
-	takes both steps. HR then sends the offer."""
-	frappe.only_for((HR_HEAD, MD))
-	roles = set(frappe.get_roles())
+	takes both steps, unless they made the offer. HR then sends the offer."""
+	first = approvers.holds(approvers.HIRING_FIRST)
+	final = approvers.holds(approvers.HIRING_FINAL)
+	if not (first or final):
+		frappe.throw(_("Only the HR Head and the MD approve pay above the band."), frappe.PermissionError)
 	offer = frappe.get_doc("Job Offer", job_offer)
 	offer.check_permission("read")
 	if offer.docstatus != 0:
@@ -357,17 +372,19 @@ def approve_above_band(job_offer: str) -> dict:
 		fmt_money(offer.band_ceiling, currency=offer.currency),
 	)
 	said = []
-	if not offer.band_approved_by and HR_HEAD in roles:
+	if not offer.band_approved_by and first:
 		offer.band_approved_by, offer.band_approved_on = frappe.session.user, now_datetime()
 		said.append(_("HR Head approved the pay of {0}.").format(pay))
-	if offer.band_approved_by and not offer.band_md_approved_by and MD in roles:
+	if offer.band_approved_by and not offer.band_md_approved_by and final and not _nobody_else(offer):
 		offer.band_md_approved_by, offer.band_md_approved_on = frappe.session.user, now_datetime()
 		said.append(_("MD approved the pay of {0}.").format(pay))
 	if not said:
 		frappe.throw(
 			_("The HR Head approves first, then the MD.")
 			if not offer.band_approved_by
-			else _("Waiting for the MD (role {0}).").format(MD)
+			else _("You made this offer and approved its pay as the HR Head, so another person gives the final approval.")
+			if final and _nobody_else(offer)
+			else _("Waiting for the MD (role {0}).").format(approvers.named(approvers.HIRING_FINAL))
 		)
 	offer.flags.ignore_permissions = True
 	offer.flags.band_approval = True
@@ -376,7 +393,7 @@ def approve_above_band(job_offer: str) -> dict:
 		offer.add_comment("Info", line)
 	if not offer.band_md_approved_by:
 		_tell(
-			_with_role(MD),
+			set(approvers.holders(approvers.HIRING_FINAL)),
 			_("Pay above the band to approve: {0} for {1}.").format(offer.applicant_name, offer.designation),
 			offer,
 		)
@@ -609,15 +626,7 @@ def _applicant_status(offer, status):
 
 
 def _tell_hr(offer, subject):
-	_tell({offer.owner} | _with_role(HR_HEAD), subject, offer)
-
-
-def _with_role(role) -> set:
-	return {
-		u
-		for u in frappe.get_all("Has Role", filters={"role": role, "parenttype": "User"}, pluck="parent")
-		if u not in ("Administrator", "Guest") and frappe.db.get_value("User", u, "enabled")
-	}
+	_tell({offer.owner} | set(approvers.holders(approvers.HIRING_FIRST)), subject, offer)
 
 
 def _tell(users, subject, offer):

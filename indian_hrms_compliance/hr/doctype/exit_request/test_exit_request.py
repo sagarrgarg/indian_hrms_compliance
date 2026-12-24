@@ -361,7 +361,9 @@ class TestExitRequest(FrappeTestCase):
 		doc.approve()
 		fnf = frappe.get_doc("Full and Final Statement", doc.reload().linked_full_and_final)
 		# Nothing to settle on a line without an amount.
-		self.assertEqual({row.status for row in fnf.payables}, {"Settled"})
+		fnf.append("payables", {"component": "Reward"})
+		fnf.save()
+		self.assertEqual([row.status for row in fnf.payables], ["Settled"])
 
 		line = fnf.payables[0]
 		line.amount = 5000

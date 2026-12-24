@@ -36,10 +36,10 @@ from frappe.core.doctype.file.utils import delete_file
 from frappe.model.document import Document
 from frappe.utils import add_days, cint, cstr, get_datetime, getdate, now_datetime, strip_html, today
 
+from indian_hrms_compliance.hr import approvers as approver_roles
 from indian_hrms_compliance.hr import employee_lock
 from indian_hrms_compliance.hr.employee_lock import (
 	ACCOUNT,
-	APPROVER_ROLE,
 	BANK,
 	KEPT_BY_SYSTEM,
 	PERSONAL,
@@ -344,9 +344,7 @@ def decider(doc, emp=None) -> str:
 def is_approver(user) -> bool:
 	"""Given the role by hand. Administrator has every role without being the HR Head or the
 	Director, so the login of whoever runs the system approves nothing."""
-	return bool(
-		frappe.db.exists("Has Role", {"parenttype": "User", "parent": user, "role": APPROVER_ROLE})
-	)
+	return approver_roles.was_given(approver_roles.EMPLOYEE_CHANGE, user)
 
 
 def why_not(doc, user=None) -> str | None:
@@ -362,7 +360,9 @@ def why_not(doc, user=None) -> str | None:
 			return _("You raised this request, so someone else approves it.")
 		return None
 	if not is_approver(user):
-		return _("The HR Head or the Director approves this (role {0}).").format(_(APPROVER_ROLE))
+		return _("The HR Head or the Director approves this (role {0}).").format(
+			approver_roles.named(approver_roles.EMPLOYEE_CHANGE)
+		)
 	if user == (doc.raised_by or doc.owner):
 		return _("You raised this request, so someone else approves it.")
 	if user == emp.user_id:
@@ -830,7 +830,7 @@ def record_consent_for_request(req: "EmployeeProfileChangeRequest"):
 				"consent_version": req.consent_text_version or "1.0",
 				"granted_on": (req.consent_timestamp and getdate(req.consent_timestamp)) or getdate(),
 				"consent_method": "Web Form",
-				"consent_status": "Granted",
+				"consent_status": "Active",
 				"notes": _("Captured at profile change request {0}. Source IP: {1}.").format(
 					req.name, req.consent_ip or _("not captured")
 				),
@@ -1034,7 +1034,10 @@ def _changes_on_form(doc) -> tuple:
 		screen._restore_masked_fields_from_db()
 	changes = []
 	for df in employee_lock.changed_fields(stored, screen):
-		if df.fieldname in KEPT_BY_SYSTEM:
+		# a field closed to this user is empty on their screen, which is no wish to clear it
+		if df.fieldname in KEPT_BY_SYSTEM or not stored.has_permlevel_access_to(
+			df.fieldname, permission_type="write"
+		):
 			continue
 		value = screen.get(df.fieldname)
 		if df.fieldtype in TABLES:
@@ -1066,8 +1069,11 @@ def preview_change(doc: str | dict) -> list[dict]:
 				"needs_reason": request.raised_side == BY_HR,
 				"needs_proof": needs_proof(rows),
 				"needs_letter": why_employee_cannot_decide(_employee(emp.name)) if stand_in else None,
-				"nobody": waits_for == THE_APPROVER
-				and not approvers(emp.name, emp.company, but=(frappe.session.user, emp.user_id)),
+				# the role to give somebody, when nobody can approve this
+				"nobody": approver_roles.named(approver_roles.EMPLOYEE_CHANGE)
+				if waits_for == THE_APPROVER
+				and not approvers(emp.name, emp.company, but=(frappe.session.user, emp.user_id))
+				else None,
 				"changes": [
 					{
 						"label": row["label"],
@@ -1315,7 +1321,8 @@ def get_profile_change_old_values(name: str) -> list[dict]:
 
 	Returns [{fieldname, label, current_display, sensitive, requested}].
 	"""
-	frappe.only_for((*HR_ROLES, APPROVER_ROLE))
+	if not _sees_all(frappe.session.user):
+		raise frappe.PermissionError
 	doc = frappe.get_doc(DOCTYPE, name)
 	doc.check_permission("read")
 	emp = frappe.get_doc("Employee", doc.employee)
@@ -1338,7 +1345,11 @@ def get_profile_change_old_values(name: str) -> list[dict]:
 
 
 def _sees_all(user) -> bool:
-	return user == "Administrator" or bool({*HR_ROLES, APPROVER_ROLE} & set(frappe.get_roles(user)))
+	return (
+		user == "Administrator"
+		or bool(set(HR_ROLES) & set(frappe.get_roles(user)))
+		or approver_roles.was_given(approver_roles.EMPLOYEE_CHANGE, user)
+	)
 
 
 def get_permission_query_conditions(user=None) -> str:
@@ -1396,13 +1407,11 @@ def hand_over_open_requests():
 
 def approvers(employee, company, but=()) -> list:
 	"""Holders of the approver role whose user permissions let them see this employee."""
-	from indian_hrms_compliance.hr.utils import get_users_with_roles
-
 	request = frappe.new_doc(DOCTYPE)
 	request.update({"employee": employee, "company": company})
 	return [
 		user
-		for user in get_users_with_roles(APPROVER_ROLE)
+		for user in approver_roles.holders(approver_roles.EMPLOYEE_CHANGE)
 		if user not in but and frappe.has_permission(DOCTYPE, "read", doc=request, user=user)
 	]
 

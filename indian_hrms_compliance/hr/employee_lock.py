@@ -30,9 +30,9 @@ from frappe import _
 from frappe.query_builder.functions import Coalesce
 from frappe.utils import cint, cstr, flt, get_datetime, getdate, now_datetime
 
+from indian_hrms_compliance.hr import approvers
+
 FLAG = "employee_change_approved"
-# given by hand to the Director and the HR Head: HR Manager is held by too many
-APPROVER_ROLE = "Employee Change Approver"
 
 BANK = ("salary_mode", "bank_name", "bank_ac_no", "ifsc_code", "micr_code", "iban")
 # what makes an account another account: a change of these needs proof
@@ -409,10 +409,8 @@ def report_unapproved_accounts():
 	date the logins that moved past the lock."""
 	from frappe.desk.doctype.notification_log.notification_log import enqueue_create_notification
 
-	from indian_hrms_compliance.hr.utils import get_users_with_roles
-
 	date_moved_logins()
-	users = get_users_with_roles(APPROVER_ROLE)
+	users = approvers.holders(approvers.EMPLOYEE_CHANGE)
 	message = _(
 		"The bank account of {0} was changed without an approved request. Check it before the next pay run."
 	)

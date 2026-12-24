@@ -151,7 +151,8 @@ class TestSeeder(SettingsCase):
 		missing = [
 			df.fieldname
 			for df in frappe.get_meta(HR).fields
-			if df.fieldtype not in ("Section Break", "Column Break", "Tab Break", "HTML", "Button")
+			if df.fieldtype
+			not in ("Section Break", "Column Break", "Tab Break", "HTML", "Button", "Table", "Table MultiSelect")
 			and df.fieldname not in stored
 		]
 		self.assertEqual(missing, [])

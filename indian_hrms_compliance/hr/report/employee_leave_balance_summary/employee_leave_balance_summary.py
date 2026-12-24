@@ -6,8 +6,10 @@ import frappe
 from frappe import _
 
 from indian_hrms_compliance.hr.doctype.leave_application.leave_application import get_leave_details
+from indian_hrms_compliance.hr.employee_access import own_team_only
 
 
+@own_team_only
 def execute(filters=None):
 	leave_types = frappe.db.sql_list("select name from `tabLeave Type` order by name asc")
 

@@ -2,6 +2,7 @@ import click
 import frappe
 
 from indian_hrms_compliance import compat
+from indian_hrms_compliance.hr import approvers, employee_access
 from indian_hrms_compliance.setup import after_install as setup
 from indian_hrms_compliance.setup import seed_hiring_roles, sync_india_compliance_fields
 from indian_hrms_compliance.utils.settings import seed_missing_defaults
@@ -27,6 +28,9 @@ def after_install():
 		seed_missing_defaults()
 		sync_india_compliance_fields()
 		seed_hiring_roles()
+		approvers.seed()
+		employee_access.let_hr_see_private_fields()
+		employee_access.hide_private_fields()
 		compat.hide_half_day_holidays()
 		compat.prune_missing_workspace_links()
 

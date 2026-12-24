@@ -8,7 +8,6 @@ from frappe.utils import add_days, cint, date_diff, flt, getdate, now_datetime, 
 from indian_hrms_compliance.utils.holiday_list import get_holiday_list_for_employee
 
 from indian_hrms_compliance.compat import agg
-from indian_hrms_compliance.overrides.employee_master import resolve_employee_approver
 
 # ---------------------------------------------------------------------------
 # Real-time refresh helpers — used by all PWA-facing mutations.
@@ -129,9 +128,14 @@ def publish_org_attendance_refetch(doc=None, method=None) -> None:
 
 def _broadcast_hr_inbox_refresh() -> None:
 	"""All HR-role users refresh their inbox. Small fan-out — HR teams are small."""
+	from indian_hrms_compliance.hr import approvers
 	from indian_hrms_compliance.hr.utils import get_users_with_roles
 
-	for u in get_users_with_roles("HR Manager", "HR User", "Employee Change Approver"):
+	inboxes = {
+		*get_users_with_roles("HR Manager", "HR User"),
+		*approvers.holders(approvers.EMPLOYEE_CHANGE, approvers.PAY, approvers.EXIT),
+	}
+	for u in sorted(inboxes):
 		_pwa_refetch(list(_INBOX_CACHE_KEYS), user=u)
 
 
@@ -205,6 +209,48 @@ def get_current_user_info() -> dict:
 	user["roles"] = frappe.get_roles(current_user)
 
 	return user
+
+
+# what the app's Profile shows a person about themselves. Pay, bank account and identity
+# numbers are closed on the Employee record (hr/employee_access.py), also to its own person.
+MY_PROFILE_FIELDS = (
+	"name",
+	"employee_name",
+	"employee_number",
+	"gender",
+	"date_of_birth",
+	"date_of_joining",
+	"blood_group",
+	"company",
+	"department",
+	"designation",
+	"branch",
+	"grade",
+	"reports_to",
+	"employment_type",
+	"cell_number",
+	"personal_email",
+	"company_email",
+	"preferred_email",
+	"ctc",
+	"salary_currency",
+	"payroll_cost_center",
+	"pan_number",
+	"provident_fund_account",
+	"salary_mode",
+	"bank_name",
+	"bank_ac_no",
+	"ifsc_code",
+	"micr_code",
+	"iban",
+)
+
+
+@frappe.whitelist()
+def get_my_profile_details() -> dict:
+	"""The active employee's own record, for the app's Profile."""
+	employee = frappe.get_doc("Employee", get_current_employee())
+	return {field: employee.get(field) for field in MY_PROFILE_FIELDS}
 
 
 EMPLOYEE_CONTEXT_FIELDS = [
@@ -404,6 +450,7 @@ def get_hr_settings() -> dict:
 		allow_employee_checkin_from_mobile_app=cint(allow_checkin),
 		allow_geolocation_tracking=cint(allow_geolocation),
 		prevent_self_leave_approval=settings.prevent_self_leave_approval,
+		prevent_self_expense_approval=settings.prevent_self_expense_approval,
 	)
 
 
@@ -656,35 +703,16 @@ def get_filters(
 
 
 @frappe.whitelist()
-def get_shift_request_approvers(employee: str) -> str | list[str]:
-	shift_request_approver, department = frappe.get_cached_value(
-		"Employee",
-		employee,
-		["shift_request_approver", "department"],
-	)
-	# Employee-level approver is now an Employee link; resolve to its User.
-	shift_request_approver = resolve_employee_approver(shift_request_approver)
+def get_shift_request_approvers(employee: str) -> list[dict]:
+	return _approver_choices("Shift Request", employee)
 
-	department_approvers = []
-	if department:
-		department_approvers = get_department_approvers(department, "shift_request_approver")
-		if not shift_request_approver:
-			shift_request_approver = frappe.db.get_value(
-				"Department Approver",
-				{"parent": department, "parentfield": "shift_request_approver", "idx": 1},
-				"approver",
-			)
 
-	shift_request_approver_name = frappe.db.get_value("User", shift_request_approver, "full_name", cache=True)
+def _approver_choices(doctype: str, employee: str) -> list[dict]:
+	"""Who may approve it (hr/request_approvers.py), for whoever may see the employee."""
+	from indian_hrms_compliance.hr.request_approvers import choices
 
-	if shift_request_approver and shift_request_approver not in [
-		approver.name for approver in department_approvers
-	]:
-		department_approvers.insert(
-			0, {"name": shift_request_approver, "full_name": shift_request_approver_name}
-		)
-
-	return department_approvers
+	frappe.has_permission("Employee", doc=employee, throw=True)
+	return choices(doctype, employee)
 
 
 @frappe.whitelist()
@@ -809,69 +837,23 @@ def get_holidays_for_employee(employee: str) -> list[dict]:
 
 @frappe.whitelist()
 def get_leave_approval_details(employee: str) -> dict:
-	leave_approver, department = frappe.get_cached_value(
-		"Employee",
-		employee,
-		["leave_approver", "department"],
-	)
-	# Employee-level approver is now an Employee link; resolve to its User.
-	leave_approver = resolve_employee_approver(leave_approver)
-
-	if not leave_approver and department:
-		leave_approver = frappe.db.get_value(
-			"Department Approver",
-			{"parent": department, "parentfield": "leave_approvers", "idx": 1},
-			"approver",
-		)
-
-	leave_approver_name = frappe.db.get_value("User", leave_approver, "full_name", cache=True)
-	department_approvers = get_department_approvers(department, "leave_approvers")
-
-	if leave_approver and leave_approver not in [approver.name for approver in department_approvers]:
-		department_approvers.append({"name": leave_approver, "full_name": leave_approver_name})
-
+	approvers = _approver_choices("Leave Application", employee)
+	usual = approvers[0] if approvers else frappe._dict()
 	return dict(
-		leave_approver=leave_approver,
-		leave_approver_name=leave_approver_name,
-		department_approvers=department_approvers,
+		leave_approver=usual.name,
+		leave_approver_name=usual.full_name,
+		department_approvers=approvers,
 		is_mandatory=frappe.db.get_single_value(
 			"HR Settings", "leave_approver_mandatory_in_leave_application"
 		),
 	)
 
 
-def get_department_approvers(department: str, parentfield: str) -> list[str]:
-	if not department:
-		return []
-
-	department_details = frappe.db.get_value("Department", department, ["lft", "rgt"], as_dict=True)
-	departments = frappe.get_all(
-		"Department",
-		filters={
-			"lft": ("<=", department_details.lft),
-			"rgt": (">=", department_details.rgt),
-			"disabled": 0,
-		},
-		pluck="name",
-	)
-
-	Approver = frappe.qb.DocType("Department Approver")
-	User = frappe.qb.DocType("User")
-	department_approvers = (
-		frappe.qb.from_(User)
-		.join(Approver)
-		.on(Approver.approver == User.name)
-		.select(User.name.as_("name"), User.full_name.as_("full_name"))
-		.where((Approver.parent.isin(departments)) & (Approver.parentfield == parentfield))
-	).run(as_dict=True)
-
-	return department_approvers
-
-
 @frappe.whitelist()
 def get_leave_types(employee: str, date: str) -> list:
 	from indian_hrms_compliance.hr.doctype.leave_application.leave_application import get_leave_details
 
+	frappe.has_permission("Employee", doc=employee, throw=True)
 	date = date or getdate()
 
 	leave_details = get_leave_details(employee, date)
@@ -986,31 +968,12 @@ def get_expense_claim_types() -> list[dict]:
 
 @frappe.whitelist()
 def get_expense_approval_details(employee: str) -> dict:
-	expense_approver, department = frappe.get_cached_value(
-		"Employee",
-		employee,
-		["expense_approver", "department"],
-	)
-	# Employee-level approver is now an Employee link; resolve to its User.
-	expense_approver = resolve_employee_approver(expense_approver)
-
-	if not expense_approver and department:
-		expense_approver = frappe.db.get_value(
-			"Department Approver",
-			{"parent": department, "parentfield": "expense_approvers", "idx": 1},
-			"approver",
-		)
-
-	expense_approver_name = frappe.db.get_value("User", expense_approver, "full_name", cache=True)
-	department_approvers = get_department_approvers(department, "expense_approvers")
-
-	if expense_approver and expense_approver not in [approver.name for approver in department_approvers]:
-		department_approvers.append({"name": expense_approver, "full_name": expense_approver_name})
-
+	approvers = _approver_choices("Expense Claim", employee)
+	usual = approvers[0] if approvers else frappe._dict()
 	return dict(
-		expense_approver=expense_approver,
-		expense_approver_name=expense_approver_name,
-		department_approvers=department_approvers,
+		expense_approver=usual.name,
+		expense_approver_name=usual.full_name,
+		department_approvers=approvers,
 		is_mandatory=frappe.db.get_single_value("HR Settings", "expense_approver_mandatory_in_expense_claim"),
 	)
 
@@ -2144,6 +2107,8 @@ def bounce_task(goal_name: str, comment: str) -> dict:
 		frappe.throw(_("You can only bounce back your own task."), frappe.PermissionError)
 	if not child.get("accountable_parent"):
 		frappe.throw(_("This task wasn't distributed to you, so there's nothing to bounce."))
+	if child.status not in ("Pending", "In Progress"):
+		frappe.throw(_("This task is {0}, so it cannot be bounced back.").format(_(child.status)))
 
 	parent = frappe.db.get_value(
 		"Goal", child.accountable_parent, ["employee", "employee_name"], as_dict=True
@@ -2379,7 +2344,8 @@ def request_additional_salary(
 	if not requester:
 		frappe.throw(_("You have no active employee record."), frappe.PermissionError)
 
-	if not _is_hr_user(frappe.session.user) and not frappe.db.exists(
+	is_hr = _is_hr_user(frappe.session.user)
+	if not is_hr and not frappe.db.exists(
 		"Employee", {"name": employee, "reports_to": requester, "status": "Active"}
 	):
 		frappe.throw(
@@ -2398,13 +2364,15 @@ def request_additional_salary(
 	else:
 		doc.salary_component = salary_component
 		doc.amount = flt(amount)
+	# a manager has no right on the doctype; that it is their own report is checked above
+	doc.flags.ignore_permissions = not is_hr
 	doc.insert()
 
 	from indian_hrms_compliance.payroll.doctype.additional_salary.additional_salary import (
-		submit_for_approval,
+		send_for_approval,
 	)
 
-	res = submit_for_approval(doc.name)
+	res = send_for_approval(doc)
 	return {"name": doc.name, "approval_status": res.get("approval_status")}
 
 
@@ -2865,7 +2833,7 @@ def get_posh_complaint_detail(name: str) -> dict:
 	user-permission link-field checks, which spuriously deny the legitimate
 	complainant when the ``accused`` Employee is one they hold no User
 	Permission for. The hook IS the authoritative confidentiality rule."""
-	from indian_hrms_compliance.overrides.posh_access import posh_complaint_has_permission
+	from indian_hrms_compliance.overrides.posh_access import posh_complaint_has_permission, sits_on
 
 	doc = frappe.get_doc("POSH Complaint", name)
 	if not posh_complaint_has_permission(doc, frappe.session.user):
@@ -2882,6 +2850,9 @@ def get_posh_complaint_detail(name: str) -> dict:
 		"incident_date": doc.incident_date,
 		"incident_location": doc.incident_location,
 		"incident_description": doc.incident_description,
+		"accused": doc.accused,
+		# the committee's view; masked when it was filed anonymously
+		"complainant": doc.complainant_name_masked if sits_on(doc, frappe.session.user) else None,
 		"steps": _POSH_STEPS,
 	}
 
@@ -3434,6 +3405,19 @@ def _hr_company_scope(user: str) -> list[str] | None:
 	return companies or None
 
 
+def _assert_hr_company(doc) -> None:
+	"""HR limited to some companies decides only in those: the inbox shows only them, and a
+	name typed into the request must not reach further."""
+	scope = _hr_company_scope(frappe.session.user)
+	if scope is None:
+		return
+	company = doc.get("company") or frappe.db.get_value(
+		"Employee", doc.get("employee") or doc.get("raised_by"), "company"
+	)
+	if company not in scope:
+		frappe.throw(_("You do not look after {0}.").format(company), frappe.PermissionError)
+
+
 def _approver_employees_for_user(user: str) -> list[str]:
 	"""Active Employee names linked to ``user`` (a user may map to several)."""
 	return frappe.get_all(
@@ -3540,8 +3524,9 @@ def _pending_advance_approvals(user: str) -> list[dict]:
 	"""Employee Advances awaiting approval. HR sees advances routed to the HR pool
 	(company-scoped); a named approver — the requester's manager, when the
 	requester is HR — sees theirs."""
-	is_hr = _is_hr_user(user)
-	scope = _hr_company_scope(user) if is_hr else None
+	from indian_hrms_compliance.hr import pay_approval
+
+	scope = _hr_company_scope(user)
 	rows = frappe.get_all(
 		"Employee Advance",
 		filters={"approval_status": "Pending Approval", "docstatus": 0},
@@ -3554,15 +3539,16 @@ def _pending_advance_approvals(user: str) -> list[dict]:
 			"posting_date",
 			"approver",
 			"company",
+			"owner",
+			"sent_by",
 		],
 		order_by="posting_date desc",
 	)
 	out = []
 	for r in rows:
-		if r.approver:
-			if r.approver != user:
-				continue
-		elif not is_hr or (scope is not None and r.company not in scope):
+		if pay_approval.why_not(r, user):
+			continue
+		if not r.approver and scope is not None and r.company not in scope:
 			continue
 		out.append(
 			{
@@ -3811,10 +3797,12 @@ def _pending_task_approvals(user: str) -> list[dict]:
 
 def _pending_resignation_approvals(user: str) -> list[dict]:
 	"""Exit Requests awaiting their one approval. A reporting manager sees their
-	direct reports'; HR sees every one in its companies, so it can decide when the
-	manager does not. Nobody sees their own."""
+	direct reports'; an exit approver of HR Settings sees every one in their companies, so
+	it can be decided when the manager does not. Nobody sees their own."""
+	from indian_hrms_compliance.hr import approvers
+
 	filters: dict = {"status": "Pending Approval"}
-	if _is_hr_user(user):
+	if approvers.holds(approvers.EXIT, user):
 		scope = _hr_company_scope(user)
 		if scope is not None:
 			filters["company"] = ("in", scope or ["__none__"])
@@ -3987,6 +3975,8 @@ def _pending_grievance_approvals(user: str) -> list[dict]:
 	"""Open Employee Grievances awaiting HR triage. Approve = mark Investigated
 	(intermediate acknowledgement — the full Resolved transition needs more
 	fields and is done on the Grievance form). Reject = mark Invalid."""
+	from indian_hrms_compliance.hr.request_approvers import is_about
+
 	if not _is_hr_user(user):
 		return []
 	filters: dict = {"status": "Open"}
@@ -4004,11 +3994,13 @@ def _pending_grievance_approvals(user: str) -> list[dict]:
 	rows = frappe.get_all(
 		"Employee Grievance",
 		filters=filters,
-		fields=["name", "raised_by", "employee_name", "subject", "date"],
+		fields=["name", "raised_by", "employee_responsible", "employee_name", "subject", "date"],
 		order_by="date desc",
 	)
 	out = []
 	for r in rows:
+		if is_about(r, user):
+			continue
 		out.append(
 			{
 				"doctype": "Employee Grievance",
@@ -4029,8 +4021,9 @@ def _pending_additional_salary_approvals(user: str) -> list[dict]:
 	"""Additional Salary grants awaiting approval. The HR pool sees grants with no
 	named approver (scoped to their company); a named approver — the beneficiary's
 	reporting manager, when the beneficiary is HR — sees theirs."""
-	is_hr = _is_hr_user(user)
-	scope = _hr_company_scope(user) if is_hr else None
+	from indian_hrms_compliance.hr import pay_approval
+
+	scope = _hr_company_scope(user)
 	rows = frappe.get_all(
 		"Additional Salary",
 		filters={"approval_status": "Pending Approval", "docstatus": 0},
@@ -4045,18 +4038,17 @@ def _pending_additional_salary_approvals(user: str) -> list[dict]:
 			"payroll_date",
 			"approver",
 			"company",
+			"owner",
+			"sent_by",
 		],
 		order_by="modified desc",
 	)
 	out = []
 	for r in rows:
-		if r.approver:
-			if r.approver != user:
-				continue
-		else:
-			# HR pool — must be HR and (when scoped) in the HR user's company.
-			if not is_hr or (scope is not None and r.company not in scope):
-				continue
+		if pay_approval.why_not(r, user):
+			continue
+		if not r.approver and scope is not None and r.company not in scope:
+			continue
 
 		if flt(r.grace_days) > 0 and not r.salary_component:
 			detail = _("{0} grace day(s)").format(flt(r.grace_days))
@@ -4123,6 +4115,7 @@ def hr_withdraw_resignation(name: str, comment: str) -> dict:
 	the comment."""
 	_assert_hr_role("exit request")
 	doc = frappe.get_doc("Exit Request", name)
+	_assert_hr_company(doc)
 	if doc.status != "Approved":
 		frappe.throw(_("Only approved exits can be called off by HR (currently {0}).").format(_(doc.status)))
 	doc.withdraw(comment)
@@ -4152,6 +4145,8 @@ def get_pending_approvals() -> list[dict]:
 				title=f"Pending approvals provider failed: {provider.__name__}",
 				message=frappe.get_traceback(),
 			)
+	mine = set(_approver_employees_for_user(user))
+	items = [i for i in items if not (i.get("employee") in mine and _never_ones_own(i["doctype"]))]
 	# Newest first. Prefer the full timestamp where a provider supplies one so
 	# same-day items don't tie arbitrarily ("_ts" starts with the date, so it
 	# compares correctly against date-only values).
@@ -4176,20 +4171,47 @@ def _assert_leave_approver(doc):
 	user = frappe.session.user
 	if doc.leave_approver != user:
 		frappe.throw(_("You are not the approver for this leave application."), frappe.PermissionError)
-	if doc.employee in _approver_employees_for_user(user) and frappe.db.get_single_value(
-		"HR Settings", "prevent_self_leave_approval"
-	):
-		frappe.throw(_("You cannot approve your own leave application."), frappe.PermissionError)
+	_forbid_own_request(doc)
 
 
 def _assert_expense_approver(doc):
 	if doc.expense_approver != frappe.session.user:
 		frappe.throw(_("You are not the approver for this expense claim."), frappe.PermissionError)
+	_forbid_own_request(doc)
 
 
 def _assert_shift_approver(doc):
 	if doc.approver != frappe.session.user:
 		frappe.throw(_("You are not the approver for this shift request."), frappe.PermissionError)
+	_forbid_own_request(doc)
+
+
+def _never_ones_own(doctype) -> bool:
+	"""Requests that wait for somebody other than the person they are about. A profile change
+	HR asked for, a clearance or an onboarding task can wait for the person."""
+	from indian_hrms_compliance.hr.request_approvers import self_approval_barred
+
+	return doctype in (
+		"Leave Application",
+		"Expense Claim",
+		"Shift Request",
+		"Attendance Request",
+		"Employee Advance",
+		"Additional Salary",
+		"Exit Request",
+		"Employee Grievance",
+	) and self_approval_barred(doctype)
+
+
+def _forbid_own_request(doc):
+	"""Nobody decides about themselves. Leave and claims keep their switch in HR Settings."""
+	from indian_hrms_compliance.hr.request_approvers import is_about, self_approval_barred
+
+	if is_about(doc) and self_approval_barred(doc.doctype):
+		frappe.throw(
+			_("This is your own request, or it is about you, so someone else decides it."),
+			frappe.PermissionError,
+		)
 
 
 def _assert_reports_to_approver(doc, label: str):
@@ -4204,7 +4226,9 @@ def _assert_attendance_approver(doc):
 	OR by HR. HR handled these before there was any approval flow (they were the
 	ones submitting/deleting requests), so they must keep that authority —
 	especially on Desk, where HR, not the manager, does the work."""
+	_forbid_own_request(doc)
 	if _is_hr_user(frappe.session.user):
+		_assert_hr_company(doc)
 		return
 	if doc.employee not in _resignation_reports_to_user(frappe.session.user):
 		frappe.throw(
@@ -4284,6 +4308,8 @@ def _assert_hr_role(label: str):
 def _validate_approver(doc) -> None:
 	"""Authorization gate: raises PermissionError unless the current user is the
 	legitimate approver for ``doc``. Called by both approve and reject."""
+	from indian_hrms_compliance.hr import pay_approval
+
 	dt = doc.doctype
 	if dt == "Leave Application":
 		_assert_leave_approver(doc)
@@ -4291,14 +4317,14 @@ def _validate_approver(doc) -> None:
 		_assert_expense_approver(doc)
 	elif dt == "Shift Request":
 		_assert_shift_approver(doc)
-	elif dt == "Employee Advance":
-		_assert_additional_salary_approver(doc)
+	elif dt in ("Employee Advance", "Additional Salary"):
+		pay_approval.check(doc)
 	elif dt == "Attendance Request":
 		_assert_attendance_approver(doc)
 	elif dt == "Exit Request":
-		# One approval: the reporting manager, or HR as the backstop.
-		if not _is_hr_user(frappe.session.user):
-			_assert_reports_to_approver(doc, "exit request")
+		# One approval: the reporting manager, or an exit approver of HR Settings.
+		if doc.employee not in _resignation_reports_to_user(frappe.session.user):
+			doc.check_may_decide()
 	elif dt == "Goal":
 		_assert_task_approver(doc)
 	elif dt == "Employee Profile Change Request":
@@ -4309,29 +4335,13 @@ def _validate_approver(doc) -> None:
 		assert_may_decide(doc)
 	elif dt == "Employee Onboarding Application":
 		_assert_hr_role("onboarding application")
+		_assert_hr_company(doc)
 	elif dt == "Employee Grievance":
 		_assert_hr_role("grievance")
-	elif dt == "Additional Salary":
-		_assert_additional_salary_approver(doc)
+		_assert_hr_company(doc)
+		_forbid_own_request(doc)
 	else:
 		frappe.throw(_("Unsupported approval document type: {0}").format(dt))
-
-
-def _assert_additional_salary_approver(doc) -> None:
-	"""Only the resolved approver may decide a grant: the named approver (the
-	beneficiary's manager, when the beneficiary is HR) or, when unset, any HR
-	user. System Manager always allowed."""
-	user = frappe.session.user
-	roles = set(frappe.get_roles(user))
-	if "System Manager" in roles:
-		return
-	if doc.get("approver"):
-		if user != doc.approver:
-			frappe.throw(
-				_("Only {0} can decide this grant.").format(doc.approver), frappe.PermissionError
-			)
-	elif not (roles & {"HR Manager", "HR User"}):
-		frappe.throw(_("Only HR can decide this grant."), frappe.PermissionError)
 
 
 def _add_comment_if_any(doc, comment: str | None) -> None:
@@ -4405,7 +4415,10 @@ def _attendance_employee_universe(scope_dict: dict, company: str | None) -> list
 		emp_filters["attendance_not_tracked"] = 0  # directors are not on the roll-call (SOP HR-03)
 	if scope_dict["scope"] == "team":
 		emp_filters["name"] = ("in", list(scope_dict["employees"]) or [""])
-	if company:
+	mine = _hr_company_scope(frappe.session.user) if scope_dict["scope"] == "all" else None
+	if mine is not None:
+		emp_filters["company"] = ("in", [c for c in mine if not company or c == company] or [""])
+	elif company:
 		emp_filters["company"] = company
 	return frappe.get_all(
 		"Employee",
@@ -4978,6 +4991,7 @@ def approve_request(doctype: str, name: str, comment: str | None = None) -> dict
 		doc.approval_status = "Approved"
 		doc.approved_by = frappe.session.user
 		doc.approved_on = now_datetime()
+		doc.flags.approval_action = True
 		doc.save(ignore_permissions=True)
 		if doc.docstatus == 0:
 			doc.submit()
@@ -5160,6 +5174,7 @@ def reject_request(doctype: str, name: str, comment: str | None = None) -> dict:
 		doc.approved_by = frappe.session.user
 		doc.approved_on = now_datetime()
 		doc.rejection_reason = strip_html(comment).strip()
+		doc.flags.approval_action = True
 		doc.save(ignore_permissions=True)
 	elif doctype == "Goal":
 		# Bounce the completion back to the employee to redo.

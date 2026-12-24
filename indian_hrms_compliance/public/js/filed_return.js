@@ -2,7 +2,7 @@
 // For license information, please see license.txt
 
 // The statutory returns once filed (server rules: overrides/filed_returns.py): the form is
-// closed, and the HR Manager can reopen a return marked as filed by mistake.
+// closed, and a role chosen in HR Settings > Approvals can reopen a return marked as filed by mistake.
 // Loaded for each return via doctype_js; the handlers are registered once.
 
 frappe.provide("indian_hrms_compliance");
@@ -24,7 +24,7 @@ if (!indian_hrms_compliance.filed_return) {
 			frm.set_intro(__("Filed on {0}. A filed return is not changed.", [
 				frappe.datetime.str_to_user(frm.doc.filed_on) || "—",
 			]), "blue");
-			if (!frappe.user.has_role("HR Manager")) return;
+			if (!frm.doc.__onload?.may_reopen) return;
 			frm.add_custom_button(
 				__("Reopen"),
 				() =>

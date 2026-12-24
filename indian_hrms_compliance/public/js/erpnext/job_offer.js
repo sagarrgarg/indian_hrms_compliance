@@ -56,8 +56,7 @@ function band_actions(frm) {
 		"orange",
 		true,
 	);
-	const may = hr ? frappe.user.has_role("Hiring Approver") : frappe.user.has_role("HR Manager");
-	if (may && !frm.is_dirty()) {
+	if (frm.doc.__onload?.may_approve_band && !frm.is_dirty()) {
 		frm.add_custom_button(__("Approve Above Band"), () =>
 			frappe
 				.call({ method: `${OFFER_FLOW}.approve_above_band`, args: { job_offer: frm.doc.name }, freeze: true })

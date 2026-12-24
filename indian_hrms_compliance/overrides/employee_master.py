@@ -670,6 +670,13 @@ def _next_free_biometric_id():
 
 
 @frappe.whitelist()
+def get_form_settings() -> dict:
+	"""The two choices of HR Settings the Employee form follows. HR does not open HR Settings."""
+	frappe.has_permission("Employee", "read", throw=True)
+	return {field: _hr_setting(field) for field in ("emp_created_by", "biometric_id_mode")}
+
+
+@frappe.whitelist()
 def generate_biometric_id():
 	"""Return the next free biometric ID for the Generate button.
 
@@ -961,6 +968,7 @@ def get_employee_readiness(employee: str) -> dict:
 	only when every *critical* item is done. Drives the Employee form tab, the
 	onboarding panel, and the cockpit's readiness aggregate.
 	"""
+	frappe.has_permission("Employee", doc=employee, throw=True)
 	emp = frappe.db.get_value(
 		"Employee",
 		employee,
@@ -1099,7 +1107,6 @@ def get_employee_readiness(employee: str) -> dict:
 	}
 
 
-@frappe.whitelist()
 def get_employee_readiness_summary(company: str | None = None) -> dict:
 	"""Company-wide readiness aggregate (set-based, no per-employee loop).
 	Returns how many Active employees are fully ready vs incomplete, and the

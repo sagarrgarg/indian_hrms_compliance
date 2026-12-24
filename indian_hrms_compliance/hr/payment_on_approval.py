@@ -81,6 +81,6 @@ def build_payment(doc):
 			from indian_hrms_compliance.hr.doctype.employee_advance.employee_advance import make_bank_entry
 		return frappe.get_doc(make_bank_entry(doc.doctype, doc.name))
 
-	from indian_hrms_compliance.overrides.employee_payment_entry import get_payment_entry_for_employee
+	from indian_hrms_compliance.overrides.employee_payment_entry import payment_entry_for
 
-	return get_payment_entry_for_employee(doc.doctype, doc.name)
+	return payment_entry_for(doc.doctype, doc.name)

@@ -29,6 +29,49 @@ $.extend(indian_hrms_compliance, {
 		});
 	},
 
+	sync_salary_component_accounts: () =>
+		frappe.call({
+			method: "indian_hrms_compliance.payroll.salary_component_accounts.sync_salary_component_accounts",
+			freeze: true,
+			freeze_message: __("Creating & filling Salary Component Accounts…"),
+			callback: ({ message: m }) => {
+				if (!m) return;
+				frappe.msgprint({
+					title: __("Salary Component Accounts Synced"),
+					indicator: m.account_empty_remaining ? "orange" : "green",
+					message: __(
+						"Total rows: {0}<br>Accounts filled this run: {1}<br>Still empty: {2}",
+						[m.rows_total, m.accounts_filled, m.account_empty_remaining],
+					),
+				});
+			},
+		}),
+
+	set_up_this_years_leave: () =>
+		frappe.confirm(
+			__(
+				"Create the Leave Period for the current Fiscal Year (Apr–Mar), set it as every company's default, and grant each company's default Leave Policy to all active employees? Safe and idempotent.",
+			),
+			() =>
+				frappe.call({
+					method: "indian_hrms_compliance.hr.leave_period_setup.setup_current_year_leave",
+					args: { grant: 1 },
+					freeze: true,
+					freeze_message: __("Setting up leave period & allocations…"),
+					callback: ({ message: m }) => {
+						if (!m) return;
+						frappe.msgprint({
+							title: __("Leave Set Up"),
+							indicator: m.failed ? "orange" : "green",
+							message: __(
+								"Fiscal Year: {0}<br>Leave Period: {1}<br>Granted: {2} · Skipped: {3} · Failed: {4}",
+								[m.fiscal_year, m.leave_period, m.granted || 0, m.skipped || 0, m.failed || 0],
+							),
+						});
+					},
+				}),
+		),
+
 	set_payroll_frequency_to_null: (frm) => {
 		if (cint(frm.doc.salary_slip_based_on_timesheet)) {
 			frm.set_value("payroll_frequency", "");

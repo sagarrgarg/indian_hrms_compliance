@@ -687,7 +687,7 @@ class EmployeeOnboardingApplication(Document):
 			)
 			if existing_emp and existing_emp != self.linked_employee:
 				frappe.throw(
-					_("PAN {0} is already used by Employee {1}. If this is a re-hire, please uninstall the old record or use a different PAN.").format(
+					_("PAN {0} is already used by Employee {1}. For a re-hire, close the old record first (Exit Request).").format(
 						self.pan_number, existing_emp
 					)
 				)
@@ -1895,7 +1895,7 @@ def _record_dpdp_consent(app, employee: str):
 	try:
 		if frappe.db.exists(
 			"Data Consent",
-			{"employee": employee, "purpose": "STATUTORY_PAYROLL", "consent_status": "Granted"},
+			{"employee": employee, "purpose": "STATUTORY_PAYROLL", "consent_status": "Active"},
 		):
 			return
 		consent = frappe.get_doc(
@@ -1906,7 +1906,7 @@ def _record_dpdp_consent(app, employee: str):
 				"consent_version": app.consent_text_version or "1.0",
 				"granted_on": (app.consent_timestamp and getdate(app.consent_timestamp)) or getdate(),
 				"consent_method": "Web Form",
-				"consent_status": "Granted",
+				"consent_status": "Active",
 				"notes": _("Captured at onboarding intake {0}. Source IP: {1}. Submitted at {2}.").format(
 					app.name, app.consent_ip or _("not captured"), app.consent_timestamp or app.submitted_on or "?"
 				),

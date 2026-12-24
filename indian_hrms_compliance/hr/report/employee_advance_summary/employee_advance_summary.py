@@ -2,12 +2,17 @@
 # For license information, please see license.txt
 
 
+from functools import partial
+
 from pypika import Order
 
 import frappe
 from frappe import _, msgprint
 
+from indian_hrms_compliance.hr.employee_access import own_team_only
 
+
+@partial(own_team_only, doctype="Employee Advance")
 def execute(filters=None):
 	if not filters:
 		filters = {}

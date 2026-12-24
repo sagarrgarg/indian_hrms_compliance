@@ -100,6 +100,17 @@ def route_grievance_todos(doc, method=None):
 
 
 def _resolve_workflow_recipients(doc, state):
+	"""Never the person the grievance is about. When that was the manager to look into it, HR does."""
+	from indian_hrms_compliance.hr.request_approvers import is_about
+
+	recipients = _usual_recipients(doc, state)
+	left = {user for user in recipients if not is_about(doc, user)}
+	if recipients and not left and state != "HR Review":
+		left = {user for user in _usual_recipients(doc, "HR Review") if not is_about(doc, user)}
+	return left
+
+
+def _usual_recipients(doc, state):
 	recipients = set()
 	if state == "Manager Review":
 		reports_to = frappe.db.get_value("Employee", doc.raised_by, "reports_to")
@@ -122,6 +133,15 @@ def _resolve_workflow_recipients(doc, state):
 				if u:
 					recipients.add(u)
 	return recipients
+
+
+def let_reviewer_open(grievance, user):
+	"""A grievance is open to its raiser and HR (hr/employee_access.py), and to the manager it is
+	sent to for review."""
+	if not frappe.has_permission("Employee Grievance", "write", doc=grievance, user=user):
+		frappe.share.add_docshare(
+			"Employee Grievance", grievance, user, write=1, flags={"ignore_share_permission": True}
+		)
 
 
 def _upsert_grievance_todo(doc, user, state):
@@ -160,6 +180,7 @@ def _upsert_grievance_todo(doc, user, state):
 				"priority": "High" if doc.severity in ("High", "Critical") else "Medium",
 			}
 		).insert(ignore_permissions=True)
+		let_reviewer_open(doc.name, user)
 	except Exception:
 		frappe.log_error(
 			title=f"Grievance ToDo failed: {doc.name}/{user}",

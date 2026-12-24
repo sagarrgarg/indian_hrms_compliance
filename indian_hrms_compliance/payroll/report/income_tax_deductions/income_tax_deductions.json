@@ -9,7 +9,7 @@
  "idx": 0,
  "is_standard": "Yes",
  "letterhead": null,
- "modified": "2023-11-16 20:58:59.156949",
+ "modified": "2026-12-24 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "Income Tax Deductions",
@@ -24,12 +24,6 @@
   },
   {
    "role": "HR Manager"
-  },
-  {
-   "role": "Employee"
-  },
-  {
-   "role": "Employee Self Service"
   }
  ]
 }

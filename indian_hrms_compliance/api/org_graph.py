@@ -22,6 +22,12 @@ def get_org_graph(company: str | None = None) -> dict:
 		if user != "Administrator":
 			company = frappe.db.get_value("Employee", {"user_id": user, "status": "Active"}, "company")
 
+	from indian_hrms_compliance.api import _hr_company_scope
+
+	mine = _hr_company_scope(frappe.session.user)
+	if mine is not None and company not in mine:
+		company = mine[0]
+
 	emp_filters = {"status": "Active"}
 	if company:
 		emp_filters["company"] = company

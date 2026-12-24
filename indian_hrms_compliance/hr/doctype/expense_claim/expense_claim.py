@@ -28,6 +28,7 @@ except ImportError:  # older ERPNext: get_bank_cash_account is the plain lookup
 
 import indian_hrms_compliance
 from indian_hrms_compliance.compat import agg
+from indian_hrms_compliance.hr.request_approvers import check_choice
 from indian_hrms_compliance.hr.utils import set_employee_name, share_doc_with_approver, validate_active_employee
 from indian_hrms_compliance.mixins.pwa_notifications import PWANotificationsMixin
 
@@ -60,6 +61,7 @@ class ExpenseClaim(AccountsController, PWANotificationsMixin):
 	def validate(self):
 		validate_active_employee(self.employee)
 		set_employee_name(self)
+		check_choice(self)
 		self.validate_sanctioned_amount()
 		self.calculate_total_amount()
 		self.validate_advances()
@@ -585,6 +587,7 @@ def get_expense_claim_account(expense_claim_type, company):
 
 @frappe.whitelist()
 def get_advances(employee: str, advance_id: str | None = None):
+	frappe.has_permission("Employee", doc=employee, throw=True)
 	advance = frappe.qb.DocType("Employee Advance")
 
 	query = frappe.qb.from_(advance).select(

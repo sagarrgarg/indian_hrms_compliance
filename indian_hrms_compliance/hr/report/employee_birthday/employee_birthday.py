@@ -10,7 +10,10 @@ from frappe.utils import getdate
 
 from erpnext.accounts.utils import build_qb_match_conditions
 
+from indian_hrms_compliance.hr.employee_access import own_team_only
 
+
+@own_team_only
 def execute(filters=None):
 	# Company is optional (blank: every company the user may see); month defaults
 	# to the current one. A cleared filter used to raise KeyError.

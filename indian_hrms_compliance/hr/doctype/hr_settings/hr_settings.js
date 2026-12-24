@@ -1,6 +1,15 @@
 // Copyright (c) 2016, Frappe Technologies Pvt. Ltd. and contributors
 // For license information, please see license.txt
 
+const NOT_APPROVERS = [
+	"Administrator",
+	"All",
+	"Desk User",
+	"Employee",
+	"Employee Self Service",
+	"Guest",
+];
+
 frappe.ui.form.on("HR Settings", {
 	refresh: function (frm) {
 		frm.set_query("sender", () => {
@@ -18,59 +27,27 @@ frappe.ui.form.on("HR Settings", {
 			};
 		});
 
+		// a role everybody holds cannot approve (hr/approvers.py)
+		frm.meta.fields
+			.filter((df) => df.options === "HR Approver Role")
+			.forEach((df) =>
+				frm.set_query(df.fieldname, () => ({
+					filters: {
+						disabled: 0,
+						name: ["not in", NOT_APPROVERS],
+					},
+				})),
+			);
+
+		// also on the lists of Salary Component and Leave Period, where HR finds them
 		frm.add_custom_button(
 			__("Sync Salary Component Accounts"),
-			function () {
-				frappe.call({
-					method: "indian_hrms_compliance.payroll.salary_component_accounts.sync_salary_component_accounts",
-					freeze: true,
-					freeze_message: __("Creating & filling Salary Component Accounts…"),
-					callback: function (r) {
-						if (!r.message) return;
-						const m = r.message;
-						frappe.msgprint({
-							title: __("Salary Component Accounts Synced"),
-							indicator: m.account_empty_remaining ? "orange" : "green",
-							message: __(
-								"Total rows: {0}<br>Accounts filled this run: {1}<br>Still empty: {2}",
-								[m.rows_total, m.accounts_filled, m.account_empty_remaining],
-							),
-						});
-					},
-				});
-			},
+			indian_hrms_compliance.sync_salary_component_accounts,
 			__("Actions"),
 		);
-
 		frm.add_custom_button(
 			__("Set Up This Year's Leave"),
-			function () {
-				frappe.confirm(
-					__(
-						"Create the Leave Period for the current Fiscal Year (Apr–Mar), set it as every company's default, and grant each company's default Leave Policy to all active employees? Safe and idempotent.",
-					),
-					function () {
-						frappe.call({
-							method: "indian_hrms_compliance.hr.leave_period_setup.setup_current_year_leave",
-							args: { grant: 1 },
-							freeze: true,
-							freeze_message: __("Setting up leave period & allocations…"),
-							callback: function (r) {
-								if (!r.message) return;
-								const m = r.message;
-								frappe.msgprint({
-									title: __("Leave Set Up"),
-									indicator: (m.failed || 0) ? "orange" : "green",
-									message: __(
-										"Fiscal Year: {0}<br>Leave Period: {1}<br>Granted: {2} · Skipped: {3} · Failed: {4}",
-										[m.fiscal_year, m.leave_period, m.granted || 0, m.skipped || 0, m.failed || 0],
-									),
-								});
-							},
-						});
-					},
-				);
-			},
+			indian_hrms_compliance.set_up_this_years_leave,
 			__("Actions"),
 		);
 	},

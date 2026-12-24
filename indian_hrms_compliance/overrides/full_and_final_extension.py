@@ -702,7 +702,7 @@ def _reference_state(ref_type, name, company, on_date=None):
 	has nothing left to settle (already paid, by a payment or on a submitted slip).
 	A loan is worth what closes it on ``on_date``."""
 	from indian_hrms_compliance.hr.doctype.full_and_final_statement.full_and_final_statement import (
-		get_account_and_amount,
+		account_and_amount,
 	)
 
 	fields = ["docstatus"]
@@ -726,7 +726,7 @@ def _reference_state(ref_type, name, company, on_date=None):
 		elif found.docstatus == 1 and found.status == "Paid":
 			return None
 
-	account, amount = get_account_and_amount(ref_type, name, company, on_date) or (None, 0)
+	account, amount = account_and_amount(ref_type, name, company, on_date) or (None, 0)
 	on_slips, recovering = _on_draft_slips(name) if ref_type == "Employee Advance" else (0, [])
 	amount = flt(amount) - on_slips
 	if amount <= 0:

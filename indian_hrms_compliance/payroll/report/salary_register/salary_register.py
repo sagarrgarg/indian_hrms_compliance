@@ -645,7 +645,16 @@ def _parse_filters(filters):
 	return frappe._dict(filters or {})
 
 
+def _check_may_see_pay():
+	"""The register and the summary carry everybody's pay: for whoever may run the report."""
+	if not frappe.has_permission("Salary Slip", "report") or not frappe.get_doc(
+		"Report", "Salary Register"
+	).is_permitted():
+		frappe.throw(_("You are not allowed to see the salary register."), frappe.PermissionError)
+
+
 def _wages_register_context(filters):
+	_check_may_see_pay()
 	filters = _parse_filters(filters)
 
 	company = filters.get("company")
@@ -911,6 +920,7 @@ def get_payroll_summary_html(filters=None):
 
 
 def _payroll_summary_context(filters):
+	_check_may_see_pay()
 	filters = _parse_filters(filters)
 
 	company = filters.get("company")

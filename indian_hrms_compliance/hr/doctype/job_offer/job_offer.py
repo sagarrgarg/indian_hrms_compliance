@@ -31,6 +31,7 @@ class JobOffer(Document):
 		employee = frappe.db.get_value("Employee", {"job_offer": self.name}, "name") or ""
 		self.set_onload("employee", employee)
 		self.set_onload("candidate_link", offer_flow.link_of(self))
+		self.set_onload("may_approve_band", offer_flow.may_approve_band(self))
 
 	def validate(self):
 		self.set_status()

@@ -61,16 +61,10 @@ frappe.ui.form.on("Employee Advance", {
 
 		// Approver-side actions on the Desk form (same endpoints the PWA Advance
 		// inbox uses). Without these, a "Pending Approval" advance could only be
-		// decided from the PWA. Only the resolved approver / HR / System Manager.
+		// decided from the PWA.
 		if (frm.doc.docstatus === 0 && frm.doc.approval_status === "Pending Approval") {
-			const roles = frappe.user_roles || [];
-			const can_decide =
-				roles.includes("System Manager") ||
-				roles.includes("HR Manager") ||
-				roles.includes("HR User") ||
-				frm.doc.approver === frappe.session.user;
-
-			if (can_decide) {
+			// never the one who raised it, nor the one it is for (hr/pay_approval.py)
+			if (frm.doc.__onload?.may_decide) {
 				const decide = (method, args) =>
 					frappe.call({
 						method: `indian_hrms_compliance.api.${method}`,

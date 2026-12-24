@@ -378,6 +378,7 @@ def get_ctc_preview(salary_structure, base=0, uan_number=0, variable=0):
 	"""CTC preview for a *saved* structure referenced by name — so the same
 	ladder can be shown from a Salary Structure Assignment or the bulk-assign
 	tool (where the structure is chosen by link, not edited inline)."""
+	frappe.has_permission("Salary Structure", doc=salary_structure, throw=True)
 	doc = frappe.get_cached_doc("Salary Structure", salary_structure)
 	return doc.preview_ctc(base=base, uan_number=uan_number, variable=variable)
 
@@ -531,6 +532,30 @@ def get_existing_assignments(employees, salary_structure, from_date):
 
 @frappe.whitelist()
 def make_salary_slip(
+	source_name,
+	target_doc=None,
+	employee=None,
+	posting_date=None,
+	as_print=False,
+	print_format=None,
+	for_preview=0,
+	lwp_days_corrected=None,
+):
+	"""For the browser: only for whoever may open the structure and make payslips."""
+	frappe.has_permission("Salary Slip", "create", throw=True)
+	return build_salary_slip(
+		source_name,
+		target_doc,
+		employee,
+		posting_date,
+		as_print,
+		print_format,
+		for_preview,
+		lwp_days_corrected=lwp_days_corrected,
+	)
+
+
+def build_salary_slip(
 	source_name,
 	target_doc=None,
 	employee=None,

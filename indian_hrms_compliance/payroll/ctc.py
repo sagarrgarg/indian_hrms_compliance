@@ -38,7 +38,7 @@ def get_ctc_breakup(assignment) -> frappe._dict:
 	component, abbr, per_cycle, annual and note; totals are per cycle and annual."""
 	from indian_hrms_compliance.payroll.doctype.salary_structure_assignment.salary_structure_assignment import (
 		PERIODS_PER_YEAR,
-		preview_salary,
+		salary_preview,
 	)
 
 	doc = (
@@ -48,7 +48,7 @@ def get_ctc_breakup(assignment) -> frappe._dict:
 	)
 	frequency = frappe.get_cached_value("Salary Structure", doc.salary_structure, "payroll_frequency")
 	periods = PERIODS_PER_YEAR.get(frequency, 12)
-	preview = preview_salary(
+	preview = salary_preview(
 		doc.salary_structure,
 		base=doc.base,
 		variable=doc.variable,

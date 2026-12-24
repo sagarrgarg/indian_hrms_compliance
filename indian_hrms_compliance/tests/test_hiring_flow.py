@@ -203,11 +203,10 @@ class TestHiringFlow(HiringFixtures):
 		self.assertRaises(frappe.PermissionError, decide, raised.name, "approve")
 
 	def test_one_person_with_both_roles_takes_both_steps(self):
-		frappe.set_user("Administrator")
 		frappe.get_doc("User", HR_HEAD).add_roles("Hiring Approver")
 		try:
+			doc = self.raised()
 			frappe.set_user(HR_HEAD)
-			doc = self.requisition(reports_to=self.sub, designation=self.op)
 			decide(doc.name, "approve")
 			doc.reload()
 			self.assertEqual(doc.status, "Waiting for MD")
@@ -218,6 +217,26 @@ class TestHiringFlow(HiringFixtures):
 				(doc.status, doc.hr_approver, doc.md_approver), ("Open & Approved", HR_HEAD, HR_HEAD)
 			)
 			self.assertTrue(doc.job_opening)
+		finally:
+			frappe.set_user("Administrator")
+			frappe.get_doc("User", HR_HEAD).remove_roles("Hiring Approver")
+
+	def test_both_steps_on_what_one_raised_take_a_second_person(self):
+		frappe.get_doc("User", HR_HEAD).add_roles("Hiring Approver")
+		try:
+			frappe.set_user(HR_HEAD)
+			doc = self.requisition(reports_to=self.sub, designation=self.op)
+			decide(doc.name, "approve")
+			doc.reload()
+			self.assertNotIn("approve", allowed_actions(doc))
+			with self.assertRaisesRegex(frappe.PermissionError, "another person gives the final approval"):
+				decide(doc.name, "approve")
+			# they may still send it back or reject it
+			self.assertIn("reject", allowed_actions(doc))
+			frappe.set_user(MD)
+			decide(doc.name, "approve")
+			doc.reload()
+			self.assertEqual((doc.status, doc.md_approver), ("Open & Approved", MD))
 		finally:
 			frappe.set_user("Administrator")
 			frappe.get_doc("User", HR_HEAD).remove_roles("Hiring Approver")

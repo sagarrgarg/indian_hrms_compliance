@@ -32,9 +32,13 @@ def get_events(
 	leaves = get_leaves(month_start, month_end, employee_filters)
 	shifts = get_shifts(month_start, month_end, employee_filters, shift_filters)
 
+	# leaves and shifts are read past permissions: only of the employees this user may see
+	seen = set(frappe.get_list("Employee", filters=employee_filters, pluck="name", limit=0))
 	events = {}
 	for event in [holidays, leaves, shifts]:
 		for key, value in event.items():
+			if key not in seen:
+				continue
 			if key in events:
 				events[key].extend(value)
 			else:

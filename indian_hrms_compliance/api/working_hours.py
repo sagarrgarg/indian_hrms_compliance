@@ -15,7 +15,10 @@ from indian_hrms_compliance.hr.doctype.shift_assignment.shift_assignment import 
 def get_current_shift_hours() -> dict:
 	"""{"shift", "required_hours", "worked_hours"} for the logged-in employee's
 	current shift; empty when there is no shift or it requires no set hours."""
-	employee = frappe.db.get_value("Employee", {"user_id": frappe.session.user, "status": "Active"}, "name")
+	from indian_hrms_compliance.api import get_active_employee_name
+
+	# the record chosen in the app, for a person employed by more than one company
+	employee = get_active_employee_name()
 	if not employee:
 		return {}
 

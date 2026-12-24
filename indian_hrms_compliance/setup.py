@@ -1475,6 +1475,8 @@ def get_custom_fields():
 				"fieldtype": "Link",
 				"label": _("Delegated From"),
 				"options": "Employee",
+				# or Frappe fills in whoever creates the task
+				"ignore_user_permissions": 1,
 				"insert_after": "status",
 				"read_only": 1,
 				"description": _("Original assignee — set when a task is routed to the manager for leave cover."),
@@ -1484,6 +1486,8 @@ def get_custom_fields():
 				"fieldtype": "Link",
 				"label": _("Performed By"),
 				"options": "Employee",
+				# or Frappe fills in whoever creates the task
+				"ignore_user_permissions": 1,
 				"insert_after": "delegated_from",
 				"description": _("Who actually performed the task (captured when a delegated task is completed)."),
 			},
@@ -2148,23 +2152,13 @@ def seed_hiring_roles():
 
 
 def seed_backdated_attendance_role():
-	"""Ensure the back-dated-attendance approval role exists and HR Settings points
-	at it. The HR Settings Link field carries NO default — a Link default there
-	crashes a fresh install's init_singles (the role doesn't exist yet) — so the
-	value is seeded here (after install / on migrate), once the role is created.
-	Idempotent + defensive."""
+	"""Ensure the back-dated-attendance approval role exists. HR Settings names it once the
+	role is there (hr/approvers.seed). Idempotent."""
 	role = "HRMS Master Manager"
 	if not frappe.db.exists("Role", role):
 		frappe.get_doc(
 			{"doctype": "Role", "role_name": role, "desk_access": 1, "is_custom": 1}
 		).insert(ignore_permissions=True)
-
-	if frappe.get_meta("HR Settings").has_field("role_allowed_to_approve_backdated_attendance") and not (
-		frappe.db.get_single_value("HR Settings", "role_allowed_to_approve_backdated_attendance")
-	):
-		frappe.db.set_single_value(
-			"HR Settings", "role_allowed_to_approve_backdated_attendance", role
-		)
 
 
 def create_user_type(user_type, data):

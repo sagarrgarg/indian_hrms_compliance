@@ -209,6 +209,7 @@ def validate_active_appraisal_cycle(appraisal_cycle: str) -> None:
 
 @frappe.whitelist()
 def get_appraisal_cycle_summary(cycle_name: str) -> dict:
+	frappe.has_permission("Appraisal Cycle", doc=cycle_name, throw=True)
 	summary = frappe._dict()
 
 	summary["appraisees"] = frappe.db.count(
