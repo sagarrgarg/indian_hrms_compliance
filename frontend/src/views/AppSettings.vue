@@ -56,6 +56,35 @@
 							/>
 						</div>
 
+						<div class="flex flex-col gap-3 bg-white rounded p-4" id="location-setting">
+							<div class="flex flex-row items-center justify-between gap-3">
+								<div class="flex flex-row items-center gap-3">
+									<FeatherIcon name="map-pin" class="h-5 w-5 text-gray-500 shrink-0" />
+									<div>
+										<div class="text-base font-normal text-gray-800">
+											{{ __("Location") }}
+										</div>
+										<div class="text-sm text-gray-600 mt-0.5">
+											{{ __("Used only when you check in or check out from the phone.") }}
+										</div>
+									</div>
+								</div>
+								<Badge :label="locationLabel.text" :theme="locationLabel.theme" class="shrink-0" />
+							</div>
+							<LocationHelp v-if="locationProblem" :reason="locationProblem" />
+							<div v-else-if="locationResult" class="text-sm text-gray-700">
+								{{ locationResult }}
+							</div>
+							<Button
+								variant="subtle"
+								class="w-full py-5 text-sm"
+								:loading="isLocating"
+								@click="askLocation"
+							>
+								{{ locationLabel.button }}
+							</Button>
+						</div>
+
 						<div
 							v-if="isLoading"
 							class="flex -mt-2 items-center justify-center gap-2"
@@ -75,14 +104,69 @@
 <script setup>
 import { IonPage, IonContent } from "@ionic/vue"
 import { useRouter } from "vue-router"
-import { FeatherIcon, Switch, toast, LoadingIndicator, Button } from "frappe-ui"
+import { Badge, FeatherIcon, Switch, toast, LoadingIndicator, Button } from "frappe-ui"
 
-import { computed, inject, ref } from "vue"
+import { computed, inject, onBeforeUnmount, onMounted, ref } from "vue"
 
+import LocationHelp from "@/components/LocationHelp.vue"
+import { getPosition, locationState, readLocationState } from "@/composables/location"
 import { arePushNotificationsEnabled } from "@/data/notifications"
 
 const __ = inject("$translate")
 const router = useRouter()
+
+// ---- location: see whether the browser allows it, ask, and say how to undo a refusal
+const isLocating = ref(false)
+const locationResult = ref("")
+const locationProblem = ref("")
+
+const locationLabel = computed(() => {
+	switch (locationState.value) {
+		case "granted":
+			return { text: __("Allowed"), theme: "green", button: __("Test Location") }
+		case "denied":
+			return { text: __("Blocked"), theme: "red", button: __("Try Again") }
+		case "unsupported":
+		case "insecure":
+			return { text: __("Not available"), theme: "red", button: __("Try Again") }
+		default:
+			return { text: __("Not allowed yet"), theme: "orange", button: __("Allow Location") }
+	}
+})
+
+async function refreshLocation() {
+	const state = await readLocationState()
+	if (["denied", "unsupported", "insecure"].includes(state)) {
+		locationProblem.value = state
+		locationResult.value = ""
+	} else if (locationProblem.value !== "unavailable") {
+		locationProblem.value = ""
+	}
+}
+
+async function askLocation() {
+	isLocating.value = true
+	locationResult.value = ""
+	locationProblem.value = ""
+	try {
+		const { coords } = await getPosition()
+		locationResult.value = __("Working: your place was found, to about {0} metres.", [
+			Math.round(coords.accuracy),
+		])
+	} catch (error) {
+		locationProblem.value = error.reason || "unavailable"
+	} finally {
+		isLocating.value = false
+	}
+}
+
+// back from the phone's settings
+const onVisible = () => document.visibilityState === "visible" && refreshLocation()
+onMounted(() => {
+	refreshLocation()
+	document.addEventListener("visibilitychange", onVisible)
+})
+onBeforeUnmount(() => document.removeEventListener("visibilitychange", onVisible))
 
 const pushNotificationState = ref(
 	window.frappePushNotification?.isNotificationEnabled()

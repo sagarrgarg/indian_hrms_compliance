@@ -1,6 +1,7 @@
 import { createResource, call } from "frappe-ui"
 import { reactive } from "vue"
 import { employeeResource } from "./employee"
+import { forgetCachedData } from "./cache"
 
 let employeesByID = reactive({})
 let employeesByUserID = reactive({})
@@ -23,6 +24,7 @@ export async function setActiveEmployee(employeeName) {
 	})
 	// Clear the cached single-employee context so it refetches on reload.
 	employeeResource.reset()
+	await forgetCachedData()
 	window.location.reload()
 }
 

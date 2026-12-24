@@ -41,6 +41,7 @@ import { computed, inject, ref } from "vue"
 import { useRouter } from "vue-router"
 
 import { FeatherIcon } from "frappe-ui"
+import { todayISO } from "@/utils/today"
 
 const __ = inject("$translate")
 const router = useRouter()
@@ -58,7 +59,7 @@ const props = defineProps({
 const DISMISS_KEY = "ihc-policy-ack-banner-dismissed-on"
 
 function todayStr() {
-	return new Date().toISOString().slice(0, 10)
+	return todayISO()
 }
 
 const dismissedToday = ref(window.localStorage.getItem(DISMISS_KEY) === todayStr())

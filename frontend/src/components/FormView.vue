@@ -208,14 +208,23 @@
 					:class="formButton === 'Cancel' ? 'shadow' : ''"
 					@click="formButton === 'Save' ? saveForm() : submitOrCancelForm()"
 					:variant="formButton === 'Cancel' ? 'subtle' : 'solid'"
-					:loading="
-						docList.insert.loading || documentResource?.setValue?.loading
-					"
+					:loading="isSaving"
 				>
 					{{ __(formButton) }}
 				</Button>
 			</div>
 		</div>
+	</div>
+
+	<!-- the document is gone, or not for this person -->
+	<div v-else-if="documentResource?.get?.error" class="flex flex-col h-full w-full bg-white sm:max-w-3xl sm:mx-auto">
+		<header class="flex flex-row shadow-sm py-4 px-3 items-center">
+			<Button variant="ghost" class="!ps-0 hover:bg-white" @click="router.back()">
+				<FeatherIcon name="chevron-left" class="h-5 w-5" />
+			</Button>
+			<h2 class="text-xl font-semibold text-gray-900">{{ __(props.doctype) }}</h2>
+		</header>
+		<EmptyState :message="__('This {0} was deleted, or you may not see it.', [__(props.doctype)])" />
 	</div>
 
 	<!-- Confirmation Dialogs -->
@@ -329,6 +338,7 @@ import {
 	Dialog,
 	LoadingIndicator,
 } from "frappe-ui"
+import EmptyState from "@/components/EmptyState.vue"
 import FormField from "@/components/FormField.vue"
 import FileUploaderView from "@/components/FileUploaderView.vue"
 import WorkflowActionSheet from "@/components/WorkflowActionSheet.vue"
@@ -403,6 +413,7 @@ let showDeleteDialog = ref(false)
 let showSubmitDialog = ref(false)
 let showCancelDialog = ref(false)
 let isFileUploading = ref(false)
+let isCreated = ref(false)
 let workflow = ref(null)
 
 const formModel = computed({
@@ -526,6 +537,7 @@ const docList = createListResource({
 	doctype: props.doctype,
 	insert: {
 		async onSuccess(data) {
+			isCreated.value = true
 			toast({
 				title: __("Success"),
 				text: __("{0} created successfully!", [__(props.doctype)]),
@@ -600,6 +612,15 @@ const documentResource = createDocumentResource({
 		},
 	},
 })
+
+// until the attachments are up and the new document is open: a second tap would make another one
+const isSaving = computed(
+	() =>
+		docList.insert.loading ||
+		documentResource?.setValue?.loading ||
+		isFileUploading.value ||
+		isCreated.value
+)
 
 const docPermissions = createResource({
 	url: "frappe.client.get_doc_permissions",
@@ -687,6 +708,7 @@ async function handleDocUpdate(action) {
 }
 
 function saveForm() {
+	if (isSaving.value) return
 	emit("validateForm")
 
 	if (props.id) {
@@ -774,7 +796,12 @@ const isFormReady = computed(() => {
 
 onMounted(async () => {
 	if (props.id) {
-		await documentResource.get.promise
+		try {
+			await documentResource.get.promise
+		} catch {
+			return // shown in place of the form
+		}
+		if (!documentResource.doc) return
 		formModel.value = { ...documentResource.doc }
 		await docPermissions.reload()
 		await permittedWriteFields.reload()

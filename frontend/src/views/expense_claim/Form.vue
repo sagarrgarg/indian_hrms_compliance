@@ -157,6 +157,7 @@ const companyDetails = createResource({
 	url: "indian_hrms_compliance.api.get_company_cost_center_and_expense_account",
 	params: { company: expenseClaim.value.company },
 	onSuccess(data) {
+		if (props.id && expenseClaim.value.payable_account) return
 		expenseClaim.value.cost_center = data?.cost_center
 		expenseClaim.value.payable_account =
 			data?.default_expense_claim_payable_account
@@ -271,6 +272,8 @@ function setExpenseApprover(data) {
 		})
 	)
 
+	// a saved claim keeps the approver chosen on it
+	if (props.id && expenseClaim.value.expense_approver) return
 	expenseClaim.value.expense_approver = data?.expense_approver
 	expenseClaim.value.expense_approver_name = data?.expense_approver_name
 }

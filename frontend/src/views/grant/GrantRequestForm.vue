@@ -67,10 +67,11 @@
 <script setup>
 import { IonPage, IonContent } from "@ionic/vue"
 import { ref, computed, onMounted, inject } from "vue"
-import { Button, FormControl, toast } from "frappe-ui"
+import { Button, FormControl } from "frappe-ui"
 import { useRouter } from "vue-router"
 
 import { grantFormOptions, requestGrant } from "@/data/grants"
+import { showError, showSuccess } from "@/utils/toasts"
 
 const __ = inject("$translate")
 const router = useRouter()
@@ -118,10 +119,10 @@ async function onSubmit() {
 			grace_days: mode.value === "days" ? form.value.grace_days : 0,
 			payroll_date: form.value.payroll_date,
 		})
-		toast.success(__("Sent for approval"))
+		showSuccess(__("Sent for approval"))
 		router.back()
 	} catch (e) {
-		toast.error(e?.messages?.[0] || __("Could not submit the request"))
+		showError(e?.messages?.[0] || __("Could not submit the request"))
 	}
 }
 </script>

@@ -118,13 +118,18 @@ router.isReady().then(async () => {
 	app.mount("#app")
 })
 
+const isLoggedOutError = (error) =>
+	["AuthenticationError", "SessionExpired", "PermissionError", "CSRFTokenError"].includes(error?.exc_type)
+
 router.beforeEach(async (to, _, next) => {
 	let isLoggedIn = session.isLoggedIn
 
 	try {
 		if (isLoggedIn) await userResource.reload()
 	} catch (error) {
-		isLoggedIn = false
+		// Only the server ends a session. Without a network the person stays logged in and
+		// sees what the phone keeps.
+		if (isLoggedOutError(error)) isLoggedIn = false
 	}
 
 	if (!isLoggedIn) {

@@ -55,7 +55,14 @@
 					{{ locationStatus }}
 				</span>
 
-				<div class="rounded border-4 translate-z-0 block overflow-hidden w-full h-170">
+				<template v-if="locationProblem">
+					<LocationHelp :reason="locationProblem" />
+					<Button variant="subtle" class="w-full py-5 text-sm" @click="fetchLocation">
+						{{ __("Try Again") }}
+					</Button>
+				</template>
+
+				<div v-if="hasLocation" class="rounded border-4 translate-z-0 block overflow-hidden w-full h-170">
 					<iframe
 						width="100%"
 						height="170"
@@ -88,7 +95,7 @@
 				</div>
 			</div>
 
-			<Button :loading="checkins.insert.loading" variant="solid" class="w-full py-5 text-sm disabled:bg-gray-700" @click="submitLog(nextAction.action)">
+			<Button :loading="checkins.insert.loading" :disabled="needsLocation && !hasLocation" variant="solid" class="w-full py-5 text-sm disabled:bg-gray-700" @click="submitLog(nextAction.action)">
 				{{ __("Confirm {0}", [nextAction.label]) }}
 			</Button>
 		</div>
@@ -102,6 +109,8 @@ import { IonModal, modalController } from "@ionic/vue"
 
 import { formatTimestamp } from "@/utils/formatters"
 import { settings } from "@/data/settings"
+import LocationHelp from "@/components/LocationHelp.vue"
+import { getPosition } from "@/composables/location"
 
 const DOCTYPE = "Employee Checkin"
 
@@ -110,9 +119,13 @@ const employee = inject("$employee")
 const dayjs = inject("$dayjs")
 const __ = inject("$translate")
 const checkinTimestamp = ref(null)
-const latitude = ref(0)
-const longitude = ref(0)
+const latitude = ref(null)
+const longitude = ref(null)
 const locationStatus = ref("")
+const locationProblem = ref("")
+// the server takes no punch from the phone without its place (hr/phone_punch.py)
+const needsLocation = computed(() => Boolean(settings.data?.allow_geolocation_tracking))
+const hasLocation = computed(() => latitude.value !== null && longitude.value !== null)
 
 const checkins = createListResource({
 	doctype: DOCTYPE,
@@ -156,27 +169,27 @@ const nextAction = computed(() => {
 		: { action: "IN", label: __("Check In") }
 })
 
-function handleLocationSuccess(position) {
-	latitude.value = position.coords.latitude
-	longitude.value = position.coords.longitude
+let locationRequest = 0
 
-	locationStatus.value = [
-		__("Latitude: {0}°", [Number(latitude.value).toFixed(5)]),
-		__("Longitude: {0}°", [Number(longitude.value).toFixed(5)]),
-	].join(", ")
-}
-
-function handleLocationError(error) {
-	locationStatus.value = __("Unable to retrieve your location")
-	if (error) locationStatus.value += `: ERROR(${error.code}): ${error.message}`
-}
-
-const fetchLocation = () => {
-	if (!navigator.geolocation) {
-		locationStatus.value = __("Geolocation is not supported by your current browser")
-	} else {
-		locationStatus.value = __("Locating...")
-		navigator.geolocation.getCurrentPosition(handleLocationSuccess, handleLocationError)
+async function fetchLocation() {
+	const request = ++locationRequest
+	// never the place of an earlier punch
+	latitude.value = longitude.value = null
+	locationProblem.value = ""
+	locationStatus.value = __("Locating...")
+	try {
+		const { coords } = await getPosition()
+		if (request !== locationRequest) return
+		latitude.value = coords.latitude
+		longitude.value = coords.longitude
+		locationStatus.value = [
+			__("Latitude: {0}°", [Number(coords.latitude).toFixed(5)]),
+			__("Longitude: {0}°", [Number(coords.longitude).toFixed(5)]),
+		].join(", ")
+	} catch (error) {
+		if (request !== locationRequest) return
+		locationStatus.value = ""
+		locationProblem.value = error.reason || "unavailable"
 	}
 }
 
@@ -184,9 +197,7 @@ const handleEmployeeCheckin = () => {
 	checkinTimestamp.value = dayjs().format("YYYY-MM-DD HH:mm:ss")
 	if (nextAction.value.action === "OUT") shiftHours.reload()
 
-	if (settings.data?.allow_geolocation_tracking) {
-		fetchLocation()
-	}
+	if (needsLocation.value) fetchLocation()
 }
 
 const submitLog = (logType) => {
@@ -239,17 +250,17 @@ const submitLog = (logType) => {
 	)
 }
 
+function onListUpdate(data) {
+	if (data.doctype === DOCTYPE) checkins.reload()
+}
+
 onMounted(() => {
 	socket.emit("doctype_subscribe", DOCTYPE)
-	socket.on("list_update", (data) => {
-		if (data.doctype == DOCTYPE) {
-			checkins.reload()
-		}
-	})
+	socket.on("list_update", onListUpdate)
 })
 
 onBeforeUnmount(() => {
 	socket.emit("doctype_unsubscribe", DOCTYPE)
-	socket.off("list_update")
+	socket.off("list_update", onListUpdate) // only ours: other screens listen too
 })
 </script>

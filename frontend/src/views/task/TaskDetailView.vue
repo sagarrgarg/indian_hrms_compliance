@@ -368,6 +368,7 @@ import {
 	reassignTask,
 } from "@/data/tasks"
 import { employees } from "@/data/employees"
+import { showError, showSuccess } from "@/utils/toasts"
 
 const props = defineProps({
 	id: {
@@ -409,9 +410,9 @@ async function onDistribute() {
 		await distributeTask.submit({ goal_name: task.value.name, employees: selectedReports.value })
 		tasks.reload()
 		selectedReports.value = []
-		toast.success(__("Distributed to your reports"))
+		showSuccess(__("Distributed to your reports"))
 	} catch (e) {
-		toast.error(e?.messages?.[0] || __("Could not distribute"))
+		showError(e?.messages?.[0] || __("Could not distribute"))
 	} finally {
 		distributing.value = false
 	}
@@ -423,9 +424,9 @@ async function onBounce() {
 		await bounceTask.submit({ goal_name: task.value.name, comment: reason })
 		tasks.reload()
 		router.back()
-		toast.success(__("Bounced back to your manager"))
+		showSuccess(__("Bounced back to your manager"))
 	} catch (e) {
-		toast.error(e?.messages?.[0] || __("Could not bounce"))
+		showError(e?.messages?.[0] || __("Could not bounce"))
 	}
 }
 
@@ -452,10 +453,10 @@ async function onDelegate() {
 		tasks.reload()
 		myTaskSummary.reload()
 		delegateTo.value = null
-		toast.success(__("Delegated to your report"))
+		showSuccess(__("Delegated to your report"))
 		router.back()
 	} catch (e) {
-		toast.error(e?.messages?.[0] || __("Could not delegate"))
+		showError(e?.messages?.[0] || __("Could not delegate"))
 	} finally {
 		reassigning.value = false
 	}
@@ -466,9 +467,9 @@ async function onAssignToMe() {
 		await reassignTask.submit({ goal_name: task.value.name })
 		tasks.reload()
 		myTaskSummary.reload()
-		toast.success(__("Assigned to you"))
+		showSuccess(__("Assigned to you"))
 	} catch (e) {
-		toast.error(e?.messages?.[0] || __("Could not assign"))
+		showError(e?.messages?.[0] || __("Could not assign"))
 	} finally {
 		reassigning.value = false
 	}

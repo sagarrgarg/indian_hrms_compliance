@@ -3,10 +3,10 @@
 		ref="autocompleteRef"
 		size="sm"
 		v-model="value"
-		:placeholder="__('Select {0}', [__(doctype)])"
-		:options="options.data || []"
-		:class="disabled ? 'pointer-events-none' : ''"
-		:disabled="disabled"
+		:placeholder="refused ? __('Set by HR or Accounts') : __('Select {0}', [__(doctype)])"
+		:options="choices"
+		:class="disabled || refused ? 'pointer-events-none' : ''"
+		:disabled="disabled || refused"
 		@update:query="handleQueryUpdate"
 	/>
 </template>
@@ -60,7 +60,7 @@ const options = createResource({
 	},
 	method: "POST",
 	transform: (data) => {
-		const mapped = data.map((doc) => {
+		return data.map((doc) => {
 			let title = null
 			if (doc.label && doc.label !== doc.value){
 				title = doc.label
@@ -72,12 +72,17 @@ const options = createResource({
 				value: doc.value,
 			}
 		})
-
-		if (props.modelValue && !mapped.find((o) => o.value === props.modelValue)) {
-			mapped.unshift({ label: props.modelValue, value: props.modelValue })
-		}
-		return mapped
 	},
+})
+
+// somebody who may not look into this list (an employee: accounts, modes of payment) still sees
+// the value the form filled in, and does not get a list that never opens
+const refused = computed(() => options.error?.exc_type === "PermissionError")
+const choices = computed(() => {
+	const known = options.data || []
+	const current = props.modelValue
+	if (!current || known.some((option) => option.value === current)) return known
+	return [{ label: current, value: current }, ...known]
 })
 
 const reloadOptions = (searchTextVal) => {
@@ -88,7 +93,7 @@ const reloadOptions = (searchTextVal) => {
 			filters: props.filters,
 		},
 	})
-	options.reload()
+	options.reload()?.catch?.(() => {}) // kept in options.error
 }
 
 const handleQueryUpdate = debounce((newQuery) => {

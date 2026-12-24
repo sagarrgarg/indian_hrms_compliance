@@ -50,6 +50,7 @@
 <script setup>
 import { computed, inject, ref } from "vue"
 import { FeatherIcon } from "frappe-ui"
+import { todayISO } from "@/utils/today"
 
 const __ = inject("$translate")
 const props = defineProps({ tasks: { type: Array, default: () => [] } })
@@ -63,7 +64,7 @@ const monthLabel = computed(() =>
 	viewDate.value.toLocaleString("default", { month: "long", year: "numeric" }),
 )
 
-const todayStr = computed(() => new Date().toISOString().slice(0, 10))
+const todayStr = computed(() => todayISO())
 
 // date string -> { count, overdue }
 const dueMap = computed(() => {

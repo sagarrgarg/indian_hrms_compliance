@@ -41,11 +41,10 @@
 					</div>
 
 					<FormControl
-						type="autocomplete"
+						type="text"
 						:label="__('Respondent (Accused)')"
-						:options="employeeOptions"
 						v-model="form.accused"
-						:placeholder="__('Select the person the complaint is against')"
+						:placeholder="__('Name of the person, and their department or company if you know it')"
 					/>
 
 					<FormControl
@@ -117,21 +116,9 @@ import {
 import { Button, FormControl, FeatherIcon, toast } from "frappe-ui"
 
 import { filePOSHComplaint, myPOSHComplaints } from "@/data/posh"
-import { employees } from "@/data/employees"
 
 const __ = inject("$translate")
 const router = useRouter()
-
-const employeeOptions = computed(() =>
-	(employees.data || [])
-		.filter((e) => e.isActive)
-		.map((e) => ({
-			label: e.employee_name
-				? `${e.employee_name} (${e.name})`
-				: e.name,
-			value: e.name,
-		}))
-)
 
 const form = reactive({
 	accused: "",
@@ -143,16 +130,9 @@ const form = reactive({
 
 const isValid = computed(
 	() =>
-		!!accusedValue.value &&
+		!!form.accused.trim() &&
 		!!form.incident_date &&
 		!!form.incident_description
-)
-
-// FormControl autocomplete may return an object {label,value} or a string.
-const accusedValue = computed(() =>
-	form.accused && typeof form.accused === "object"
-		? form.accused.value
-		: form.accused
 )
 
 async function confirmSubmit() {
@@ -172,7 +152,7 @@ async function confirmSubmit() {
 function doSubmit() {
 	filePOSHComplaint.submit(
 		{
-			accused: accusedValue.value,
+			accused: form.accused.trim(),
 			incident_date: form.incident_date,
 			incident_description: form.incident_description,
 			incident_location: form.incident_location || null,

@@ -55,7 +55,8 @@
 							class="flex flex-col bg-white rounded"
 							v-if="notifications.data?.length"
 						>
-							<router-link
+							<component
+								:is="getItemRoute(item) ? RouterLink : 'div'"
 								:class="[
 									'flex flex-row items-start p-4 justify-between border-b before:mt-3',
 									`before:content-[''] before:me-2 before:shrink-0 before:w-1.5 before:h-1.5 before:rounded-full`,
@@ -76,7 +77,7 @@
 										{{ dayjs(item.creation).fromNow() }}
 									</div>
 								</div>
-							</router-link>
+							</component>
 							
 						</div>
 						<div v-if="notifications.data?.length && notifications.hasNextPage" class="flex">
@@ -88,7 +89,7 @@
 								{{ __('Load more') }}
 							</Button>
 						</div>
-						<EmptyState v-else-if="!notifications.data" :message="__('You have no notifications')" />
+						<EmptyState v-else-if="!notifications.data?.length" :message="__('You have no notifications')" />
 					</div>
 				</div>
 			</div>
@@ -98,7 +99,7 @@
 
 <script setup>
 import { IonContent, IonPage } from "@ionic/vue"
-import { useRouter } from "vue-router"
+import { RouterLink, useRouter } from "vue-router"
 import { createResource, FeatherIcon } from "frappe-ui"
 
 import { computed, inject, onMounted, ref } from "vue"
@@ -143,12 +144,25 @@ function markAsRead(name) {
 	markOneAsRead.submit({ name })
 }
 
+// screens that show the document, other than a form of its own name
+const SCREENS = {
+	"POSH Complaint": (name) => name && { name: "POSHDetailView", params: { id: name } },
+	Goal: (name) => name && { name: "TaskDetailView", params: { id: name } },
+	"Exit Request": () => ({ name: "ExitDashboard" }),
+	"Employee Grievance": () => ({ name: "GrievancesDashboard" }),
+	"Employee Policy Acknowledgement": () => ({ name: "PoliciesDashboard" }),
+	"Asset Request": () => ({ name: "AssetRequests" }),
+}
+
 function getItemRoute(item) {
+	const reference = item.reference_document_name
 	if (item.reference_document_type === "Employee Profile Change Request") {
 		// one that waits for this user is in the approvals; the rest are about their own record
-		const waits = (pendingApprovals.data || []).some((i) => i.name === item.reference_document_name)
-		return { name: waits ? "ApprovalsInbox" : "MyProfileUpdates" }
+		return { name: waitsForMe(reference) ? "ApprovalsInbox" : "MyProfileUpdates" }
 	}
+	if (waitsForMe(reference)) return { name: "ApprovalsInbox" }
+	const screen = SCREENS[item.reference_document_type]?.(reference)
+	if (screen) return screen
 	const doctype = (item.reference_document_type || "").replace(/\s+/g, "")
 	// No document yet (e.g. a missing attendance alert): open the form to raise one.
 	if (!item.reference_document_name && router.hasRoute(`${doctype}FormView`)) {
@@ -157,8 +171,11 @@ function getItemRoute(item) {
 	if (doctype && item.reference_document_name && router.hasRoute(`${doctype}DetailView`)) {
 		return { name: `${doctype}DetailView`, params: { id: item.reference_document_name } }
 	}
-	return { name: "Notifications" }
+	return null // nothing in the app shows it; reading the message is all there is
 }
+
+const waitsForMe = (name) =>
+	Boolean(name) && (pendingApprovals.data || []).some((item) => item.name === name)
 
 onMounted(() => {
 	notifications.start = 0,

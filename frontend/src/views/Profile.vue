@@ -146,8 +146,8 @@
 <script setup>
 import { computed, inject, markRaw, ref, watch, onMounted, onBeforeUnmount } from "vue"
 import { useRouter } from "vue-router"
-import { IonPage, IonContent } from "@ionic/vue"
-import { FeatherIcon, createDocumentResource, createResource, toast } from "frappe-ui"
+import { IonContent, IonModal, IonPage } from "@ionic/vue"
+import { FeatherIcon, createResource, toast } from "frappe-ui"
 
 import { showErrorAlert } from "@/utils/dialogs"
 import { formatCurrency } from "@/utils/formatters"
@@ -261,10 +261,10 @@ const closeInfoModal = async (_request) => {
 	selectedItem.value = null
 }
 
-const employeeDoc = createDocumentResource({
-	doctype: DOCTYPE,
-	name: employee.data.name,
-	fields: "*",
+// the person's own bank account, PAN and pay are closed on the Employee record itself, where
+// others could read them; this returns them for oneself only
+const employeeDoc = createResource({
+	url: "indian_hrms_compliance.api.get_my_profile_details",
 	auto: true,
 	transform: (data) => {
 		data.ctc = formatCurrency(data.ctc, data.salary_currency)
@@ -277,7 +277,7 @@ const reportsToName = createResource({
 })
 
 watch(
-	() => employeeDoc.doc?.reports_to,
+	() => employeeDoc.data?.reports_to,
 	(reports_to) => {
 		if (reports_to) {
 			reportsToName.submit({ employee: reports_to })
@@ -292,20 +292,21 @@ const employeeDocType = createResource({
 })
 
 const getFieldInfo = (fieldname) => {
-	const field = employeeDocType.data.find(
+	const field = employeeDocType.data?.find(
 		(field) => field.fieldname === fieldname
 	)
 	return [__(field?.label, null, "Employee"), field?.fieldtype]
 }
 
 const getFieldValue = (fieldname) => {
-	if (fieldname === "employee_number" && !employeeDoc.doc[fieldname]) {
-		return employeeDoc.doc["name"]
+	const details = employeeDoc.data || {}
+	if (fieldname === "employee_number" && !details[fieldname]) {
+		return details.name
 	}
 	if (fieldname === "reports_to") {
-		return reportsToName.data || employeeDoc.doc[fieldname]
+		return reportsToName.data || details[fieldname]
 	}
-	return employeeDoc.doc[fieldname]
+	return details[fieldname]
 }
 
 const logout = async () => {
@@ -320,17 +321,17 @@ const logout = async () => {
 
 
 
+function onListUpdate(data) {
+	if (data.doctype === DOCTYPE && data.name === employee.data.name) employeeDoc.reload()
+}
+
 onMounted(() => {
 	socket.emit("doctype_subscribe", DOCTYPE)
-	socket.on("list_update", (data) => {
-		if (data.doctype === DOCTYPE && data.name === employee.data.name) {
-			employeeDoc.reload()
-		}
-	})
+	socket.on("list_update", onListUpdate)
 })
 
 onBeforeUnmount(() => {
 	socket.emit("doctype_unsubscribe", DOCTYPE)
-	socket.off("list_update")
+	socket.off("list_update", onListUpdate) // only ours: other screens listen too
 })
 </script>

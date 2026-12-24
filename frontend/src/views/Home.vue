@@ -57,6 +57,7 @@ import ApprovalsIcon from "@/components/icons/ApprovalsIcon.vue"
 import CockpitIcon from "@/components/icons/CockpitIcon.vue"
 import TeamIcon from "@/components/icons/TeamIcon.vue"
 import { canViewCockpit } from "@/data/cockpit"
+import { todayISO } from "@/utils/today"
 
 const __ = inject("$translate")
 const router = useRouter()
@@ -174,7 +175,7 @@ const quickLinks = computed(() =>
 )
 
 // --- Dashboard previews ---
-const todayStr = new Date().toISOString().slice(0, 10)
+const todayStr = todayISO()
 const tasks = computed(() => myTasks.data || [])
 
 const taskItems = computed(() =>

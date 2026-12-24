@@ -21,6 +21,7 @@
 		"feather-icons": "^4.29.1",
 		"firebase": "^10.8.0",
 		"frappe-ui": "0.1.105",
+		"idb-keyval": "^6.2.0",
 		"postcss": "^8.4.5",
 		"tailwindcss": "^3.4.3",
 		"three": "^0.184.0",

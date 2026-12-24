@@ -133,10 +133,11 @@ import BaseLayout from "@/components/BaseLayout.vue"
 import EmptyState from "@/components/EmptyState.vue"
 
 import { orgAttendanceToday } from "@/data/orgAttendance"
+import { todayISO } from "@/utils/today"
 
 const socket = inject("$socket")
 
-const todayIso = new Date().toISOString().slice(0, 10)
+const todayIso = todayISO()
 const selectedDate = ref(todayIso)
 const query = ref("")
 

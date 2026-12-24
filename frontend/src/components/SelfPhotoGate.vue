@@ -20,13 +20,16 @@
 			</div>
 			<SelfPhotoPicker :busy="saving" @checked="save" />
 			<div v-if="saving" class="text-sm text-gray-600 text-center">{{ __("Saving your photo…") }}</div>
+			<Button v-else variant="ghost" :loading="session.logout.loading" @click="session.logout.submit()">
+				{{ __("Log Out") }}
+			</Button>
 		</div>
 	</div>
 </template>
 
 <script setup>
 import { computed, inject, ref, watch } from "vue"
-import { call, createResource, toast } from "frappe-ui"
+import { Button, call, createResource, toast } from "frappe-ui"
 
 import SelfPhotoPicker from "@/components/SelfPhotoPicker.vue"
 import { session } from "@/data/session"

@@ -61,9 +61,10 @@
 import { inject, computed, ref } from "vue"
 import { useRouter } from "vue-router"
 import { IonPage, IonHeader, IonContent } from "@ionic/vue"
-import { FormControl, FeatherIcon, toast } from "frappe-ui"
+import { FormControl, FeatherIcon } from "frappe-ui"
 import EmptyState from "@/components/EmptyState.vue"
 import { myDepartment, setReportsTo } from "@/data/department"
+import { showError, showSuccess } from "@/utils/toasts"
 
 const __ = inject("$translate")
 const router = useRouter()
@@ -93,9 +94,9 @@ async function repoint(member, newManager) {
 	try {
 		await setReportsTo(member.name, newManager)
 		// the old manager stays until the HR Head or the Director approves
-		toast.success(__("Sent to the HR Head or Director for approval"))
+		showSuccess(__("Sent to the HR Head or Director for approval"))
 	} catch (e) {
-		toast.error(e?.messages?.[0] || __("Could not update"))
+		showError(e?.messages?.[0] || __("Could not update"))
 	} finally {
 		saving.value = null
 	}

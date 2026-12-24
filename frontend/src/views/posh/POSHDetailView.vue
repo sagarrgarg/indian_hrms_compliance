@@ -92,6 +92,14 @@
 
 					<!-- Details -->
 					<div class="flex flex-col gap-3 bg-white rounded p-4">
+						<div v-if="detail.complainant" class="flex flex-row justify-between gap-3">
+							<span class="text-sm text-gray-500">{{ __("Complainant") }}</span>
+							<span class="text-sm font-medium text-gray-800 text-end">{{ detail.complainant }}</span>
+						</div>
+						<div v-if="detail.accused" class="flex flex-row justify-between gap-3">
+							<span class="text-sm text-gray-500">{{ __("Respondent") }}</span>
+							<span class="text-sm font-medium text-gray-800 text-end">{{ detail.accused }}</span>
+						</div>
 						<div class="flex flex-row justify-between">
 							<span class="text-sm text-gray-500">{{ __("Filed") }}</span>
 							<span class="text-sm font-medium text-gray-800">

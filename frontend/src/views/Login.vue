@@ -177,7 +177,9 @@ async function submit(e) {
 			}
 		}
 	} catch (error) {
-		errorMessage.value = error.messages.join("\n")
+		errorMessage.value =
+			error.messages?.join("\n") ||
+			__("The server could not be reached. Check your internet connection and try again.")
 	}
 }
 

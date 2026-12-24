@@ -1,13 +1,14 @@
 import { alertController } from "@ionic/vue"
 
 import { pendingPolicies } from "@/data/policies"
+import { todayISO } from "@/utils/today"
 
 // A pending acknowledgement is "overdue" once its due_date is strictly before
 // today (local date, YYYY-MM-DD compare — same convention the Tasks dashboard
 // uses for overdue badges).
 function isOverdue(p) {
 	if (!p || !p.due_date) return false
-	const today = new Date().toISOString().slice(0, 10)
+	const today = todayISO()
 	return String(p.due_date).slice(0, 10) < today
 }
 

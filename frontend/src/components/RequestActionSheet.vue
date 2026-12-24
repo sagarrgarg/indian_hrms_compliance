@@ -300,14 +300,22 @@ const permittedWriteFields = createResource({
 const sessionEmployee = inject("$employee")
 
 function hasPermission(action) {
+	const isOwn = document?.doc?.employee === sessionEmployee?.data?.name
+	// the server lets nobody decide their own request (hr/request_approvers.py): no buttons for it
+	if (action === "submit" && isOwn && ["Leave Application", "Shift Request", "Expense Claim"].includes(props.modelValue.doctype)) {
+		if (barredFromOwn()) return false
+	}
 	if (action === "approval" && props.modelValue.doctype === "Leave Application"){
-		// prevent self leave approval
-		const isSelfLeave = document?.doc?.employee === sessionEmployee?.data?.name 
-		if (isSelfLeave && settings.data?.prevent_self_leave_approval)
-			return false
+		if (isOwn && barredFromOwn()) return false
 		return permittedWriteFields.data?.includes(approvalField.value)
 	}
 	return docPermissions.data?.permissions[action]
+}
+
+function barredFromOwn() {
+	if (props.modelValue.doctype === "Leave Application") return settings.data?.prevent_self_leave_approval
+	if (props.modelValue.doctype === "Expense Claim") return settings.data?.prevent_self_expense_approval
+	return true
 }
 
 const currency = computed(() => {

@@ -3,6 +3,7 @@ import { createResource, call } from "frappe-ui"
 import { userResource } from "./user"
 import { employeeResource } from "./employee"
 import router from "@/router"
+import { forgetCachedData } from "./cache"
 
 export function sessionUser() {
 	let cookies = new URLSearchParams(document.cookie.split("; ").join("&"))
@@ -48,6 +49,7 @@ export const session = reactive({
 
 			userResource.reset()
 			employeeResource.reset()
+			await forgetCachedData()
 
 			session.user = sessionUser()
 			router.replace({ name: "Login" })
