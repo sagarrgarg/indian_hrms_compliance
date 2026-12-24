@@ -110,6 +110,7 @@
   "column_break_ieob",
   "bank_name",
   "bank_account_no",
+  "ifsc_code",
   "leave_details_section",
   "leave_details"
  ],
@@ -309,7 +310,7 @@
   },
   {
    "default": "0",
-   "description": "Full paid days granted to this employee this period via Additional Salary (Grace Days), added on top of Payment Days so every payment-days component is paid for the extra day(s). Computed from Additional Salary — grant it there, not here.",
+   "description": "Full paid days granted to this employee this period via Additional Salary (Grace Days), added on top of Payment Days so every payment-days component is paid for the extra day(s). Computed from Additional Salary \u2014 grant it there, not here.",
    "fieldname": "grace_days",
    "fieldtype": "Float",
    "label": "Grace Days (from Additional Salary)",
@@ -318,7 +319,7 @@
   },
   {
    "default": "0",
-   "description": "Extra days docked for UNNOTIFIED absence (absent with no leave application) under the company's unauthorised-absence penalty factor — the amount beyond the normal 1:1 day. Reconciles as Working Days - LWP - Absent Days - this = Payment Days.",
+   "description": "Extra days docked for UNNOTIFIED absence (absent with no leave application) under the company's unauthorised-absence penalty factor \u2014 the amount beyond the normal 1:1 day. Reconciles as Working Days - LWP - Absent Days - this = Payment Days.",
    "fieldname": "absence_penalty_days",
    "fieldtype": "Float",
    "label": "Absence Penalty Days",
@@ -365,12 +366,22 @@
   {
    "fieldname": "bank_name",
    "fieldtype": "Data",
-   "label": "Bank Name"
+   "label": "Bank Name",
+   "read_only": 1
   },
   {
    "fieldname": "bank_account_no",
    "fieldtype": "Data",
-   "label": "Bank Account No"
+   "label": "Bank Account No",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ifsc_code",
+   "fieldtype": "Data",
+   "label": "IFSC Code",
+   "read_only": 1,
+   "no_copy": 1,
+   "print_hide": 1
   },
   {
    "default": "0",
@@ -860,7 +871,7 @@
  "idx": 9,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-16 18:00:00.000000",
+ "modified": "2026-12-24 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "Salary Slip",

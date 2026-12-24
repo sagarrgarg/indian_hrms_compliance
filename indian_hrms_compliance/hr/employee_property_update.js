@@ -76,7 +76,12 @@ frappe.ui.form.on(cur_frm.doctype, {
 				"Table",
 			];
 
-			frappe.model.with_doctype("Employee", () => {
+			// personal, bank and login fields need a request of their own (hr/employee_lock.py)
+			const refused = frappe.xcall("indian_hrms_compliance.hr.employee_lock.not_by_transfer", {
+				new_employee_id: frm.doc.create_new_employee_id ? 1 : 0,
+			});
+			frappe.model.with_doctype("Employee", async () => {
+				exclude_fields.push(...(await refused));
 				const field_label_map = {};
 				frappe.get_meta("Employee").fields.forEach((d) => {
 					field_label_map[d.fieldname] =

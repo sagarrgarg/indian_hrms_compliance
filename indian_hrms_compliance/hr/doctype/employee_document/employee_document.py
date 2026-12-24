@@ -6,6 +6,8 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import today
 
+from indian_hrms_compliance.hr.employee_lock import is_approved
+
 
 class EmployeeDocument(Document):
 	# begin: auto-generated types
@@ -55,7 +57,7 @@ def validate_hr_only_changes(doc):
 	so the document rows are checked here: without an HR role, nothing HR decides (status
 	Verified/Rejected, the verification date, the due date, HR's remarks) may change, and a
 	verified document may not be removed. Uploads go through api/documents.py."""
-	if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch:
+	if frappe.flags.in_install or frappe.flags.in_migrate or frappe.flags.in_patch or is_approved():
 		return
 	if HR_ROLES & set(frappe.get_roles()):
 		return

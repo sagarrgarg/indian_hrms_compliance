@@ -32,9 +32,11 @@ from frappe.utils import (
 )
 
 from indian_hrms_compliance.compat import agg
+from indian_hrms_compliance.hr.employee_lock import APPROVER_ROLE, unapproved_accounts
 from indian_hrms_compliance.hr.pay_assignment import without_working_assignment
 from indian_hrms_compliance.hr.statutory_ids import pf_ceiling_today, without_esi_number, without_uan
 from indian_hrms_compliance.hr.untracked import untracked
+from indian_hrms_compliance.hr.utils import get_users_with_roles
 from indian_hrms_compliance.overrides.salary_structure_validator import enforcement_level
 
 ROLES = ("HR Manager", "HR User", "System Manager")
@@ -418,11 +420,39 @@ def _actions(scope):
 		tone="blue",
 	)
 	add(
-		_("Profile changes to review"),
+		_("Employee changes for the HR Head or Director to approve"),
 		"Employee Profile Change Request",
-		where({"status": "Submitted"}),
+		where({"status": "Submitted", "waits_for": "HR Head or Director"}),
 		age_field="creation",
 	)
+	add(
+		_("Employee changes the employee has to approve"),
+		"Employee Profile Change Request",
+		where({"status": "Submitted", "waits_for": "Employee"}),
+		tone="blue",
+		age_field="creation",
+		hint=_("HR asked for these. The employee approves them in the app, under Profile Updates."),
+	)
+	_names_action(
+		actions,
+		_("Bank account changed without an approval"),
+		"Employee",
+		unapproved_accounts(_where(scope, {}, employee=None, branch="branch")),
+		tone="red",
+		hint=_(
+			"The account on the record is not the one last approved. Check it with the employee before "
+			"paying; a new approved request puts it right."
+		),
+	)
+	if not get_users_with_roles(APPROVER_ROLE):
+		_names_action(
+			actions,
+			_("Nobody can approve changes of an employee"),
+			"Role",
+			[APPROVER_ROLE],
+			tone="red",
+			hint=_("Give this role to the HR Head and the Director. Until then no change goes through."),
+		)
 
 	# attendance and leave
 	add(

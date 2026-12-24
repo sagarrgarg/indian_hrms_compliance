@@ -267,3 +267,21 @@ def _bisect_base_for_ctc(ctc_at, target_ctc: float, scale: float, tolerance: flo
 
 	base = flt(high, BASE_PRECISION)
 	return base, ctc_at(base)
+
+
+def pay_to(slip, employee) -> dict:
+	"""The account a payslip is paid to: the one stored on the slip, whole, so an account never
+	goes out with the IFSC of another. A slip submitted before the employee had an account takes
+	the approved one from the Employee."""
+	if slip.get("bank_account_no"):
+		return {
+			"bank_name": slip.get("bank_name") or "",
+			"account_no": slip.get("bank_account_no"),
+			"ifsc": slip.get("ifsc_code") or "",
+		}
+	employee = employee or {}
+	return {
+		"bank_name": employee.get("bank_name") or slip.get("bank_name") or "",
+		"account_no": employee.get("bank_ac_no") or "",
+		"ifsc": employee.get("ifsc_code") or "",
+	}

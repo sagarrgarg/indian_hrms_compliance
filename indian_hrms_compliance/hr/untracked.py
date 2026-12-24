@@ -17,6 +17,8 @@ it, and the Command Centre lists everyone who has it.
 import frappe
 from frappe import _
 
+from indian_hrms_compliance.hr.employee_lock import is_approved
+
 FIELD = "attendance_not_tracked"
 SETTERS = frozenset({"HR Manager", "System Manager"})
 
@@ -44,7 +46,7 @@ def is_untracked(employee: str | None) -> bool:
 
 def guard_employee(doc, method=None):
 	"""validate hook on Employee: only an HR Manager sets or clears the tick."""
-	if not _has_field() or frappe.flags.in_migrate or frappe.flags.in_install:
+	if not _has_field() or frappe.flags.in_migrate or frappe.flags.in_install or is_approved():
 		return
 	changed = bool(doc.get(FIELD)) if doc.is_new() else doc.has_value_changed(FIELD)
 	if not changed:

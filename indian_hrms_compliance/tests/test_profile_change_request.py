@@ -24,6 +24,19 @@ from indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_
 	withdraw_profile_change_request,
 )
 
+APPROVER = "pcr.approver@example.com"
+
+
+def _approver():
+	"""The HR Head or the Director: whoever holds the role Employee Change Approver."""
+	frappe.set_user("Administrator")
+	if not frappe.db.exists("User", APPROVER):
+		frappe.get_doc(
+			{"doctype": "User", "email": APPROVER, "first_name": "Approver", "send_welcome_email": 0}
+		).insert(ignore_permissions=True)
+	frappe.get_doc("User", APPROVER).add_roles("Employee Change Approver")
+	return APPROVER
+
 
 def _pick_employee():
 	"""Pick the first active Employee that has a User. Tests skip if there's none."""
@@ -74,7 +87,7 @@ class TestProfileChangeRequestSubmit(FrappeTestCase):
 
 	def test_sensitive_old_value_not_persisted(self):
 		"""When the request includes a PAN change, the change_item old_value
-		must be empty — we do NOT store the historical raw PAN."""
+		never holds the raw PAN: only its last characters, or nothing when there was none."""
 		res = submit_profile_change_request(
 			changes=[{"fieldname": "pan_number", "new_value": "ABCDE1234F"}],
 			dpdp_consent=1,
@@ -97,7 +110,8 @@ class TestProfileChangeRequestApproval(FrappeTestCase):
 		cls.original_cell = cls.emp.cell_number
 
 	def setUp(self):
-		# Each test submits as the employee, then switches to admin for HR action.
+		# Each test submits as the employee, then switches to the approver.
+		self.approver = _approver()  # rolled back with each test
 		frappe.set_user(self.emp.user_id)
 		frappe.local.request_ip = "203.0.113.51"
 		self.res = submit_profile_change_request(
@@ -107,7 +121,7 @@ class TestProfileChangeRequestApproval(FrappeTestCase):
 			],
 			dpdp_consent=1,
 		)
-		frappe.set_user("Administrator")
+		frappe.set_user(self.approver)
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
@@ -216,6 +230,7 @@ class TestHistoryEndpoint(FrappeTestCase):
 		r1 = submit_profile_change_request(
 			changes=[{"fieldname": "blood_group", "new_value": "A+"}], dpdp_consent=1
 		)
+		withdraw_profile_change_request(r1["name"])  # a field waits in one request at a time
 		r2 = submit_profile_change_request(
 			changes=[{"fieldname": "blood_group", "new_value": "O+"}], dpdp_consent=1
 		)

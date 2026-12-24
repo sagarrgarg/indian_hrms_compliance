@@ -22,6 +22,8 @@
 			</div>
 		</div>
 
+		<ChangeDetails v-if="item.changes" :item="item" />
+
 		<div class="flex flex-row items-center justify-between gap-3 pt-1">
 			<Button
 				class="w-full py-4"
@@ -69,6 +71,7 @@ import { inject, ref } from "vue"
 import { IonBadge, alertController } from "@ionic/vue"
 import { toast, FeatherIcon, Button } from "frappe-ui"
 
+import ChangeDetails from "@/components/ChangeDetails.vue"
 import EmployeeAvatar from "@/components/EmployeeAvatar.vue"
 import { approveRequest, rejectRequest, requestClarification } from "@/data/approvals"
 

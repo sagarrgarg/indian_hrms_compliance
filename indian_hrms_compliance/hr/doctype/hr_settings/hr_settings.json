@@ -1278,7 +1278,7 @@
    "fieldname": "self_editable_employee_fields",
    "label": "Self-Editable Employee Fields",
    "fieldtype": "Long Text",
-   "description": "One Employee fieldname per line. Employees can request changes to these fields via the PWA. Blank lines and lines starting with '#' are ignored. Leave blank to use the built-in defaults."
+   "description": "One Employee fieldname per line. Employees can ask for changes of these personal and bank fields in the app. Job and statutory fields (UAN, ESIC number, department and so on) are raised by HR and ignored here, like blank lines and lines starting with '#'. Leave blank to use the built-in defaults."
   },
   {
    "fieldname": "employee_consent_text_version",
@@ -1398,7 +1398,7 @@
  "idx": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-19 21:00:00.000000",
+ "modified": "2026-12-24 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HR Settings",

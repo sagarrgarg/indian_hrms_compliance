@@ -9,6 +9,8 @@ from frappe.query_builder.functions import Extract
 
 import erpnext
 
+from indian_hrms_compliance.payroll.utils import pay_to
+
 
 def execute(filters=None):
 	columns = get_columns(filters)
@@ -114,7 +116,16 @@ def get_data(filters):
 
 	entry = (
 		frappe.qb.from_(SalarySlip)
-		.select(SalarySlip.employee, SalarySlip.employee_name, SalarySlip.gross_pay, SalarySlip.net_pay)
+		.select(
+			SalarySlip.employee,
+			SalarySlip.employee_name,
+			SalarySlip.gross_pay,
+			SalarySlip.net_pay,
+			SalarySlip.mode_of_payment,
+			SalarySlip.bank_name,
+			SalarySlip.bank_account_no,
+			SalarySlip.ifsc_code,
+		)
 		.where(base_where)
 		.run(as_dict=True)
 	)
@@ -130,18 +141,22 @@ def get_data(filters):
 			"net_pay": d.net_pay,
 		}
 
-		if employee_data_dict.get(d.employee).get("salary_mode") == "Bank":
-			employee["bank"] = employee_data_dict.get(d.employee).get("bank_name")
-			employee["account_no"] = employee_data_dict.get(d.employee).get("bank_ac_no")
+		on_record = employee_data_dict.get(d.employee)
+		# how and where the slip is paid is stored on the slip
+		salary_mode = d.mode_of_payment or on_record.get("salary_mode")
+		if salary_mode == "Bank":
+			account = pay_to(d, on_record)
+			employee["bank"] = account["bank_name"]
+			employee["account_no"] = account["account_no"]
 			if erpnext.get_region() == "India":
-				employee["ifsc"] = employee_data_dict.get(d.employee).get("ifsc_code")
-				employee["micr"] = employee_data_dict.get(d.employee).get("micr_code")
+				employee["ifsc"] = account["ifsc"]
+				# the MICR code is kept on the Employee only: it belongs to the account there
+				if account["account_no"] == on_record.get("bank_ac_no"):
+					employee["micr"] = on_record.get("micr_code")
 		else:
-			employee["account_no"] = employee_data_dict.get(d.employee).get("salary_mode")
+			employee["account_no"] = salary_mode
 
-		if filters.get("type") and employee_data_dict.get(d.employee).get("salary_mode") == filters.get(
-			"type"
-		):
+		if filters.get("type") and salary_mode == filters.get("type"):
 			data.append(employee)
 		elif not filters.get("type"):
 			data.append(employee)

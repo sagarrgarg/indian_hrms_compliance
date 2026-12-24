@@ -619,8 +619,10 @@ class TestOnboardingSetupAndSelfPhoto(HRMSTestSuite):
 		req = pcr.submit_profile_change_request([{"fieldname": "image", "new_value": new_url}])
 		self.assertNotEqual(frappe.db.get_value("Employee", self.photo_emp, "image"), new_url)
 		frappe.set_user("Administrator")
-		# HR's approval is what makes the new photo the checked one
+		# the approval is what makes the new photo the checked one
 		frappe.db.set_value("Employee", self.photo_emp, "self_photo_checked", 0)
+		frappe.get_doc("User", HR_USER).add_roles("Employee Change Approver")
+		frappe.set_user(HR_USER)
 		pcr.approve_profile_change_request(req["name"])
 		emp = frappe.db.get_value("Employee", self.photo_emp, ["image", "self_photo_checked"], as_dict=True)
 		self.assertEqual(emp.image, new_url)

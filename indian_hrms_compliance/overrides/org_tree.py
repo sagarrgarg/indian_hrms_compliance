@@ -294,8 +294,10 @@ def _heads_department(caller_emp: str, department: str) -> bool:
 
 @frappe.whitelist()
 def set_reports_to(employee: str, new_manager: str) -> dict:
-	"""Let a department head re-point a member of THEIR department — without ever
-	granting Employee write access (which would expose salary / statutory IDs).
+	"""Let a department head ask for another manager for a member of THEIR department —
+	without ever granting Employee write access (which would expose salary / statutory IDs).
+	The manager decides on the member's requests, so the change waits for the HR Head or the
+	Director (Employee Profile Change Request); until then the old manager stays.
 
 	Server-side guards, all enforced:
 	  1. Caller is the (acting) head of the target's department — or HR.
@@ -345,17 +347,40 @@ def set_reports_to(employee: str, new_manager: str) -> dict:
 		if _would_cycle(employee, new_manager):
 			frappe.throw(_("That change would create a reporting cycle."))
 
-	old = target.reports_to
-	frappe.db.set_value("Employee", employee, "reports_to", new_manager or None)
-	_rebuild_employee_tree()  # keep NestedSet lft/rgt consistent after the direct write
-	# Audit trail on the employee timeline (Frappe versioning captures the diff).
-	frappe.get_doc("Employee", employee).add_comment(
-		"Info",
-		_("Reporting manager changed from {0} to {1} by {2}").format(
-			old or _("(none)"), new_manager or _("(none)"), caller or frappe.session.user
-		),
+	from indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request import (
+		raise_changes,
 	)
-	return {"employee": employee, "reports_to": new_manager or None, "previous": old}
+
+	request = raise_changes(
+		employee,
+		[{"fieldname": "reports_to", "new_value": new_manager}],
+		reason=_("Asked for in My Department."),
+		head=True,
+	)[0]
+	return {
+		"employee": employee,
+		"reports_to": target.reports_to,
+		"asked_for": new_manager or None,
+		"request": request.name,
+	}
+
+
+def _managers_asked_for(employees) -> dict:
+	"""{employee: the manager an open request asks for}."""
+	Request = frappe.qb.DocType("Employee Profile Change Request")
+	Item = frappe.qb.DocType("Employee Profile Change Item")
+	if not employees:
+		return {}
+	rows = (
+		frappe.qb.from_(Item)
+		.inner_join(Request)
+		.on(Request.name == Item.parent)
+		.select(Request.employee, Item.new_value)
+		.where(Request.status == "Submitted")
+		.where(Item.fieldname == "reports_to")
+		.where(Request.employee.isin(employees))
+	).run()
+	return dict(rows)
 
 
 @frappe.whitelist()
@@ -384,6 +409,15 @@ def get_my_department() -> dict:
 			fields=["name", "employee_name", "designation", "reports_to"],
 			order_by="employee_name asc",
 		)
+		asked_for = _managers_asked_for([m.name for m in members])
+		for m in members:
+			if m.name in asked_for:
+				# the manager waiting for approval, by name ("" when none is asked for)
+				m["asked_for"] = (
+					frappe.db.get_value("Employee", asked_for[m.name], "employee_name")
+					if asked_for[m.name]
+					else _("no manager")
+				)
 		out.append(
 			{
 				"department": d.name,

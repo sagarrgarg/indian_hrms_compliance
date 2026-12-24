@@ -243,6 +243,7 @@ class SalarySlip(AccountsController):
 		self.check_salary_withholding()
 		self.status = self.get_status()
 		validate_active_employee(self.employee)
+		self.set_bank_account()
 		self.validate_dates()
 		self.check_existing()
 
@@ -3960,8 +3961,18 @@ class SalarySlip(AccountsController):
 		)
 		if account_details:
 			self.mode_of_payment = account_details.salary_mode
-			self.bank_name = account_details.bank_name
-			self.bank_account_no = account_details.bank_ac_no
+		self.set_bank_account()
+
+	def set_bank_account(self):
+		"""The slip is paid to the employee's approved account (hr/employee_lock.py), never to
+		one typed here. A submitted slip keeps the account it was submitted with."""
+		account = frappe.db.get_value(
+			"Employee", self.employee, ["bank_name", "bank_ac_no", "ifsc_code"], as_dict=True
+		)
+		if account:
+			self.bank_name = account.bank_name
+			self.bank_account_no = account.bank_ac_no
+			self.ifsc_code = account.ifsc_code
 
 	@frappe.whitelist()
 	def process_salary_based_on_working_days(self):

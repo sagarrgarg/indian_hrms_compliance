@@ -845,6 +845,42 @@ def get_custom_fields():
 				),
 			},
 			{
+				# The three below are written by indian_hrms_compliance.hr.employee_lock:
+				# since when this login belongs to the record, and which bank account came
+				# through an approval.
+				"fieldname": "login_linked_user",
+				"fieldtype": "Data",
+				"label": _("Login on record"),
+				"insert_after": "create_user_permission",
+				"hidden": 1,
+				"read_only": 1,
+				"no_copy": 1,
+				"print_hide": 1,
+				"report_hide": 1,
+			},
+			{
+				"fieldname": "login_linked_on",
+				"fieldtype": "Datetime",
+				"label": _("Login linked on"),
+				"insert_after": "login_linked_user",
+				"hidden": 1,
+				"read_only": 1,
+				"no_copy": 1,
+				"print_hide": 1,
+				"report_hide": 1,
+			},
+			{
+				"fieldname": "approved_bank_key",
+				"fieldtype": "Data",
+				"label": _("Approved bank account"),
+				"insert_after": "iban",
+				"hidden": 1,
+				"read_only": 1,
+				"no_copy": 1,
+				"print_hide": 1,
+				"report_hide": 1,
+			},
+			{
 				"collapsible": 1,
 				"fieldname": "health_insurance_section",
 				"fieldtype": "Section Break",
@@ -2097,11 +2133,13 @@ HIRING_ROLES = (
 	"Hiring Manager",
 	# the MD: final approval of job requisitions after the HR Head, offers outside the pay band
 	"Hiring Approver",
+	# the HR Head and the Director: approve changes of an employee's record (hr/employee_lock.py)
+	"Employee Change Approver",
 )
 
 
 def seed_hiring_roles():
-	"""The two hiring roles exist on every site. Idempotent."""
+	"""The hiring roles and the approver of employee changes exist on every site. Idempotent."""
 	for role in HIRING_ROLES:
 		if not frappe.db.exists("Role", role):
 			frappe.get_doc({"doctype": "Role", "role_name": role, "desk_access": 1, "is_custom": 1}).insert(

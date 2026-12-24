@@ -39,13 +39,16 @@
 						<div class="flex flex-col">
 							<span class="text-sm text-gray-800">{{ m.employee_name }}</span>
 							<span class="text-xs text-gray-400">{{ m.designation || m.name }}</span>
+							<span v-if="m.asked_for" class="text-xs text-amber-700">
+								{{ __("Asked for: {0}. Waits for approval.", [m.asked_for]) }}
+							</span>
 						</div>
 						<FormControl
 							type="select"
 							:options="managerOptions(d, m)"
 							:model-value="m.reports_to || ''"
 							@update:model-value="(val) => repoint(m, val)"
-							:disabled="saving === m.name"
+							:disabled="saving === m.name || !!m.asked_for"
 						/>
 					</div>
 				</div>
@@ -89,7 +92,8 @@ async function repoint(member, newManager) {
 	saving.value = member.name
 	try {
 		await setReportsTo(member.name, newManager)
-		toast.success(__("Reporting line updated"))
+		// the old manager stays until the HR Head or the Director approves
+		toast.success(__("Sent to the HR Head or Director for approval"))
 	} catch (e) {
 		toast.error(e?.messages?.[0] || __("Could not update"))
 	} finally {

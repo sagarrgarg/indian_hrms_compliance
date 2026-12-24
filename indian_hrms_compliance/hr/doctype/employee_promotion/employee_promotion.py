@@ -7,12 +7,14 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import getdate
 
+from indian_hrms_compliance.hr.employee_lock import approved_change, check_property_rows, movable
 from indian_hrms_compliance.hr.utils import update_employee_work_history, validate_active_employee
 
 
 class EmployeePromotion(Document):
 	def validate(self):
 		validate_active_employee(self.employee)
+		check_property_rows(self.promotion_details)
 
 	def before_submit(self):
 		if getdate(self.promotion_date) > getdate():
@@ -28,13 +30,15 @@ class EmployeePromotion(Document):
 		if self.revised_ctc:
 			employee.ctc = self.revised_ctc
 
-		employee.save()
+		with approved_change():
+			employee.save()
 
 	def on_cancel(self):
 		employee = frappe.get_doc("Employee", self.employee)
-		employee = update_employee_work_history(employee, self.promotion_details, cancel=True)
+		with approved_change():
+			employee = update_employee_work_history(employee, movable(self.promotion_details), cancel=True)
 
-		if self.revised_ctc:
-			employee.ctc = self.current_ctc
+			if self.revised_ctc:
+				employee.ctc = self.current_ctc
 
-		employee.save()
+			employee.save()

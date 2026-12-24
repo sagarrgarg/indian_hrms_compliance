@@ -22,6 +22,8 @@ import frappe
 from frappe import _
 from frappe.utils import cint, get_link_to_form
 
+from indian_hrms_compliance.hr.employee_lock import is_approved
+
 DIRECT_ADD_ROLE = "System Manager"
 FLAG = "employee_insert_approved"
 
@@ -81,7 +83,8 @@ def keep_hired_through(doc, method=None):
 			title=_("Offer is taken"),
 		)
 	before = None if doc.is_new() else doc.get_doc_before_save()
-	if not before or may_add_directly():
+	# an approved request was raised by a System Manager (hr/employee_lock.py)
+	if not before or may_add_directly() or is_approved():
 		return
 	changed = [
 		f

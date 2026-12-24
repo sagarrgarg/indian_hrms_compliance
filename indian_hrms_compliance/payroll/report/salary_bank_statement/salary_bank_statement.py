@@ -11,14 +11,17 @@ often unset, leaving it empty).
 Columns match the firm's bank statement layout:
     S. No. | Name | Designation | Bank | A/C No. | IFSC | Amount(net pay)
 
-Bank name / account come from the slip if it stored them, else the Employee;
-IFSC and designation come from the Employee. `download_salary_bank_statement`
+Bank, account and IFSC are the ones stored on the slip (payroll/utils.pay_to), so an
+account approved after the slip was submitted does not redirect it. Designation comes
+from the Employee. `download_salary_bank_statement`
 emits the exact per-company workbook (company header + total row) as .xlsx.
 """
 
 import frappe
 from frappe import _
 from frappe.utils import flt, formatdate, getdate
+
+from indian_hrms_compliance.payroll.utils import pay_to
 
 
 def execute(filters=None):
@@ -55,7 +58,8 @@ def get_rows(filters):
 	sno = 0
 	for s in slips:
 		emp = emp_map.get(s.employee, {})
-		row_bank = s.bank_name or emp.get("bank_name") or ""
+		account = pay_to(s, emp)
+		row_bank = account["bank_name"]
 		if only_bank and row_bank != only_bank:
 			continue
 		if exclude_bank and row_bank == exclude_bank:
@@ -67,8 +71,8 @@ def get_rows(filters):
 				"employee_name": s.employee_name or emp.get("employee_name"),
 				"designation": (emp.get("father_or_husband_name") if use_fh else emp.get("designation")) or "",
 				"bank_name": row_bank,
-				"account_no": s.bank_account_no or emp.get("bank_ac_no") or "",
-				"ifsc": emp.get("ifsc_code") or "",
+				"account_no": account["account_no"],
+				"ifsc": account["ifsc"],
 				"amount": flt(s.net_pay),
 			}
 		)
@@ -84,7 +88,15 @@ def _get_slips(filters):
 	return frappe.get_all(
 		"Salary Slip",
 		filters=conds,
-		fields=["employee", "employee_name", "bank_name", "bank_account_no", "net_pay", "start_date"],
+		fields=[
+			"employee",
+			"employee_name",
+			"bank_name",
+			"bank_account_no",
+			"ifsc_code",
+			"net_pay",
+			"start_date",
+		],
 		order_by="employee_name asc",
 	)
 

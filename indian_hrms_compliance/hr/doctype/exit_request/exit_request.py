@@ -21,6 +21,8 @@ from frappe.model.document import Document
 from frappe.model.naming import make_autoname
 from frappe.utils import add_days, cint, date_diff, formatdate, getdate, strip_html, today
 
+from indian_hrms_compliance.hr.employee_lock import approved_change
+
 OPEN_STATUSES = ("Draft", "Pending Approval", "Approved")
 CLOSED_STATUSES = ("Completed", "Rejected", "Withdrawn")
 HR_ROLES = ("HR Manager", "HR User", "System Manager")
@@ -446,7 +448,8 @@ class ExitRequest(Document):
 		emp.relieving_date = self.intended_last_working_date
 		if emp.meta.has_field("reason_for_leaving") and not emp.reason_for_leaving:
 			emp.reason_for_leaving = ": ".join(filter(None, [self.request_type, self.reason_category]))
-		emp.save(ignore_permissions=True)
+		with approved_change():
+			emp.save(ignore_permissions=True)
 
 	def reassign_reportees(self, emp):
 		"""ERPNext refuses to relieve a manager who still has active reportees."""
@@ -470,7 +473,8 @@ class ExitRequest(Document):
 			reportee.flags.ignore_validate = True
 			reportee.flags.ignore_mandatory = True
 			reportee.flags.ignore_links = True
-			reportee.save(ignore_permissions=True)
+			with approved_change():
+				reportee.save(ignore_permissions=True)
 
 	def start_full_and_final(self):
 		if self.full_and_final():

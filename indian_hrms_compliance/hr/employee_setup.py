@@ -25,6 +25,8 @@ import frappe
 from frappe import _
 from frappe.utils import add_months, cint, flt, getdate
 
+from indian_hrms_compliance.hr.employee_lock import approved_change
+
 ESS_ROLES = ("Employee", "Employee Self Service")
 SETUP_ROLES = ("HR Manager", "HR User", "System Manager")
 
@@ -170,8 +172,9 @@ def setup_new_employee(data):
 			mark_converted,
 		)
 
-		mark_converted(d.onboarding_application, emp.name)
+		notes = mark_converted(d.onboarding_application, emp.name)
 		log.append(_("Onboarding application {0} marked Converted.").format(d.onboarding_application))
+		log.extend(notes)
 
 	frappe.db.commit()
 	return {"employee": emp.name, "user": emp.user_id, "log": log}
@@ -283,7 +286,8 @@ def _create_user(d, emp, state):
 	# from any User not mapped to an Employee. Linking also adds the native
 	# Company + Employee User Permissions (create_user_permission).
 	emp.user_id = user.name
-	emp.save()
+	with approved_change():
+		emp.save()
 
 	roles = [r for r in ESS_ROLES if frappe.db.exists("Role", r)]
 	if roles:

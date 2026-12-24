@@ -22,6 +22,7 @@ import frappe
 from frappe import _
 from frappe.utils import getdate, today
 
+from indian_hrms_compliance.hr.employee_lock import approved_change, is_approved
 from indian_hrms_compliance.overrides.employee_master import PERSON_LEVEL_FIELDS
 
 MAKERS = frozenset({"HR Manager", "System Manager"})
@@ -172,7 +173,8 @@ def close_virtual_record(employee: str, relieving_date: str | None = None) -> st
 	doc.status = "Left"
 	doc.relieving_date = getdate(relieving_date or today())
 	doc.flags.closing_virtual_record = True
-	doc.save()
+	with approved_change():
+		doc.save()
 	return doc.name
 
 
@@ -217,7 +219,7 @@ def keep_virtual_identity(doc, method=None):
 		return
 
 	ticked_now = doc.is_new() or not (before and before.get("is_virtual_employee"))
-	if ticked_now and not doc.flags.get("making_virtual_record"):
+	if ticked_now and not doc.flags.get("making_virtual_record") and not is_approved():
 		_check_maker()
 	if not doc.get("virtual_of"):
 		real = _real_sibling(doc)

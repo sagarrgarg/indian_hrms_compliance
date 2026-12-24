@@ -5,6 +5,8 @@
 import frappe
 from frappe import _, get_all
 
+from indian_hrms_compliance.payroll.utils import pay_to
+
 
 def execute(filters=None):
 	columns = [
@@ -64,8 +66,7 @@ def execute(filters=None):
 	payroll_entries = get_payroll_entries(accounts, filters)
 	salary_slips = get_salary_slips(payroll_entries)
 
-	if frappe.db.has_column("Employee", "ifsc_code"):
-		get_emp_bank_ifsc_code(salary_slips)
+	set_employee_account(salary_slips)
 
 	for salary in salary_slips:
 		if (
@@ -124,6 +125,7 @@ def get_salary_slips(payroll_entries):
 			"net_pay",
 			"bank_name",
 			"bank_account_no",
+			"ifsc_code",
 			"payroll_entry",
 			"employee",
 			"employee_name",
@@ -145,14 +147,20 @@ def get_salary_slips(payroll_entries):
 	return salary_slips
 
 
-def get_emp_bank_ifsc_code(salary_slips):
-	emp_names = [d.employee for d in salary_slips]
-	ifsc_codes = get_all("Employee", [("name", "IN", emp_names)], ["ifsc_code", "name"])
-
-	ifsc_codes_map = {code.name: code.ifsc_code for code in ifsc_codes}
+def set_employee_account(salary_slips):
+	"""Bank, account and IFSC of each slip, from one place (payroll/utils.pay_to)."""
+	employees = get_all(
+		"Employee",
+		[("name", "IN", [d.employee for d in salary_slips])],
+		["name", "bank_name", "bank_ac_no", "ifsc_code"],
+	)
+	employees = {d.name: d for d in employees}
 
 	for slip in salary_slips:
-		slip["ifsc_code"] = ifsc_codes_map[slip.employee]
+		account = pay_to(slip, employees.get(slip.employee))
+		slip["bank_name"] = account["bank_name"]
+		slip["bank_account_no"] = account["account_no"]
+		slip["ifsc_code"] = account["ifsc"]
 
 	return salary_slips
 

@@ -104,6 +104,7 @@ import { createResource, FeatherIcon } from "frappe-ui"
 import { computed, inject, onMounted, ref } from "vue"
 import EmployeeAvatar from "@/components/EmployeeAvatar.vue"
 import EmptyState from "@/components/EmptyState.vue"
+import { pendingApprovals } from "@/data/approvals"
 
 import {
 	unreadNotificationsCount,
@@ -143,6 +144,11 @@ function markAsRead(name) {
 }
 
 function getItemRoute(item) {
+	if (item.reference_document_type === "Employee Profile Change Request") {
+		// one that waits for this user is in the approvals; the rest are about their own record
+		const waits = (pendingApprovals.data || []).some((i) => i.name === item.reference_document_name)
+		return { name: waits ? "ApprovalsInbox" : "MyProfileUpdates" }
+	}
 	const doctype = (item.reference_document_type || "").replace(/\s+/g, "")
 	// No document yet (e.g. a missing attendance alert): open the form to raise one.
 	if (!item.reference_document_name && router.hasRoute(`${doctype}FormView`)) {

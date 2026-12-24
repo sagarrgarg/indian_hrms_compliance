@@ -20,10 +20,11 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import flt, getdate
 
-from indian_hrms_compliance.hr import pay_assignment, statutory_ids, virtual_employee
+from indian_hrms_compliance.hr import employee_lock, pay_assignment, statutory_ids, virtual_employee
 from indian_hrms_compliance.hr.doctype.employee_onboarding_application import (
 	employee_onboarding_application as eoa,
 )
+from indian_hrms_compliance.hr.employee_lock import unapproved_accounts
 from indian_hrms_compliance.tests.legacy_forms import legacy
 from indian_hrms_compliance.tests.pay_fixture import active_structure
 from indian_hrms_compliance.tests.utils import HRMSTestSuite
@@ -175,6 +176,78 @@ class TestPayAndVirtualRecords(HRMSTestSuite):
 		)
 		app.save(ignore_permissions=True)
 		return app
+
+	def converted(self, by, **extra):
+		"""Fill the form as ``by`` and create the employee as HR."""
+		frappe.set_user(by)
+		app = self.application()
+		frappe.set_user("Administrator")
+		self.ready(app, **extra)
+		with patch("frappe.db.commit"):
+			return app, eoa.create_employee(app.name)["employee"]
+
+	def test_an_account_the_candidate_gave_is_on_the_record(self):
+		if not self.leave_policy:
+			self.skipTest("A submitted Leave Policy is needed.")
+		app, employee = self.converted("Guest")
+		self.assertEqual(app.bank_details_by, "Candidate")
+		self.assertEqual(frappe.db.get_value("Employee", employee, "bank_ac_no"), "123456789012")
+		self.assertFalse(frappe.db.exists("Employee Profile Change Request", {"employee": employee}))
+		self.assertNotIn(employee, unapproved_accounts())
+
+	def test_an_account_hr_typed_waits_for_approval(self):
+		if not self.leave_policy:
+			self.skipTest("A submitted Leave Policy is needed.")
+		app = self.application()
+		self.assertEqual(app.bank_details_by, "HR")  # HR on the candidate's own link
+		app, employee = self.converted("Guest", bank_ac_no="999988887777")
+		self.assertEqual(app.bank_details_by, "HR")
+		self.assertFalse(frappe.db.get_value("Employee", employee, "bank_ac_no"))
+		request = frappe.get_doc("Employee Profile Change Request", {"employee": employee})
+		self.assertEqual((request.status, request.raised_side), ("Submitted", "HR"))
+		# no login: the HR Head or Director decides, with the employee's signed letter
+		self.assertEqual(request.waits_for, "HR Head or Director")
+		self.assertIn("999988887777", [row.new_value for row in request.changes])
+
+	def test_an_account_on_a_form_from_before_waits_for_approval(self):
+		if not self.leave_policy:
+			self.skipTest("A submitted Leave Policy is needed.")
+		frappe.set_user("Guest")
+		app = self.application()
+		frappe.set_user("Administrator")
+		self.ready(app)
+		app.db_set("bank_details_by", None)
+		with patch("frappe.db.commit"):
+			employee = eoa.create_employee(app.name)["employee"]
+		self.assertFalse(frappe.db.get_value("Employee", employee, "bank_ac_no"))
+		self.assertTrue(frappe.db.exists("Employee Profile Change Request", {"employee": employee}))
+
+	def test_a_joiners_login_is_theirs_only_when_the_offer_went_to_it(self):
+		"""HR changing the email on the joining form, or typing one for a walk-in, does not get a
+		login that approves as the employee."""
+		doc = frappe._dict(
+			user_id="pv.joiner@example.com",
+			personal_email="pv.joiner@example.com",
+			job_offer="ZZ-OFFER",
+			name="ZZ-EMP",
+			first_name="Nobody",
+			date_of_birth="1901-01-01",
+		)
+		offers = (
+			({"applicant_email": "PV.Joiner@example.com", "signed_offer": None}, True),
+			({"applicant_email": "someone.else@example.com", "signed_offer": None}, False),
+			({"applicant_email": "pv.joiner@example.com", "signed_offer": "/private/files/o.pdf"}, False),
+		)
+		frappe.flags.in_new_employee_setup = True
+		try:
+			for offer, theirs in offers:
+				with patch.object(employee_lock.frappe.db, "get_value", return_value=frappe._dict(offer)):
+					with patch.object(employee_lock.frappe.db, "exists", return_value=None):
+						self.assertEqual(employee_lock._login_is_theirs(doc), theirs, offer)
+			with patch.object(employee_lock.frappe.db, "exists", return_value=None):
+				self.assertFalse(employee_lock._login_is_theirs(frappe._dict(doc, job_offer=None)))
+		finally:
+			frappe.flags.in_new_employee_setup = False
 
 	def check(self, app, label="Earlier salary this tax year"):
 		return next(c for c in eoa.setup_checks(app) if c["label"] == label)

@@ -9,7 +9,8 @@ export const editableProfileFields = createResource({
 	cache: "indian_hrms_compliance:editable_profile_fields",
 })
 
-// Submit a profile change request: { changes: [{fieldname, new_value}, ...], dpdp_consent: 1 }.
+// Submit a profile change request: { changes: [{fieldname, new_value} or, for a table,
+// {fieldname, rows}, ...], proof: file_url of the cheque or passbook, dpdp_consent: 1 }.
 export const submitProfileChange = createResource({
 	url: `${M}.submit_profile_change_request`,
 })
@@ -19,7 +20,8 @@ export const withdrawProfileChange = createResource({
 	url: `${M}.withdraw_profile_change_request`,
 })
 
-// History of the current employee's past profile change requests.
+// The requests about the current employee, raised by them or by HR. One HR raised that waits
+// for them has `to_approve`: the card with Approve and Reject.
 export const myProfileChangeRequests = createResource({
 	url: `${M}.get_my_profile_change_requests`,
 	auto: true,

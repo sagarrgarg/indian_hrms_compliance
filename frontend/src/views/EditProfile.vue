@@ -20,7 +20,8 @@
 					<div class="font-semibold mb-1">{{ __("How this works") }}</div>
 					<ul class="list-disc pl-5 space-y-1">
 						<li>{{ __("Edit only the fields that changed. Leave the rest blank.") }}</li>
-						<li>{{ __("HR will review and approve before your record is updated.") }}</li>
+						<li>{{ __("The HR Head or the Director approves before your record is updated.") }}</li>
+						<li>{{ __("A new bank account needs a photo of the cancelled cheque or the passbook.") }}</li>
 						<li>{{ __("Sensitive fields (PAN, Aadhaar, bank a/c) show only the last few characters of your current value.") }}</li>
 					</ul>
 				</div>
@@ -61,7 +62,10 @@
 						</span>
 					</div>
 
-					<div v-if="f.current" class="text-xs text-gray-500">
+					<div v-if="f.columns" class="text-xs text-gray-500">
+						{{ __("On file: {0} row(s)", [f.rows.length]) }}
+					</div>
+					<div v-else-if="f.current" class="text-xs text-gray-500">
 						{{ __("On file:") }} <span class="font-mono">{{ f.current }}</span>
 					</div>
 					<div v-else class="text-xs text-gray-400 italic">
@@ -77,6 +81,17 @@
 							{{ __("The new photo goes to HR with this request.") }}
 						</div>
 					</div>
+					<template v-else-if="f.columns">
+						<Button v-if="!rows[f.fieldname]" variant="subtle" @click="openRows(f)">
+							{{ __("Change") }}
+						</Button>
+						<template v-else>
+							<RowsEditor v-model="rows[f.fieldname]" :columns="f.columns" />
+							<Button variant="ghost" size="sm" @click="delete rows[f.fieldname]">
+								{{ __("Leave as it is") }}
+							</Button>
+						</template>
+					</template>
 					<input
 						v-else-if="!isSelect(f) && !isTextarea(f)"
 						:type="inputType(f)"
@@ -103,6 +118,21 @@
 					<div v-if="f.description" class="text-xs text-gray-400 mt-1">{{ f.description }}</div>
 				</div>
 
+				<!-- Proof of a new bank account -->
+				<div v-if="needsProof" class="bg-white rounded-xl border border-gray-100 p-4 flex flex-col gap-2">
+					<label class="text-sm font-medium text-gray-800">
+						{{ __("Cancelled cheque or passbook of the new account") }} *
+					</label>
+					<input
+						type="file"
+						accept="image/*,application/pdf"
+						class="text-sm"
+						@change="uploadProof($event.target.files[0])"
+					/>
+					<div v-if="proofUploading" class="text-xs text-gray-500">{{ __("Uploading…") }}</div>
+					<div v-else-if="proof" class="text-xs text-green-700">{{ __("Uploaded.") }}</div>
+				</div>
+
 				<!-- Consent -->
 				<div class="bg-white rounded-xl border border-gray-100 p-4 flex items-start gap-3">
 					<input type="checkbox" v-model="consent" class="mt-1" />
@@ -120,10 +150,10 @@
 						variant="solid"
 						class="w-full py-5 text-base"
 						:loading="submitProfileChange.loading"
-						:disabled="changedCount === 0 || !consent"
+						:disabled="changedCount === 0 || !consent || (needsProof && !proof)"
 						@click="onSubmit"
 					>
-						{{ __("Submit {0} change(s) for HR approval", [changedCount]) }}
+						{{ __("Submit {0} change(s) for approval", [changedCount]) }}
 					</Button>
 				</div>
 			</div>
@@ -138,7 +168,9 @@ import { IonPage, IonHeader, IonContent } from "@ionic/vue"
 import { Button, FeatherIcon, call, toast } from "frappe-ui"
 
 import EmptyState from "@/components/EmptyState.vue"
+import RowsEditor from "@/components/RowsEditor.vue"
 import SelfPhotoPicker from "@/components/SelfPhotoPicker.vue"
+import { FileAttachment } from "@/composables"
 import { editableProfileFields, submitProfileChange } from "@/data/profileChange"
 import { blobToBase64 } from "@/utils/faceCheck"
 
@@ -150,6 +182,27 @@ const socket = inject("$socket")
 const proposed = reactive({})
 const consent = ref(false)
 const photoUploading = ref(false)
+// fieldname → the edited rows of a table (family, education), only once it is opened
+const rows = reactive({})
+const proof = ref("")
+const proofUploading = ref(false)
+
+function openRows(f) {
+	rows[f.fieldname] = f.rows.map((r) => ({ ...r }))
+}
+
+async function uploadProof(file) {
+	proof.value = ""
+	if (!file) return
+	proofUploading.value = true
+	try {
+		proof.value = (await new FileAttachment(file).upload()).file_url
+	} catch {
+		// FileAttachment has shown the reason
+	} finally {
+		proofUploading.value = false
+	}
+}
 
 // The checked photo is stored with the employee's files; the request carries its URL.
 async function uploadPhoto(photo) {
@@ -208,8 +261,12 @@ onBeforeUnmount(() => {
 	socket.off("list_update", onEmployeeUpdate)
 })
 
-const changedCount = computed(() =>
-	Object.values(proposed).filter((v) => v !== null && String(v).trim() !== "").length
+const filled = (v) => v !== null && v !== undefined && String(v).trim() !== ""
+const changedCount = computed(
+	() => Object.values(proposed).filter(filled).length + Object.keys(rows).length
+)
+const needsProof = computed(() =>
+	(editableProfileFields.data || []).some((f) => f.needs_proof && filled(proposed[f.fieldname]))
 )
 
 function isSelect(f) {
@@ -233,16 +290,17 @@ function selectOptions(f) {
 
 function onSubmit() {
 	const changes = Object.entries(proposed)
-		.filter(([, v]) => v !== null && String(v).trim() !== "")
+		.filter(([, v]) => filled(v))
 		.map(([fieldname, new_value]) => ({ fieldname, new_value: String(new_value).trim() }))
+		.concat(Object.entries(rows).map(([fieldname, r]) => ({ fieldname, rows: r })))
 	if (!changes.length) return
 	submitProfileChange.submit(
-		{ changes, dpdp_consent: 1 },
+		{ changes, dpdp_consent: 1, proof: needsProof.value ? proof.value : null },
 		{
 			onSuccess(result) {
 				toast({
 					title: __("Submitted"),
-					text: __("Sent {0} change(s) to HR for approval.", [result?.count ?? changes.length]),
+					text: __("Sent {0} change(s) for approval.", [result?.count ?? changes.length]),
 					icon: "check-circle",
 					position: "bottom-center",
 					iconClasses: "text-green-500",

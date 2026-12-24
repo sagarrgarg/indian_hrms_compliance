@@ -9,6 +9,7 @@ from frappe.model.naming import make_autoname, set_name_by_naming_series
 from frappe.utils import add_years, cint, get_link_to_form, getdate
 
 from erpnext.setup.doctype.employee.employee import Employee
+from indian_hrms_compliance.hr.employee_lock import is_approved
 from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 PAN_RE = re.compile(r"^[A-Z]{5}[0-9]{4}[A-Z]$")
@@ -426,6 +427,16 @@ def validate_unique_statutory_person(doc, method=None):
 			as_dict=True,
 		)
 		if clash:
+			from indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request import (
+				_sees_all,
+			)
+
+			if not _sees_all(frappe.session.user):
+				# an employee asking for a change is not told whose number it is
+				frappe.throw(
+					_("This {0} is already on another employee's record. Ask HR to check it.").format(label),
+					title=_("Duplicate {0}").format(label),
+				)
 			frappe.throw(
 				_(
 					"{0} {1} is already linked to a different person (Employee {2}, User {3}). "
@@ -611,8 +622,9 @@ def _backfill_primary_employer(dry_run=True):
 def backfill_primary_employer(dry_run=1):
 	"""HR-triggerable backfill of the Primary Employer flag (see
 	_backfill_primary_employer). Defaults to a dry run that only reports what it
-	*would* do; pass dry_run=0 to actually write."""
-	frappe.only_for(("HR Manager", "HR User", "System Manager"))
+	*would* do; pass dry_run=0 to actually write, which only a System Manager does: nobody
+	else changes an employee without an approval (hr/employee_lock.py)."""
+	frappe.only_for(("HR Manager", "HR User", "System Manager") if cint(dry_run) else "System Manager")
 	return _backfill_primary_employer(dry_run=cint(dry_run))
 
 
@@ -682,7 +694,12 @@ def apply_biometric_id_rules(doc, method=None):
 	old_value = ((before.get(BIOMETRIC_ID_FIELD) if before else "") or "").strip()
 	new_value = (doc.get(BIOMETRIC_ID_FIELD) or "").strip()
 
-	if old_value and new_value != old_value and "System Manager" not in frappe.get_roles():
+	if (
+		old_value
+		and new_value != old_value
+		and "System Manager" not in frappe.get_roles()
+		and not is_approved()  # an approved request (hr/employee_lock.py)
+	):
 		frappe.throw(
 			_("The Biometric / Attendance Device ID is locked once set. Only a System Manager can change it."),
 			title=_("Not Permitted"),

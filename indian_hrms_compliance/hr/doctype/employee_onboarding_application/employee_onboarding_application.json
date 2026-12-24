@@ -47,6 +47,7 @@
   "bank_ac_no",
   "col_bank",
   "ifsc_code",
+  "bank_details_by",
   "address_docs_section",
   "current_address",
   "same_as_current_address",
@@ -377,6 +378,15 @@
    "fieldtype": "Data",
    "label": "IFSC Code",
    "description": "Format HDFC0001234 (4 letters + 0 + 6 alphanumeric)."
+  },
+  {
+   "fieldname": "bank_details_by",
+   "fieldtype": "Select",
+   "options": "\nCandidate\nHR",
+   "label": "Bank Details Given By",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "When HR typed the account, the employee approves it in the app before salary goes there."
   },
   {
    "fieldname": "address_docs_section",
@@ -937,7 +947,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-21 12:00:00.000000",
+ "modified": "2026-12-24 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Employee Onboarding Application",

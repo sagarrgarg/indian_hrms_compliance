@@ -213,6 +213,7 @@ frappe.ui.form.on("Employee", {
 		// Lock Permanent Address while "same as current" is ticked; the server
 		// (apply_address_copy_rules) re-applies the copy on save regardless.
 		if (!frm.fields_dict.permanent_address_same_as_current) return;
+		if (frm.ihc_locked) return; // employee_change_request.js: nothing is edited here
 		const same = !!frm.doc.permanent_address_same_as_current;
 		frm.set_df_property("permanent_address", "read_only", same ? 1 : 0);
 	},
@@ -242,6 +243,8 @@ frappe.ui.form.on("Employee", {
 		const can_write = frm.perm && frm.perm[0] && frm.perm[0].write;
 
 		frappe.db.get_single_value("HR Settings", "biometric_id_mode").then((mode) => {
+			// the locked form edits nothing (employee_change_request.js)
+			if (frm.ihc_locked) return;
 			mode = mode || "Manual";
 
 			// Read-only once a value exists (unless System Manager); always

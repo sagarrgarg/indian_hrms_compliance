@@ -10,11 +10,22 @@
   "request_info_section",
   "employee",
   "employee_name",
-  "col_request_1",
   "company",
+  "reason",
+  "col_request_1",
+  "change_group",
+  "raised_side",
+  "raised_by",
   "submitted_at",
+  "review_section",
+  "review_html",
+  "papers_section",
+  "proof",
+  "col_papers",
+  "signed_letter",
   "status_section",
   "status",
+  "waits_for",
   "col_status",
   "reviewed_by",
   "reviewed_at",
@@ -29,52 +40,291 @@
   "consent_ip"
  ],
  "fields": [
-  {"fieldname": "request_info_section", "fieldtype": "Section Break", "label": "Request"},
-  {"fieldname": "employee", "fieldtype": "Link", "options": "Employee", "label": "Employee", "reqd": 1, "in_list_view": 1, "in_standard_filter": 1},
-  {"fieldname": "employee_name", "fieldtype": "Data", "label": "Employee Name", "read_only": 1, "fetch_from": "employee.employee_name", "in_list_view": 1},
-  {"fieldname": "col_request_1", "fieldtype": "Column Break"},
-  {"fieldname": "company", "fieldtype": "Link", "options": "Company", "label": "Company", "read_only": 1, "fetch_from": "employee.company", "in_standard_filter": 1},
-  {"fieldname": "submitted_at", "fieldtype": "Datetime", "label": "Submitted At", "read_only": 1, "no_copy": 1, "in_list_view": 1},
-
-  {"fieldname": "status_section", "fieldtype": "Section Break", "label": "Status"},
-  {"fieldname": "status", "fieldtype": "Select", "options": "Submitted\nApproved\nRejected\nWithdrawn", "default": "Submitted", "label": "Status", "reqd": 1, "in_list_view": 1, "in_standard_filter": 1},
-  {"fieldname": "col_status", "fieldtype": "Column Break"},
-  {"fieldname": "reviewed_by", "fieldtype": "Link", "options": "User", "label": "Reviewed By", "read_only": 1, "no_copy": 1},
-  {"fieldname": "reviewed_at", "fieldtype": "Datetime", "label": "Reviewed At", "read_only": 1, "no_copy": 1},
-  {"fieldname": "review_notes", "fieldtype": "Small Text", "label": "Review Notes", "description": "Required when rejecting. Shown to the employee."},
-
-  {"fieldname": "changes_section", "fieldtype": "Section Break", "label": "Proposed Changes", "description": "Each row is one Employee field with the current value and the new value the employee proposes."},
-  {"fieldname": "changes", "fieldtype": "Table", "label": "Changes", "options": "Employee Profile Change Item", "reqd": 1},
-
-  {"fieldname": "consent_section", "fieldtype": "Section Break", "label": "Consent (DPDP Act, 2023)"},
-  {"fieldname": "dpdp_consent", "fieldtype": "Check", "label": "I confirm the information above is accurate and consent to its processing for employment records.", "default": "0"},
-  {"fieldname": "consent_text_version", "fieldtype": "Data", "label": "Consent Text Version", "read_only": 1, "default": "1.0"},
-  {"fieldname": "col_consent", "fieldtype": "Column Break"},
-  {"fieldname": "consent_timestamp", "fieldtype": "Datetime", "label": "Consent Given At", "read_only": 1, "no_copy": 1},
-  {"fieldname": "consent_ip", "fieldtype": "Data", "label": "Consent Source IP", "read_only": 1, "no_copy": 1}
+  {
+   "fieldname": "request_info_section",
+   "fieldtype": "Section Break",
+   "label": "Request"
+  },
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "options": "Employee",
+   "label": "Employee",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "employee_name",
+   "fieldtype": "Data",
+   "label": "Employee Name",
+   "read_only": 1,
+   "fetch_from": "employee.employee_name",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "options": "Company",
+   "label": "Company",
+   "read_only": 1,
+   "fetch_from": "employee.company",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "read_only": 1
+  },
+  {
+   "fieldname": "col_request_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "change_group",
+   "fieldtype": "Select",
+   "options": "\nPersonal and Bank\nJob and Statutory",
+   "label": "Fields",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "raised_side",
+   "fieldtype": "Select",
+   "options": "\nEmployee\nHR\nDepartment Head",
+   "label": "Raised As",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "raised_by",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Raised By",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "submitted_at",
+   "fieldtype": "Datetime",
+   "label": "Submitted At",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "review_section",
+   "fieldtype": "Section Break",
+   "label": "What Changes"
+  },
+  {
+   "fieldname": "review_html",
+   "fieldtype": "HTML",
+   "label": "What Changes"
+  },
+  {
+   "depends_on": "eval:doc.change_group != 'Job and Statutory'",
+   "fieldname": "papers_section",
+   "fieldtype": "Section Break",
+   "label": "Papers"
+  },
+  {
+   "fieldname": "proof",
+   "fieldtype": "Attach",
+   "label": "Proof of Bank Account",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "Cancelled cheque or passbook of the new account."
+  },
+  {
+   "fieldname": "col_papers",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "signed_letter",
+   "fieldtype": "Attach",
+   "label": "Letter Signed by the Employee",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "Needed when HR raises the request and the employee cannot approve it in the app."
+  },
+  {
+   "fieldname": "status_section",
+   "fieldtype": "Section Break",
+   "label": "Status"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "options": "Submitted\nApproved\nRejected\nWithdrawn",
+   "default": "Submitted",
+   "label": "Status",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "waits_for",
+   "fieldtype": "Select",
+   "options": "\nEmployee\nHR Head or Director",
+   "label": "Waits For",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "col_status",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "reviewed_by",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Reviewed By",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "reviewed_at",
+   "fieldtype": "Datetime",
+   "label": "Reviewed At",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "review_notes",
+   "fieldtype": "Small Text",
+   "label": "Review Notes",
+   "description": "The reason when rejected. Shown to the employee.",
+   "read_only": 1
+  },
+  {
+   "fieldname": "changes_section",
+   "fieldtype": "Section Break",
+   "label": "Stored Values",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "changes",
+   "fieldtype": "Table",
+   "label": "Changes",
+   "options": "Employee Profile Change Item",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "consent_section",
+   "fieldtype": "Section Break",
+   "label": "Consent (DPDP Act, 2023)"
+  },
+  {
+   "fieldname": "dpdp_consent",
+   "fieldtype": "Check",
+   "label": "I confirm the information above is accurate and consent to its processing for employment records.",
+   "default": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "consent_text_version",
+   "fieldtype": "Data",
+   "label": "Consent Text Version",
+   "read_only": 1,
+   "default": "1.0"
+  },
+  {
+   "fieldname": "col_consent",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "consent_timestamp",
+   "fieldtype": "Datetime",
+   "label": "Consent Given At",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "consent_ip",
+   "fieldtype": "Data",
+   "label": "Consent Source IP",
+   "read_only": 1,
+   "no_copy": 1
+  }
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-06-04 00:00:00.000000",
+ "modified": "2026-12-24 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Employee Profile Change Request",
  "naming_rule": "Expression",
  "owner": "Administrator",
  "permissions": [
-  {"create": 1, "delete": 1, "email": 1, "export": 1, "print": 1, "read": 1, "report": 1, "role": "System Manager", "share": 1, "write": 1},
-  {"create": 1, "delete": 0, "email": 1, "export": 1, "print": 1, "read": 1, "report": 1, "role": "HR Manager", "share": 1, "write": 1},
-  {"create": 1, "delete": 0, "email": 1, "export": 1, "print": 1, "read": 1, "report": 1, "role": "HR User", "share": 1, "write": 1},
-  {"create": 1, "delete": 0, "email": 1, "print": 1, "read": 1, "report": 0, "role": "Employee", "share": 0, "write": 1, "if_owner": 1}
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "delete": 1
+  },
+  {
+   "role": "HR Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1
+  },
+  {
+   "role": "HR User",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1
+  },
+  {
+   "role": "Employee Change Approver",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1
+  },
+  {
+   "role": "Employee",
+   "read": 1,
+   "print": 1
+  }
  ],
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": [
-  {"title": "Submitted", "color": "Orange"},
-  {"title": "Approved", "color": "Green"},
-  {"title": "Rejected", "color": "Red"},
-  {"title": "Withdrawn", "color": "Gray"}
+  {
+   "title": "Submitted",
+   "color": "Orange"
+  },
+  {
+   "title": "Approved",
+   "color": "Green"
+  },
+  {
+   "title": "Rejected",
+   "color": "Red"
+  },
+  {
+   "title": "Withdrawn",
+   "color": "Gray"
+  }
  ],
  "title_field": "employee_name",
- "track_changes": 1
+ "track_changes": 1,
+ "in_create": 1
 }

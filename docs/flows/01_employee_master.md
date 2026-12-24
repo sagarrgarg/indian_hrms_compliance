@@ -20,6 +20,43 @@
 
 ---
 
+## How the record is changed (since December 2026)
+
+Once an Employee exists, nobody edits it. The form is read-only, and the server refuses every save by hand for every role: the form, Data Import, bulk edit, the API, and a row of one of its tables written on its own (`hr/employee_lock.py`). A field changes only through:
+
+1. **An approved Employee Profile Change Request.** One side raises it, the other approves.
+
+   | Fields | Raised by | Approved by |
+   |---|---|---|
+   | Personal and bank: name, birth date, PAN, Aadhaar, phone, address, family, education, documents, bank account | The employee, in the app | The HR Head or the Director |
+   | The same | HR, with **Request Change** on the Employee | The employee, in the app |
+   | Job and statutory: department, designation, manager, status, joining date, UAN, ESIC number and the rest | HR | The HR Head or the Director |
+   | Reports To only | The department's head, in My Department | The HR Head or the Director |
+
+2. **A document with its own steps**: Employee Transfer, Employee Promotion, Exit Request, Probation Review, Create Employee, a virtual record. A transfer or a promotion carries no personal, bank or login field.
+
+Rules of a request:
+
+- "The HR Head or the Director" is whoever holds the role **Employee Change Approver**, given by hand. It is not HR Manager, and Administrator does not count. Nobody approves a request they raised, nor one about their own record, nor while using somebody else's login.
+- HR changing their own personal details counts as the employee, so the HR Head or the Director approves.
+- The employee cannot approve when they have left, have no login, or their login was linked less than 30 days before the request or after it. The HR Head or the Director then approves, with a letter signed by the employee attached.
+- The login of a new joiner is theirs from the first day only when it is the email they accepted the offer with, on their private link. One typed for a walk-in, or changed on the joining form, counts as linked on the day the employee was made.
+- A new bank account needs the cancelled cheque or the passbook. The papers of a request are not deleted, moved or replaced, before or after the decision.
+- A request does not change once raised. Whoever raised it withdraws it and raises another. A field waits in one request at a time.
+- A request is refused when the record was changed after it was raised.
+- After the decision the request keeps only the last digits of account and ID numbers. The full value is on the Employee and in its version history.
+
+The bank account:
+
+- An approved account reaches draft payslips. A submitted payslip keeps the account it was submitted with, and the payment reports pay to the account on the payslip.
+- ERPNext's Bank Account of an employee must be the approved one. After a change the old one is disabled.
+- On the joining form, an account the candidate gave and HR checked goes on the record, and the new employee is told which account it is. One HR typed waits for approval like any other change.
+- A daily check, and the HR Command Centre, show every account that has no approval behind it.
+
+HR still asks for, verifies and sends back the employee's documents on the form, but not their own. Two employees are never merged into one, and only a System Manager gives an employee another ID.
+
+---
+
 ## What's already on Employee today
 
 ### Native ERPNext (108 fields)

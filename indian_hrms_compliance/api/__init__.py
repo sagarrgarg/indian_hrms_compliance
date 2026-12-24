@@ -131,7 +131,7 @@ def _broadcast_hr_inbox_refresh() -> None:
 	"""All HR-role users refresh their inbox. Small fan-out — HR teams are small."""
 	from indian_hrms_compliance.hr.utils import get_users_with_roles
 
-	for u in get_users_with_roles("HR Manager", "HR User"):
+	for u in get_users_with_roles("HR Manager", "HR User", "Employee Change Approver"):
 		_pwa_refetch(list(_INBOX_CACHE_KEYS), user=u)
 
 
@@ -160,9 +160,9 @@ _REQUESTER_CACHE_KEYS_BY_DOCTYPE: dict[str, tuple[str, ...]] = {
 		"indian_hrms_compliance:my_task_summary",
 	),
 	"Employee Grievance": ("indian_hrms_compliance:my_grievances",),
-	# Profile Change + Onboarding Application don't have a per-employee resource
-	# on the PWA today; their consequence (Employee record changes) auto-pushes
-	# via the Employee list_update subscription used by Profile.vue.
+	# Profile Change refreshes the employee's screens itself (_refresh_screens). The
+	# Onboarding Application has no per-employee resource; its consequence (Employee record
+	# changes) auto-pushes via the Employee list_update subscription used by Profile.vue.
 	"Employee Profile Change Request": (),
 	"Employee Onboarding Application": (),
 }
@@ -3907,37 +3907,32 @@ def _decide_clearance(row: str, status: str, comment: str | None) -> dict:
 
 
 def _pending_profile_change_approvals(user: str) -> list[dict]:
-	"""Employee Profile Change Requests awaiting HR review. Visible to anyone
-	holding an HR role (the doctype permission gate). Approval = apply the
-	requested field changes to the Employee record."""
-	if not _is_hr_user(user):
-		return []
-	filters: dict = {"status": "Submitted"}
-	scope = _hr_company_scope(user)
-	if scope is not None:
-		filters["company"] = ("in", scope)
-	rows = frappe.get_all(
-		"Employee Profile Change Request",
-		filters=filters,
-		fields=["name", "employee", "employee_name", "company", "submitted_at"],
-		order_by="submitted_at desc",
+	"""Employee Profile Change Requests this user may decide: what HR raised about them, and,
+	for the HR Head and the Director (role Employee Change Approver), the others'. Approval =
+	apply the requested field changes to the Employee record."""
+	from indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request import (
+		approval_item,
+		is_approver,
+		why_not,
 	)
+
+	filters: dict = {"status": "Submitted"}
+	if is_approver(user):
+		scope = _hr_company_scope(user)
+		if scope is not None:
+			filters["company"] = ("in", scope)
+	else:
+		mine = frappe.get_all("Employee", filters={"user_id": user}, pluck="name")
+		if not mine:
+			return []
+		filters["employee"] = ("in", mine)
 	out = []
-	for r in rows:
-		count = frappe.db.count("Employee Profile Change Item", {"parent": r.name})
-		out.append(
-			{
-				"doctype": "Employee Profile Change Request",
-				"name": r.name,
-				"category": "Profile Update",
-				"title": _("Profile update — {0} field(s)").format(count),
-				"subtitle": _("Company: {0}").format(r.company or "—"),
-				"employee": r.employee,
-				"employee_name": r.employee_name,
-				"date": str(getdate(r.submitted_at)) if r.submitted_at else None,
-				"action_type": "status",
-			}
-		)
+	for name in frappe.get_all(
+		"Employee Profile Change Request", filters=filters, order_by="submitted_at desc", pluck="name"
+	):
+		request = frappe.get_doc("Employee Profile Change Request", name)
+		if not why_not(request, user):
+			out.append(approval_item(request))
 	return out
 
 
@@ -4307,7 +4302,11 @@ def _validate_approver(doc) -> None:
 	elif dt == "Goal":
 		_assert_task_approver(doc)
 	elif dt == "Employee Profile Change Request":
-		_assert_hr_role("profile change request")
+		from indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request import (
+			assert_may_decide,
+		)
+
+		assert_may_decide(doc)
 	elif dt == "Employee Onboarding Application":
 		_assert_hr_role("onboarding application")
 	elif dt == "Employee Grievance":

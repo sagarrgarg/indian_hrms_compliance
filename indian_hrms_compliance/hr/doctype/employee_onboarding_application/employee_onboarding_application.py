@@ -55,6 +55,7 @@ from indian_hrms_compliance.overrides.employee_master import (
 )
 
 from indian_hrms_compliance.hr import offer_flow, onboarding_hub
+from indian_hrms_compliance.hr.employee_lock import ACCOUNT
 from indian_hrms_compliance.hr.kept_fields import keep
 from indian_hrms_compliance.hr.doctype.employee_family_member.employee_family_member import (
 	validate_family_members,
@@ -166,6 +167,7 @@ class EmployeeOnboardingApplication(Document):
 		offer_flow.keep_offer_values(self)
 		self._normalise()
 		self._check_again_what_changed()
+		self._note_who_gave_the_account()
 		self._validate_statutory_ids()
 		self._validate_form_11()
 		self._validate_candidate_submission()
@@ -206,6 +208,20 @@ class EmployeeOnboardingApplication(Document):
 			indicator="orange",
 			title=_("Check again"),
 		)
+
+	def _note_who_gave_the_account(self):
+		"""The candidate gives the account and HR checks it: two sides. An account HR typed has
+		one, so the employee approves it once they are in (mark_converted)."""
+		before = self.get_doc_before_save()
+		account = [cstr(self.get(f)) for f in ACCOUNT]
+		if before and account == [cstr(before.get(f)) for f in ACCOUNT]:
+			self.bank_details_by = before.bank_details_by
+		elif not any(account):
+			self.bank_details_by = None
+		else:
+			# HR logged in on the candidate's private link is still HR
+			hr = set(HR_ROLES) & set(frappe.get_roles())
+			self.bank_details_by = "Candidate" if self._is_candidates_own() and not hr else "HR"
 
 	def _check_source(self):
 		"""A joining form comes from an accepted Job Offer: the draft made on acceptance, the
@@ -1537,9 +1553,8 @@ def create_employee(name: str) -> dict:
 		"aadhaar_last_4": doc.aadhaar_last_4,
 		"uan_number": doc.uan_number,
 		"esic_ip_number": doc.esic_ip_number,
-		"bank_name": doc.bank_name,
-		"bank_ac_no": doc.bank_ac_no,
-		"ifsc_code": doc.ifsc_code,
+		# an account the candidate did not type waits for the employee's approval (mark_converted)
+		**({field: doc.get(field) for field in ACCOUNT} if doc.bank_details_by == "Candidate" else {}),
 		"reports_to": doc.reports_to,
 		"leave_approver": doc.leave_approver,
 		"expense_approver": doc.expense_approver,
@@ -1576,16 +1591,17 @@ def create_employee(name: str) -> dict:
 		return setup_new_employee(data)
 
 
-def mark_converted(application: str, employee: str):
+def mark_converted(application: str, employee: str) -> list:
 	"""Stamp the application Converted, link the created Employee, carry over
 	application-only fields setup_new_employee doesn't take (emergency contact,
 	address, photo), re-attach uploaded documents to the Employee, and write
 	the DPDP consent row that closes the audit loop.
 
 	Called by setup_new_employee when run from an application (create_employee).
+	Returns what HR should know, in lines.
 	"""
 	if not application or not frappe.db.exists("Employee Onboarding Application", application):
-		return
+		return []
 
 	app = frappe.get_doc("Employee Onboarding Application", application)
 
@@ -1650,6 +1666,62 @@ def mark_converted(application: str, employee: str):
 
 	_record_dpdp_consent(app, employee)
 	onboarding_hub.employee_joined(app.get("employee_onboarding"), employee)
+	return _ask_for_the_account(app, employee)
+
+
+def _ask_for_the_account(app, employee: str) -> list:
+	"""The bank account HR typed for the candidate, or one on a form from before that was noted:
+	a request the employee approves in the app, or the HR Head or Director with the employee's
+	signed letter when there is no login that is surely theirs. An account the candidate gave is
+	on the record already, and the employee is told which one."""
+	from indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request import (
+		raise_changes,
+	)
+	from indian_hrms_compliance.hr.doctype.hrms_task.hrms_task import _safe_pwa_notification
+
+	if not app.bank_ac_no:
+		return []
+	if app.bank_details_by == "Candidate":
+		login = frappe.db.get_value("Employee", employee, "user_id")
+		if login:
+			_safe_pwa_notification(
+				to_user=login,
+				message=_(
+					"Your salary goes to the bank account ending {0}, from your joining form. If it is not "
+					"yours, tell the HR Head or the Director now."
+				).format(cstr(app.bank_ac_no)[-4:]),
+				ref_type="Employee",
+				ref_name=employee,
+			)
+		return []
+	request = raise_changes(
+		employee,
+		[{"fieldname": field, "new_value": app.get(field)} for field in ACCOUNT if app.get(field)],
+		reason=_("From the joining form {0}, where the candidate did not type it.").format(app.name),
+		joining=True,
+	)[0]
+	cheque = next(
+		(r.document for r in app.get("documents") or [] if r.document and "cheque" in cstr(r.document_type).lower()),
+		None,
+	)
+	if cheque:
+		# the request has its own File row: its approver may not see the joining form
+		frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_url": cheque,
+				"is_private": 1,
+				"attached_to_doctype": request.doctype,
+				"attached_to_name": request.name,
+				"attached_to_field": "proof",
+			}
+		).insert(ignore_permissions=True)
+		request.db_set("proof", cheque)
+	return [
+		_("The bank account waits for approval ({0}): the candidate did not type it, so {1} approves it.").format(
+			request.name, _("the employee") if request.waits_for == "Employee" else _("the HR Head or Director")
+		)
+	]
 
 
 def _form_11_employee_values(app) -> dict:

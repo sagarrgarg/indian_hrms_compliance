@@ -7,11 +7,16 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import getdate
 
+from indian_hrms_compliance.hr.employee_lock import approved_change, check_property_rows, movable
 from indian_hrms_compliance.hr.joiner_gate import approved_path
 from indian_hrms_compliance.hr.utils import update_employee_work_history
 
 
 class EmployeeTransfer(Document):
+	def validate(self):
+		# a new Employee ID may come with another login; everything else of the person stays
+		check_property_rows(self.transfer_details, may_move_login=self.create_new_employee_id)
+
 	def before_submit(self):
 		if getdate(self.transfer_date) > getdate():
 			frappe.throw(
@@ -50,7 +55,8 @@ class EmployeeTransfer(Document):
 			if self.new_company and self.company != self.new_company:
 				employee.company = self.new_company
 				employee.date_of_joining = self.transfer_date
-			employee.save()
+			with approved_change():
+				employee.save()
 
 	def on_cancel(self):
 		employee = frappe.get_doc("Employee", self.employee)
@@ -65,12 +71,14 @@ class EmployeeTransfer(Document):
 			employee.status = "Active"
 			employee.relieving_date = ""
 		else:
-			employee = update_employee_work_history(
-				employee, self.transfer_details, date=self.transfer_date, cancel=True
-			)
+			with approved_change():
+				employee = update_employee_work_history(
+					employee, movable(self.transfer_details), date=self.transfer_date, cancel=True
+				)
 		if self.new_company != self.company:
 			employee.company = self.company
-		employee.save()
+		with approved_change():
+			employee.save()
 
 	def validate_user_in_details(self):
 		for item in self.transfer_details:

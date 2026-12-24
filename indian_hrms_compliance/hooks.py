@@ -48,7 +48,12 @@ app_include_css = "indian_hrms_compliance.bundle.css"
 
 # include js in doctype views
 doctype_js = {
-	"Employee": ["public/js/erpnext/employee.js", "public/js/employee_accountability.js"],
+	"Employee": [
+		"public/js/erpnext/employee.js",
+		"public/js/employee_accountability.js",
+		# last: it locks the fields the scripts before it set up
+		"public/js/employee_change_request.js",
+	],
 	"Job Offer": "public/js/erpnext/job_offer.js",
 	"Full and Final Statement": "public/js/full_and_final_phase4.js",
 	"Company": "public/js/erpnext/company.js",
@@ -198,6 +203,7 @@ permission_query_conditions = {
 	"Job Requisition": "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.get_permission_query_conditions",
 	"Job Opening": "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.opening_query_conditions",
 	"Job Applicant": "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.applicant_query_conditions",
+	"Employee Profile Change Request": "indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request.get_permission_query_conditions",
 }
 
 has_permission = {
@@ -211,6 +217,7 @@ has_permission = {
 	"Job Requisition": "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.has_permission",
 	"Job Opening": "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.opening_has_permission",
 	"Job Applicant": "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.applicant_has_permission",
+	"Employee Profile Change Request": "indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request.has_permission",
 }
 
 extend_bootinfo = "indian_hrms_compliance.boot.extend_bootinfo"
@@ -248,6 +255,12 @@ before_request = ["indian_hrms_compliance.overrides.reportview_guard.install"]
 # Hook on document methods and events
 
 doc_events = {
+	# the papers of an employee change stay what the approver saw. Before validate, which
+	# already moves the file on the disk
+	"File": {
+		"before_validate": "indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request.guard_paper",
+		"on_trash": "indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request.guard_paper",
+	},
 	"User": {
 		"validate": [
 			"erpnext.setup.doctype.employee.employee.validate_employee_role",
@@ -323,6 +336,9 @@ doc_events = {
 	"Employee": {
 		# a new employee comes only from Create Employee on an onboarding application
 		"before_insert": "indian_hrms_compliance.hr.joiner_gate.guard_employee_insert",
+		# an employee is changed by an approved request, never by a save (hr/employee_lock.py)
+		"before_validate": "indian_hrms_compliance.hr.employee_lock.guard_employee",
+		"before_rename": "indian_hrms_compliance.hr.employee_lock.guard_rename",
 		"validate": [
 			# a virtual record is its real employee's person: identity copied, link fixed
 			"indian_hrms_compliance.hr.virtual_employee.keep_virtual_identity",
@@ -360,6 +376,8 @@ doc_events = {
 			"indian_hrms_compliance.overrides.employee_master.publish_update",
 			# someone who stops being active hands their onboarding tasks on
 			"indian_hrms_compliance.hr.onboarding_hub.on_employee_update",
+			# since when the record has its login, and its approved bank account
+			"indian_hrms_compliance.hr.employee_lock.remember",
 		],
 		"after_insert": [
 			"indian_hrms_compliance.overrides.employee_master.update_job_applicant_and_offer",
@@ -368,6 +386,7 @@ doc_events = {
 		"on_trash": [
 			"indian_hrms_compliance.overrides.employee_master.update_employee_transfer",
 			"indian_hrms_compliance.hr.onboarding_hub.undo_joining",
+			"indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request.delete_with_employee",
 		],
 		"after_delete": [
 			"indian_hrms_compliance.overrides.employee_master.publish_update",
@@ -565,6 +584,10 @@ scheduler_events = {
 		"indian_hrms_compliance.hr.doctype.posh_complaint.posh_complaint.send_posh_overdue_reminders",
 		"indian_hrms_compliance.hr.missing_attendance.send_missing_attendance_alerts",
 		"indian_hrms_compliance.hr.doctype.exit_request.exit_request.process_exits",
+		# a bank account written past the approval, on the database itself
+		"indian_hrms_compliance.hr.employee_lock.report_unapproved_accounts",
+		# a request whose employee left meanwhile goes to the HR Head or Director
+		"indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request.hand_over_open_requests",
 	],
 	"daily_long": [
 		# Builds the statutory dues from payroll before reminding: too heavy for the short queue.
@@ -613,6 +636,23 @@ for _dt in (
 		if _existing != _dpdp_on_load:
 			_entry["onload"] = [_existing, _dpdp_on_load]
 del _dt, _entry, _existing
+
+# An employee is changed by an approved request only (hr/employee_lock.py). A row of one of
+# its tables can be written on its own through the API, past the Employee's own events.
+for _dt in (
+	"Employee Family Member",
+	"Employee Education",
+	"Employee Document",
+	"Employee External Work History",
+	"Employee Internal Work History",
+):
+	_entry = doc_events.setdefault(_dt, {})
+	_entry["before_validate"] = _entry["on_trash"] = "indian_hrms_compliance.hr.employee_lock.guard_row"
+del _dt, _entry
+# ERPNext's Bank Account of an employee is the approved one: a Payment Entry pays to it.
+doc_events.setdefault("Bank Account", {})["validate"] = (
+	"indian_hrms_compliance.hr.employee_lock.check_party_account"
+)
 
 # Weekly: DPDP retention purge.
 scheduler_events.setdefault("weekly", []).append(
@@ -687,9 +727,10 @@ global_search_doctypes = {
 	],
 }
 
-# override_whitelisted_methods = {
-# 	"frappe.desk.doctype.event.event.get_events": "indian_hrms_compliance.event.get_events"
-# }
+override_whitelisted_methods = {
+	# it saves the employee, which only an approved request or a flow of its own may
+	"erpnext.setup.doctype.employee.employee.create_user": "indian_hrms_compliance.hr.employee_lock.create_user",
+}
 #
 # each overriding function accepts a `data` argument;
 # generated from the base implementation of the doctype dashboard,

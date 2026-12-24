@@ -21,9 +21,23 @@
 					:message="__('No profile updates yet. Tap above to request one.')"
 				/>
 
+				<!-- HR asks, the employee approves -->
+				<div v-if="toApprove.length" class="flex flex-col gap-2">
+					<div class="text-sm font-semibold text-gray-900">{{ __("Needs your approval") }}</div>
+					<div class="text-xs text-gray-600">
+						{{ __("HR asked for these changes to your record. Approve only what is right.") }}
+					</div>
+					<ApprovalCard
+						v-for="r in toApprove"
+						:key="r.name"
+						:item="r.to_approve"
+						@actioned="myProfileChangeRequests.reload()"
+					/>
+				</div>
+
 				<!-- History -->
 				<div
-					v-for="r in myProfileChangeRequests.data || []"
+					v-for="r in others"
 					:key="r.name"
 					class="bg-white rounded-xl border border-gray-100 p-4 flex flex-col gap-2"
 				>
@@ -34,17 +48,25 @@
 						</span>
 					</div>
 					<div class="text-xs text-gray-500">
-						{{ __("Submitted") }} {{ fmt(r.submitted_at) }} · {{ __("{0} field(s)", [r.change_count]) }}
+						{{ (r.fields || []).join(", ") }}
 					</div>
+					<div class="text-xs text-gray-500">
+						{{ r.mine ? __("Asked for by you") : __("Asked for by {0}", [r.raised_by || "HR"]) }}
+						· {{ fmt(r.submitted_at) }}
+					</div>
+					<div v-if="r.status === 'Submitted' && r.waits_for" class="text-xs text-amber-700">
+						{{ __("Waits for: {0}", [__(r.waits_for)]) }}
+					</div>
+					<div v-if="r.reason" class="text-xs text-gray-600">{{ __("Reason:") }} {{ r.reason }}</div>
 					<div v-if="r.reviewed_at" class="text-xs text-gray-500">
 						{{ __("Reviewed") }} {{ fmt(r.reviewed_at) }}
 						<span v-if="r.reviewed_by"> · {{ r.reviewed_by }}</span>
 					</div>
 					<div v-if="r.review_notes" class="text-xs text-gray-700 bg-gray-50 rounded p-2 mt-1">
-						<span class="font-semibold">{{ __("HR note:") }}</span> {{ r.review_notes }}
+						<span class="font-semibold">{{ __("Note:") }}</span> {{ r.review_notes }}
 					</div>
 
-					<div v-if="r.status === 'Submitted'" class="flex gap-2 mt-1">
+					<div v-if="r.status === 'Submitted' && r.mine" class="flex gap-2 mt-1">
 						<Button
 							variant="outline"
 							theme="red"
@@ -63,9 +85,10 @@
 </template>
 
 <script setup>
-import { inject, onBeforeUnmount, onMounted, ref } from "vue"
+import { computed, inject, onBeforeUnmount, onMounted, ref } from "vue"
 import { Button, FeatherIcon, toast } from "frappe-ui"
 
+import ApprovalCard from "@/components/ApprovalCard.vue"
 import BaseLayout from "@/components/BaseLayout.vue"
 import EmptyState from "@/components/EmptyState.vue"
 
@@ -75,6 +98,10 @@ const __ = inject("$translate")
 const socket = inject("$socket")
 
 const withdrawingId = ref("")
+
+const requests = computed(() => myProfileChangeRequests.data || [])
+const toApprove = computed(() => requests.value.filter((r) => r.to_approve))
+const others = computed(() => requests.value.filter((r) => !r.to_approve))
 
 function fmt(s) {
 	if (!s) return ""
@@ -134,6 +161,7 @@ function onListUpdate(d) {
 	if (d?.doctype === "Employee Profile Change Request") myProfileChangeRequests.reload()
 }
 onMounted(() => {
+	myProfileChangeRequests.reload() // the page is opened right after a request is sent
 	socket.emit("doctype_subscribe", "Employee Profile Change Request")
 	socket.on("list_update", onListUpdate)
 })
