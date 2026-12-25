@@ -188,7 +188,7 @@
    "fieldtype": "Attach",
    "label": "Contribution File",
    "read_only": 1,
-   "description": "The month's rows in the six columns of ESIC's monthly contribution template. The portal takes that template (saved as Excel 97-2003 .xls, every column as text), not a CSV: copy these rows into it."
+   "description": "ESIC's monthly contribution template (Excel 97-2003 .xls, every column as text), filled in. Upload it as it is."
   },
   {
    "fieldname": "exceptions_section",
@@ -216,7 +216,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-23 10:00:00.000000",
+ "modified": "2026-12-26 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "ESI Monthly Contribution",

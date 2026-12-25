@@ -1871,7 +1871,8 @@ def make_fixtures():
 			"name": _("Casual Leave"),
 			"allow_encashment": 0,
 			"is_carry_forward": 0,
-			"max_continuous_days_allowed": "3",
+			"max_continuous_days_allowed": "2",
+			"not_joined_with_other_leave": 1,
 			"include_holiday": 1,
 		},
 		{
@@ -1889,6 +1890,8 @@ def make_fixtures():
 			"name": _("Sick Leave"),
 			"allow_encashment": 0,
 			"is_carry_forward": 0,
+			"certificate_after_days": 2,
+			"not_joined_with_other_leave": 1,
 			"include_holiday": 1,
 		},
 		{
@@ -1900,6 +1903,7 @@ def make_fixtures():
 			"allow_encashment": 1,
 			"is_carry_forward": 1,
 			"maximum_carry_forwarded_leaves": 30,
+			"not_joined_with_other_leave": 1,
 			"include_holiday": 0,
 		},
 		{

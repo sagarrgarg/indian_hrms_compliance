@@ -3441,6 +3441,13 @@ def _pending_leave_approvals(user: str) -> list[dict]:
 		],
 		order_by="posting_date desc",
 	)
+	files = {}
+	for file in frappe.get_all(
+		"File",
+		filters={"attached_to_doctype": "Leave Application", "attached_to_name": ("in", [r.name for r in rows])},
+		fields=["name", "file_name", "file_url", "attached_to_name"],
+	):
+		files.setdefault(file.attached_to_name, []).append(file)
 	out = []
 	for r in rows:
 		dates = (
@@ -3448,11 +3455,14 @@ def _pending_leave_approvals(user: str) -> list[dict]:
 			if r.from_date == r.to_date
 			else f"{getdate(r.from_date)} → {getdate(r.to_date)}"
 		)
+		waiting = r.name not in files and frappe.get_doc("Leave Application", r.name).certificate_missing()
 		out.append(
 			{
 				"doctype": "Leave Application",
 				"name": r.name,
 				"category": "Leave",
+				"files": files.get(r.name, []),
+				"note": _("The medical certificate is not attached yet.") if waiting else None,
 				"title": _("Leave: {0}").format(r.leave_type),
 				"subtitle": _("{0} ({1} day(s))").format(dates, flt(r.total_leave_days)),
 				"employee": r.employee,

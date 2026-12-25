@@ -24,6 +24,21 @@
 
 		<ChangeDetails v-if="item.changes" :item="item" />
 
+		<div v-if="item.note" class="text-sm text-amber-700">{{ item.note }}</div>
+		<button
+			v-for="file in item.files || []"
+			:key="file.name"
+			type="button"
+			class="flex items-center gap-2 rounded bg-gray-100 p-2 text-left text-sm text-gray-700"
+			@click="openFile = file"
+		>
+			<FeatherIcon name="paperclip" class="h-4 w-4 shrink-0" />
+			<span class="truncate">{{ file.file_name || file.name }}</span>
+		</button>
+		<ion-modal :is-open="Boolean(openFile)" @didDismiss="openFile = null">
+			<FilePreviewModal v-if="openFile" :file="openFile" />
+		</ion-modal>
+
 		<div class="flex flex-row items-center justify-between gap-3 pt-1">
 			<Button
 				class="w-full py-4"
@@ -68,11 +83,12 @@
 
 <script setup>
 import { inject, ref } from "vue"
-import { IonBadge, alertController } from "@ionic/vue"
+import { IonBadge, IonModal, alertController } from "@ionic/vue"
 import { toast, FeatherIcon, Button } from "frappe-ui"
 
 import ChangeDetails from "@/components/ChangeDetails.vue"
 import EmployeeAvatar from "@/components/EmployeeAvatar.vue"
+import FilePreviewModal from "@/components/FilePreviewModal.vue"
 import { approveRequest, rejectRequest, requestClarification } from "@/data/approvals"
 
 const __ = inject("$translate")
@@ -87,6 +103,7 @@ const props = defineProps({
 
 const emit = defineEmits(["actioned"])
 const busy = ref(false)
+const openFile = ref(null)
 
 async function promptComment({ required }) {
 	// an item with its own labels (an onboarding task: Done / Hand to HR) asks plainly
@@ -195,3 +212,9 @@ async function onClarify() {
 	)
 }
 </script>
+
+<style scoped>
+ion-modal {
+	--height: 100%;
+}
+</style>

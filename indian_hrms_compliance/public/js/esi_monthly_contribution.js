@@ -17,7 +17,7 @@ frappe.ui.form.on("ESI Monthly Contribution", {
 				() => {
 					frappe.confirm(
 						frm.doc.filing_status === "Generated"
-							? __("This will overwrite existing rows + the attached CSV. Continue?")
+							? __("This will overwrite existing rows + the attached file. Continue?")
 							: __("Generate the ESI contribution file from submitted Salary Slips?"),
 						() => {
 							frappe.call({

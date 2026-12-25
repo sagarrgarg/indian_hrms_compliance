@@ -145,6 +145,7 @@
 			:disabled="isReadOnly"
 		/>
 
+		<span v-if="props.note" class="text-sm leading-5 text-amber-700">{{ props.note }}</span>
 		<ErrorMessage :message="props.errorMessage" />
 	</div>
 </template>
@@ -173,6 +174,7 @@ const props = defineProps({
 		default: false,
 	},
 	errorMessage: String,
+	note: String,
 	minDate: String,
 	maxDate: String,
 	addSectionPadding: {

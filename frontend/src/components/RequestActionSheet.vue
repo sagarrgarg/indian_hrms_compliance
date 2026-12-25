@@ -416,6 +416,9 @@ const getFailureMessage = ({ status = "", docstatus = 0 }) => {
 	}
 }
 
+const plainText = (html) =>
+	new DOMParser().parseFromString(html || "", "text/html").body.textContent.trim()
+
 const updateDocumentStatus = ({ status = "", docstatus = 0 }) => {
 	let updateValues = {}
 
@@ -436,10 +439,11 @@ const updateDocumentStatus = ({ status = "", docstatus = 0 }) => {
 					iconClasses: "text-green-500",
 				})
 			},
-			onError() {
+			onError(error) {
 				toast({
 					title: __("Error"),
-					text: getFailureMessage({ status, docstatus }),
+					// the reason, such as a missing medical certificate, tells what to do next
+					text: plainText(error?.messages?.[0]) || getFailureMessage({ status, docstatus }),
 					icon: "alert-circle",
 					position: "bottom-center",
 					iconClasses: "text-red-500",

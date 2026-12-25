@@ -45,6 +45,8 @@ Due-date reminders come from the Compliance Calendar
 (overrides/compliance_calendar.py), which links each filing to its period.
 """
 
+import csv
+import io
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -439,32 +441,66 @@ def _employee_uan(employee):
 # ---------------------------------------------------------------------------
 
 
-def _build_ecr_txt(rows):
-	"""Build the pipe-delimited ECR body per EPFO ECR 2.0 spec.
+ECR_HEADINGS = (
+	"UAN",
+	"MEMBER NAME",
+	"GROSS WAGES",
+	"EPF WAGES",
+	"EPS WAGES",
+	"EDLI WAGES",
+	"EPF CONTRI REMITTED",
+	"EPS CONTRI REMITTED",
+	"EPF EPS DIFF REMITTED",
+	"NCP DAYS",
+	"REFUND OF ADVANCES",
+)
 
-	Each row = 11 fields separated by ECR_FIELD_SEP. Numeric fields are
-	formatted as integers (EPFO rejects decimals in ECR 2.0). Member
-	Name is truncated to 85 chars (EPFO cap) and sanitised to remove
-	the separator character defensively."""
-	lines = []
-	for r in rows:
-		name = (r.get("employee_name") or "").replace(ECR_FIELD_SEP, " ").strip()[:85]
-		uan = (r.get("uan") or "").strip()
-		fields = [
-			uan,
-			name,
-			str(round_rupee(r.get("gross_wages"))),
-			str(round_rupee(r.get("epf_wages"))),
-			str(round_rupee(r.get("eps_wages"))),
-			str(round_rupee(r.get("edli_wages"))),
-			str(round_rupee(r.get("epf_contribution"))),
-			str(round_rupee(r.get("eps_contribution"))),
-			str(round_rupee(r.get("epf_eps_diff"))),
-			str(int(r.get("ncp_days") or 0)),
-			str(round_rupee(r.get("refund_of_advances"))),
-		]
-		lines.append(ECR_FIELD_SEP.join(fields))
-	return ECR_LINE_SEP.join(lines) + ECR_LINE_SEP
+
+def _ecr_fields(r) -> list:
+	"""The 11 fields of one member, as text. Amounts are whole rupees (EPFO rejects
+	decimals in ECR 2.0). The name is cut to 85 characters (EPFO's cap) and never
+	carries the separator."""
+	return [
+		(r.get("uan") or "").strip(),
+		(r.get("employee_name") or "").replace(ECR_FIELD_SEP, " ").strip()[:85],
+		str(round_rupee(r.get("gross_wages"))),
+		str(round_rupee(r.get("epf_wages"))),
+		str(round_rupee(r.get("eps_wages"))),
+		str(round_rupee(r.get("edli_wages"))),
+		str(round_rupee(r.get("epf_contribution"))),
+		str(round_rupee(r.get("eps_contribution"))),
+		str(round_rupee(r.get("epf_eps_diff"))),
+		str(int(r.get("ncp_days") or 0)),
+		str(round_rupee(r.get("refund_of_advances"))),
+	]
+
+
+def _build_ecr_txt(rows):
+	"""The file EPFO's upload page asks for: a .txt with '#~#' between the fields and no
+	heading (User Manual, Re-Engineered ECRs, September 2025)."""
+	return ECR_LINE_SEP.join(ECR_FIELD_SEP.join(_ecr_fields(r)) for r in rows) + ECR_LINE_SEP
+
+
+def _build_ecr_csv(rows):
+	"""The same rows with commas and a heading, to check in Excel."""
+	buf = io.StringIO()
+	writer = csv.writer(buf, lineterminator=ECR_LINE_SEP)
+	writer.writerow(ECR_HEADINGS)
+	writer.writerows(_ecr_fields(r) for r in rows)
+	return buf.getvalue()
+
+
+@frappe.whitelist()
+def download_pf_ecr_csv(pf_ecr_filing_name):
+	"""The rows of the filing as a CSV. Made on request from the rows it holds, so it
+	never differs from the .txt."""
+	doc = frappe.get_doc("PF ECR Filing", pf_ecr_filing_name)
+	doc.check_permission("read")
+	if not doc.rows:
+		frappe.throw(_("Generate the ECR first."))
+	frappe.response["filename"] = f"{doc.name}.csv"
+	frappe.response["filecontent"] = _build_ecr_csv(doc.rows)
+	frappe.response["type"] = "download"
 
 
 def _attach_ecr_file(doc, txt_content):

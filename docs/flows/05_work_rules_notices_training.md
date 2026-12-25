@@ -1,4 +1,4 @@
-# Flow 5 — Work rules by state, notice board and training
+# Flow 5 — Work rules by state, leave limits, notice board, training and portal files
 
 **Status**: as built, December 2026.
 **Read with**: [Flow 1](01_employee_master.md) (branch and leave policy of an employee) and [Flow 4](04_approvals_access_and_exit.md) (who approves pay).
@@ -54,6 +54,22 @@ The final rules speak of every employee, so the hours of office staff of the bra
 
 Not covered: unused leave is not carried to the next year. The yearly grant allocates without carry forward, whatever the Leave Type says.
 
+### Limits on casual, sick and earned leave
+
+Kept on the **Leave Type**, tab Limits. The patch `leave_limits_of_december_2026` sets them on leave types with the usual names (Casual Leave, Sick Leave, Medical Leave, Earned Leave, Privilege Leave, Annual Leave and the short forms CL, SL, EL, PL). A leave type with another name is set by HR.
+
+| Leave | Field | Set to | What happens |
+|---|---|---|---|
+| Casual | Maximum Consecutive Leaves Allowed | 2 | A longer leave cannot be applied for |
+| Sick | Medical Certificate Needed After (days) | 2 | It can be applied for, but is approved only with a file attached |
+| Casual, sick, earned | Cannot Be Clubbed With Other Leave | on | Two of these types cannot follow each other or share a day |
+
+- Two applications that follow each other count as one leave. A weekly off or a holiday between them does not separate them, and is not counted. A working day does separate them.
+- Leave without pay and compensatory off have no tick and may follow any leave.
+- The certificate is any file attached to the application. The app says so while the dates are chosen, the approver's card shows the file or that it is missing, and the approval is refused until it is there. Nobody checks what the file says: that is for the approver.
+- A leave that breaks a limit can still be rejected or cancelled. Leave approved before the limits stays as it is.
+- The limit is on days in a row, not on days in a month.
+
 ---
 
 ## Notice board
@@ -85,3 +101,17 @@ The **Training** page lists an employee's own trainings, coming and over. HR pla
 - HR marks attendance on the submitted event. The page shows it once the event is Completed, because every row starts as Present.
 - Submitting a Training Result completes the event. The status of people who gave feedback stays Feedback Submitted.
 - An employee has no access to the Training Event itself, which lists everybody invited (`api/training.py`).
+
+---
+
+## Files for the portals, and the CTC report
+
+| What | Where | Format |
+|---|---|---|
+| PF return (ECR) | PF ECR Filing, Download | `.txt` with `#~#` between the fields, which is what EPFO's upload page asks for (User Manual, Re-Engineered ECRs, September 2025). The same rows as a CSV with a heading, to check in Excel |
+| ESIC monthly contribution | ESI Monthly Contribution, View, Download Contribution File | Excel 97-2003 (`.xls`), the six columns of ESIC's template, every cell as text. The portal takes neither `.xlsx` nor CSV |
+
+- The CSV of the PF return is made from the rows when it is asked for, so it cannot differ from the `.txt`.
+- The Excel file needs the Python package `xlwt`, named in `pyproject.toml`. `bench update` installs it; without it Generate says what to run. A return generated earlier keeps its CSV until it is generated again.
+
+**CTC Current vs Last** (Payroll, Reports) lists every active employee with a submitted salary: yearly CTC on the chosen day, the CTC before the last change, the difference in rupees and percent, and since when. An assignment that left the CTC as it was is not counted as a change. A CTC opens its break-up. It is for HR Manager, HR User and System Manager, and whoever is limited to certain companies or employees sees those only.

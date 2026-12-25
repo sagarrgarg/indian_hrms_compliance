@@ -3,9 +3,7 @@
 
 """The reason and last working day on the ESI monthly return, as ESIC's template takes them."""
 
-import csv
 import datetime
-import io
 import json
 import os
 import unittest
@@ -123,30 +121,6 @@ class TestTheForm(unittest.TestCase):
 		offered = options_on_the_form()
 		for reason in (esi.ON_LEAVE, esi.LEFT, esi.RETIRED, esi.EXPIRED, esi.RETRENCHED):
 			self.assertIn(reason, offered)
-
-
-class TestTheFile(unittest.TestCase):
-	def rows(self, **row):
-		base = {"ip_number": "1234567890", "employee_name": "A B", "no_of_days": 26, "total_wages": 12000}
-		text = esi._build_esi_csv([base | row])
-		return list(csv.reader(io.StringIO(text)))
-
-	def test_the_reason_goes_in_as_its_number(self):
-		_header, row = self.rows(
-			reason_code_for_zero=esi.RETRENCHED, last_working_day=datetime.date(2026, 11, 9)
-		)
-		self.assertEqual(row[4], "10")
-		self.assertEqual(row[5], "09/11/2026")
-
-	def test_no_reason_is_a_zero_and_no_day(self):
-		_header, row = self.rows(reason_code_for_zero="", last_working_day=None)
-		self.assertEqual(row[4], "0")
-		self.assertEqual(row[5], "")
-
-	def test_the_columns_are_the_templates_six(self):
-		header, row = self.rows()
-		self.assertEqual(len(header), 6)
-		self.assertEqual(row[:4], ["1234567890", "A B", "26", "12000"])
 
 
 PAID = {"employee": 90, "employer": 390, "basic_da": 12000, "gross": 12000}

@@ -109,6 +109,7 @@
 									:reqd="Boolean(field.reqd)"
 									:hidden="Boolean(field.hidden)"
 									:errorMessage="field.error_message"
+									:note="field.note"
 									:minDate="field.minDate"
 									:maxDate="field.maxDate"
 									:addSectionPadding="fieldList[0].name !== field.name"
@@ -150,6 +151,7 @@
 						:reqd="Boolean(field.reqd)"
 						:hidden="Boolean(field.hidden)"
 						:errorMessage="field.error_message"
+						:note="field.note"
 						:minDate="field.minDate"
 						:maxDate="field.maxDate"
 					/>
@@ -552,14 +554,8 @@ const docList = createListResource({
 				params: { id: data.name },
 			})
 		},
+		// no toast: the reason stands above the Save button, and a toast covers it
 		onError() {
-			toast({
-				title: __("Error"),
-				text: __("Error creating {0}", [__(props.doctype)]),
-				icon: "alert-circle",
-				position: "bottom-center",
-				iconClasses: "text-red-500",
-			})
 			console.log(`Error creating ${props.doctype}`)
 		},
 	},

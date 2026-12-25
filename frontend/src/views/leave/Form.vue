@@ -113,7 +113,7 @@ watch(
 )
 watch(
 	() => leaveApplication.value.leave_type,
-	(leave_type) => setLeaveBalance(leave_type)
+	() => setTotalLeaveDays()
 )
 
 watch(
@@ -223,10 +223,35 @@ function setTotalLeaveDays() {
 		},
 		onSuccess(data) {
 			leaveApplication.value.total_leave_days = data
+			setCertificateNote()
 		},
 	})
 	leaveDays.reload()
 	setLeaveBalance()
+}
+
+// the server refuses the approval of a long sick leave without a certificate: say so here
+function setCertificateNote() {
+	const { leave_type, from_date, to_date, total_leave_days, docstatus } = leaveApplication.value
+	if (docstatus) return
+	createResource({
+		url: "indian_hrms_compliance.hr.doctype.leave_application.leave_application.is_certificate_missing",
+		params: {
+			employee: currEmployee.value,
+			leave_type,
+			from_date,
+			to_date,
+			total_leave_days,
+			leave_application: props.id,
+		},
+		onSuccess(missing) {
+			const field = formFields.data?.find((field) => field.fieldname === "to_date")
+			if (!field) return
+			field.note = missing
+				? __("Attach a medical certificate below. This leave cannot be approved without it.")
+				: ""
+		},
+	}).reload()
 }
 
 function setLeaveBalance() {

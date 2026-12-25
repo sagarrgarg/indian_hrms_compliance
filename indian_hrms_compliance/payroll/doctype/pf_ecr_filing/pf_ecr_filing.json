@@ -228,7 +228,7 @@
    "fieldtype": "Attach",
    "label": "ECR File",
    "read_only": 1,
-   "description": "Pipe-delimited .txt per EPFO ECR 2.0 spec. Upload to unifiedportal-emp.epfindia.gov.in."
+   "description": "The .txt that EPFO's upload page asks for (unifiedportal-emp.epfindia.gov.in). The same rows as a CSV are under Download."
   },
   {
    "fieldname": "exceptions_section",
@@ -257,7 +257,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-23 10:00:00.000000",
+ "modified": "2026-12-26 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "PF ECR Filing",

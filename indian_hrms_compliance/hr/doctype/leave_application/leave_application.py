@@ -73,6 +73,9 @@ class LeaveAcrossAllocationsError(frappe.ValidationError):
 
 from frappe.model.document import Document
 
+# a leave turned down or taken back breaks no rule, and has to stay possible to turn down
+NOT_TAKEN = ("Rejected", "Cancelled")
+
 
 class LeaveApplication(Document, PWANotificationsMixin):
 	def autoname(self):
@@ -97,6 +100,8 @@ class LeaveApplication(Document, PWANotificationsMixin):
 		self.validate_balance_leaves()
 		self.validate_leave_overlap()
 		self.validate_max_days()
+		self.validate_not_clubbed()
+		self.validate_certificate()
 		self.show_block_day_warning()
 		self.validate_block_days()
 		self.validate_salary_processed_days()
@@ -604,6 +609,8 @@ class LeaveApplication(Document, PWANotificationsMixin):
 		return leave_count_on_half_day_date * 0.5
 
 	def validate_max_days(self):
+		if self.status in NOT_TAKEN:
+			return
 		max_days = frappe.db.get_value("Leave Type", self.leave_type, "max_continuous_days_allowed")
 		if not max_days:
 			return
@@ -624,61 +631,98 @@ class LeaveApplication(Document, PWANotificationsMixin):
 			frappe.throw(msg, title=_("Maximum Consecutive Leaves Exceeded"))
 
 	def get_consecutive_leave_details(self) -> dict:
-		leave_applications = set()
+		"""The unbroken stretch of this leave type that the application is part of. A weekly
+		off or holiday between two applications does not break it, and is not counted."""
+		days, names = flt(self.total_leave_days), set()
+		for before in (True, False):
+			edge = self
+			while found := self._joined_leave(edge, before, [self.leave_type], names):
+				names.add(found.name)
+				days += flt(found.total_leave_days)
+				edge = found
+		return frappe._dict({"total_consecutive_leaves": days, "leave_applications": names})
 
-		def _get_first_from_date(reference_date):
-			"""gets `from_date` of first leave application from previous consecutive leave applications"""
-			prev_date = add_days(reference_date, -1)
-			application = frappe.db.get_value(
-				"Leave Application",
-				{
-					"employee": self.employee,
-					"leave_type": self.leave_type,
-					"to_date": prev_date,
-					"docstatus": ["!=", 2],
-					"status": ["in", ["Open", "Approved"]],
-				},
-				["name", "from_date"],
-				as_dict=True,
-			)
-			if application:
-				leave_applications.add(application.name)
-				return _get_first_from_date(application.from_date)
-			return reference_date
-
-		def _get_last_to_date(reference_date):
-			"""gets `to_date` of last leave application from following consecutive leave applications"""
-			next_date = add_days(reference_date, 1)
-			application = frappe.db.get_value(
-				"Leave Application",
-				{
-					"employee": self.employee,
-					"leave_type": self.leave_type,
-					"from_date": next_date,
-					"docstatus": ["!=", 2],
-					"status": ["in", ["Open", "Approved"]],
-				},
-				["name", "to_date"],
-				as_dict=True,
-			)
-			if application:
-				leave_applications.add(application.name)
-				return _get_last_to_date(application.to_date)
-			return reference_date
-
-		first_from_date = _get_first_from_date(self.from_date)
-		last_to_date = _get_last_to_date(self.to_date)
-
-		total_consecutive_leaves = get_number_of_leave_days(
-			self.employee, self.leave_type, first_from_date, last_to_date
+	def _joined_leave(self, edge, before, leave_types, seen=()):
+		"""The nearest leave of these types before (or after) `edge`, when no working day lies
+		between the two."""
+		if not leave_types:
+			return None
+		field, limit = ("to_date", ("<=", edge.from_date)) if before else ("from_date", (">=", edge.to_date))
+		found = frappe.get_all(
+			"Leave Application",
+			filters={
+				"employee": self.employee,
+				"leave_type": ("in", leave_types),
+				"name": ("not in", [self.name or "", *seen]),
+				"docstatus": ("<", 2),
+				"status": ("in", ("Open", "Approved")),
+				field: limit,
+			},
+			fields=["name", "leave_type", "from_date", "to_date", "total_leave_days"],
+			order_by=f"{field} {'desc' if before else 'asc'}",
+			limit=1,
 		)
+		if not found:
+			return None
+		first, second = (found[0], edge) if before else (edge, found[0])
+		start, end = add_days(getdate(first.to_date), 1), add_days(getdate(second.from_date), -1)
+		if start <= end:
+			holidays = get_holiday_dates_between_range(
+				self.employee, start, end, raise_exception_for_holiday_list=False
+			)
+			off = {getdate(day) for day in holidays}
+			if len(off) < date_diff(end, start) + 1:
+				return None
+		return found[0]
 
-		return frappe._dict(
-			{
-				"total_consecutive_leaves": total_consecutive_leaves,
-				"leave_applications": leave_applications,
-			}
+	def validate_not_clubbed(self):
+		if self.status in NOT_TAKEN or not frappe.db.get_value(
+			"Leave Type", self.leave_type, "not_joined_with_other_leave"
+		):
+			return
+		others = frappe.get_all(
+			"Leave Type",
+			filters={"not_joined_with_other_leave": 1, "name": ("!=", self.leave_type)},
+			pluck="name",
 		)
+		for before in (True, False):
+			found = self._joined_leave(self, before, others)
+			if found:
+				frappe.throw(
+					_(
+						"{0} cannot be clubbed with {1}: {2} runs from {3} to {4}. Take one leave type for all "
+						"the days, or leave a working day between them."
+					).format(
+						self.leave_type,
+						found.leave_type,
+						get_link_to_form("Leave Application", found.name),
+						formatdate(found.from_date),
+						formatdate(found.to_date),
+					),
+					title=_("Leave Clubbed"),
+				)
+
+	def needs_certificate(self) -> bool:
+		limit = cint(frappe.db.get_value("Leave Type", self.leave_type, "certificate_after_days"))
+		return bool(limit and self.get_consecutive_leave_details().total_consecutive_leaves > limit)
+
+	def certificate_missing(self) -> bool:
+		attached = self.name and frappe.db.exists(
+			"File", {"attached_to_doctype": self.doctype, "attached_to_name": self.name}
+		)
+		return not attached and self.needs_certificate()
+
+	def validate_certificate(self):
+		"""On approval, not on asking: somebody who is ill asks first and sends it later."""
+		if self.status == "Approved" and self.certificate_missing():
+			frappe.throw(
+				_(
+					"Attach the medical certificate first: more than {0} days of {1} in a row are approved only with one."
+				).format(
+					frappe.db.get_value("Leave Type", self.leave_type, "certificate_after_days"), self.leave_type
+				),
+				title=_("Medical Certificate Needed"),
+			)
 
 	def validate_attendance(self):
 		attendance_dates = frappe.get_all(
@@ -1053,6 +1097,8 @@ class LeaveApplication(Document, PWANotificationsMixin):
 			"self_leave_approval_not_allowed",
 			frappe.db.get_single_value("HR Settings", "prevent_self_leave_approval"),
 		)
+		if self.docstatus == 0 and self.status not in NOT_TAKEN:
+			self.set_onload("certificate_missing", self.certificate_missing())
 
 
 def get_allocation_expiry_for_cf_leaves(
@@ -1482,6 +1528,32 @@ def get_leave_entries(employee, leave_type, from_date, to_date):
 			)
 		)
 	).run(as_dict=1)
+
+
+@frappe.whitelist()
+def is_certificate_missing(
+	employee: str,
+	leave_type: str,
+	from_date: str | datetime.date,
+	to_date: str | datetime.date,
+	total_leave_days: float,
+	leave_application: str | None = None,
+) -> bool:
+	"""For the form, before it is saved: whether these days need a medical certificate that is
+	not attached yet."""
+	validate_leave_access(employee, leave_application)
+	doc = frappe.new_doc("Leave Application")
+	doc.update(
+		{
+			"name": leave_application,
+			"employee": employee,
+			"leave_type": leave_type,
+			"from_date": from_date,
+			"to_date": to_date,
+			"total_leave_days": flt(total_leave_days),
+		}
+	)
+	return doc.certificate_missing()
 
 
 @frappe.whitelist()

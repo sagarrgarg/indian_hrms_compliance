@@ -358,7 +358,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Reports",
-   "link_count": 11,
+   "link_count": 12,
    "onboard": 0,
    "type": "Card Break"
   },
@@ -378,6 +378,16 @@
    "label": "Employee CTC Break-up",
    "link_count": 0,
    "link_to": "Employee CTC Break-up",
+   "link_type": "Report",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 1,
+   "label": "CTC Current vs Last",
+   "link_count": 0,
+   "link_to": "CTC Current vs Last",
    "link_type": "Report",
    "onboard": 0,
    "type": "Link"
@@ -473,7 +483,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-16 16:30:00.000000",
+ "modified": "2026-12-26 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "Payroll",

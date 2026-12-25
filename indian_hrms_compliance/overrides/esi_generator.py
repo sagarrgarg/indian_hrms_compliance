@@ -33,9 +33,9 @@ Whitelisted entry point: ``generate_esi_monthly(esi_monthly_name)``.
 Due-date reminders come from the Compliance Calendar.
 """
 
-import csv
 import io
 import math
+import re
 from datetime import date
 
 import frappe
@@ -802,46 +802,60 @@ def _name_list(names, limit=15):
 
 
 # ---------------------------------------------------------------------------
-# CSV builder
+# Excel file
 # ---------------------------------------------------------------------------
 
 
-ESIC_CSV_HEADERS = [
-	"IP Number",
-	"IP Name",
-	"No of Days",
+# word for word the first row of ESIC's "Sample MC Excel Template"
+ESIC_TEMPLATE_HEADINGS = (
+	"IP Number \n(10 Digits)",
+	"IP Name\n( Only alphabets and space )",
+	"No of Days for which wages paid/payable during the month",
 	"Total Monthly Wages",
-	"Reason Code for Zero Workings",
-	"Last Working Day",
-]
+	" Reason Code for Zero workings days(numeric only; provide 0 for all other reasons- Click on the link for reference)",
+	" Last Working Day\n( Format DD/MM/YYYY  or DD-MM-YYYY)",
+)
 
 
-def _build_esi_csv(rows):
-	"""Build the CSV (UTF-8, with header row): the six columns of ESIC's monthly
-	contribution template, the reason as its code and the day as dd/mm/yyyy.
+def _esic_fields(r) -> list:
+	"""The six columns of one insured person, as text."""
+	return [
+		(r.get("ip_number") or "").strip(),
+		# the portal takes letters and spaces only
+		" ".join(re.sub(r"[^A-Za-z ]", " ", r.get("employee_name") or "").split()),
+		str(int(r.get("no_of_days") or 0)),
+		str(round(flt(r.get("total_wages")))),
+		# the code alone, and 0 where there is nothing to say
+		(r.get("reason_code_for_zero") or "0").split(" ")[0],
+		r["last_working_day"].strftime("%d/%m/%Y") if r.get("last_working_day") else "",
+	]
 
-	The portal takes the template itself (Excel 97-2003 .xls, every column as
-	text), not a CSV: HR copies these rows into it."""
-	buf = io.StringIO()
-	writer = csv.writer(buf, quoting=csv.QUOTE_MINIMAL)
-	writer.writerow(ESIC_CSV_HEADERS)
-	for r in rows:
-		writer.writerow(
-			[
-				(r.get("ip_number") or "").strip(),
-				(r.get("employee_name") or "").strip(),
-				int(r.get("no_of_days") or 0),
-				int(round(flt(r.get("total_wages")))),
-				# the code alone, and 0 where there is nothing to say
-				(r.get("reason_code_for_zero") or "0").split(" ")[0],
-				(r.get("last_working_day").strftime("%d/%m/%Y") if r.get("last_working_day") else ""),
-			]
+
+def _build_esi_xls(rows) -> bytes:
+	"""ESIC's monthly contribution template, filled in: Excel 97-2003, every cell as text.
+	The portal refuses .xlsx and CSV, which is why this is not made with openpyxl."""
+	try:
+		import xlwt
+	except ImportError:
+		frappe.throw(
+			_("The Excel writer is not installed on the server. Run: {0}").format("bench setup requirements")
 		)
-	return buf.getvalue()
+
+	book = xlwt.Workbook(encoding="utf-8")
+	sheet = book.add_sheet("Sheet1")
+	text = xlwt.easyxf("alignment: wrap on, vertical top", num_format_str="@")
+	for line, fields in enumerate([ESIC_TEMPLATE_HEADINGS, *map(_esic_fields, rows)]):
+		for column, value in enumerate(fields):
+			sheet.write(line, column, value, text)
+	for column, width in enumerate((16, 34, 20, 16, 30, 22)):
+		sheet.col(column).width = width * 256
+	out = io.BytesIO()
+	book.save(out)
+	return out.getvalue()
 
 
-def _attach_csv_file(doc, csv_content):
-	filename = f"{doc.name}.csv"
+def _attach_contribution_file(doc, content):
+	filename = f"{doc.name}.xls"
 	if doc.contribution_file:
 		try:
 			existing_file = frappe.db.get_value("File", {"file_url": doc.contribution_file}, "name")
@@ -849,14 +863,14 @@ def _attach_csv_file(doc, csv_content):
 				frappe.delete_doc("File", existing_file, ignore_permissions=True)
 		except Exception:
 			frappe.log_error(
-				title=f"Old ESI CSV cleanup failed for {doc.name}",
+				title=f"Old ESI file cleanup failed for {doc.name}",
 				message=frappe.get_traceback(),
 			)
 	file_doc = frappe.get_doc(
 		{
 			"doctype": "File",
 			"file_name": filename,
-			"content": csv_content,
+			"content": content,
 			"is_private": 1,
 			"attached_to_doctype": doc.doctype,
 			"attached_to_name": doc.name,
@@ -941,7 +955,7 @@ def _supplementary(doc, rows, exceptions):
 
 @frappe.whitelist()
 def generate_esi_monthly(esi_monthly_name):
-	"""Generate the ESI monthly contribution CSV + populate rows + totals."""
+	"""Fill in the rows and totals, and attach ESIC's Excel file."""
 	doc = frappe.get_doc("ESI Monthly Contribution", esi_monthly_name)
 	doc.check_permission("write")
 	if doc.filing_status == "Filed":
@@ -990,8 +1004,7 @@ def generate_esi_monthly(esi_monthly_name):
 
 	save_step(doc)
 
-	csv_content = _build_esi_csv(rows)
-	_attach_csv_file(doc, csv_content)
+	_attach_contribution_file(doc, _build_esi_xls(rows))
 
 	return {
 		"name": doc.name,

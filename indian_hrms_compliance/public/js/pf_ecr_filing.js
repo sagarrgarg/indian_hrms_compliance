@@ -7,7 +7,7 @@
 //     pf_ecr_generator.generate_pf_ecr, then reloads to show rows + file.
 //   - "Mark as Filed" button on Generated → prompts for challan number,
 //     calls pf_ecr_generator.mark_pf_ecr_filed.
-//   - "Download ECR File" quick link when ecr_file is attached.
+//   - Download: the .txt for EPFO's portal, and the same rows as a CSV for Excel.
 
 frappe.ui.form.on("PF ECR Filing", {
 	onload(frm) {
@@ -105,9 +105,18 @@ frappe.ui.form.on("PF ECR Filing", {
 		// Quick download link.
 		if (frm.doc.ecr_file) {
 			frm.add_custom_button(
-				__("Download ECR File"),
+				__("ECR File for the Portal (.txt)"),
 				() => window.open(frm.doc.ecr_file),
-				__("View")
+				__("Download")
+			);
+			frm.add_custom_button(
+				__("Same Rows for Excel (.csv)"),
+				() =>
+					window.open(
+						"/api/method/indian_hrms_compliance.overrides.pf_ecr_generator.download_pf_ecr_csv?" +
+							new URLSearchParams({ pf_ecr_filing_name: frm.doc.name })
+					),
+				__("Download")
 			);
 		}
 	},

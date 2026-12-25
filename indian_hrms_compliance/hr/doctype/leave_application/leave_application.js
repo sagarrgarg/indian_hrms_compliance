@@ -113,6 +113,9 @@ frappe.ui.form.on("Leave Application", {
 		) {
 			frm.set_intro(__("Submit this Leave Application to confirm."));
 		}
+		if (!frm.is_new() && frm.doc.docstatus === 0 && frm.doc.__onload?.certificate_missing) {
+			frm.set_intro(__("Attach the medical certificate. This leave cannot be approved without it."), "orange");
+		}
 
 		frm.trigger("set_employee");
 		if (frm.doc.docstatus === 0) {

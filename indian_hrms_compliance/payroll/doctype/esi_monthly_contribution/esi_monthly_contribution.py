@@ -4,7 +4,7 @@
 """ESI Monthly Contribution — Phase 6B-1.
 
 Per Company × Wage Month container for the monthly ESIC contribution
-upload. Holds the per-Insured-Person rows + the generated CSV file +
+upload. Holds the per-Insured-Person rows + the generated Excel file +
 audit metadata.
 
 Workflow mirrors PF ECR Filing: Draft → Generate Contribution File →
