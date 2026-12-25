@@ -8,6 +8,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.model.naming import append_number_if_name_exists
 
+from indian_hrms_compliance.hr import salary_approval
 from indian_hrms_compliance.payroll.utils import COMPONENT_TYPE_TO_PARENTFIELD, sanitize_expression
 
 
@@ -125,6 +126,7 @@ class SalaryComponent(Document):
 			# to make separate db calls by using load_doc_before_save
 			# which proves to be expensive while doing bulk replace
 			salary_structure._doc_before_save = copy.deepcopy(salary_structure)
+			salary_approval.guard_component_sync(salary_structure)
 
 			salary_detail_row = next(
 				(

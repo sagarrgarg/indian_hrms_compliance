@@ -445,8 +445,12 @@ $.extend(indian_hrms_compliance, {
 					r.statistical
 						? ' <span class="indicator-pill gray">' + __("CTC · not paid") + "</span>"
 						: ""
+				}${
+					r.note
+						? ` <span class="text-muted small">(${frappe.utils.escape_html(r.note)})</span>`
+						: ""
 				}</td>
-				<td class="text-right">${fmt(r.amount)}</td>
+				<td class="text-right" style="white-space:nowrap">${fmt(r.amount)}</td>
 			</tr>`,
 				)
 				.join("");
@@ -468,12 +472,36 @@ $.extend(indian_hrms_compliance, {
 			<table class="table table-bordered" style="margin-top:8px"><tbody>${indian_hrms_compliance.render_ctc_ladder(
 				m,
 				fmt,
-			)}</tbody></table>`;
+			)}</tbody></table>${m.tax ? indian_hrms_compliance.render_tax_estimate(m.tax, fmt) : ""}`;
+	},
+
+	render_tax_estimate(t, fmt) {
+		const row = (label, amount) =>
+			`<tr><td>${label}</td><td class="text-right">${fmt(amount)}</td></tr>`;
+		const tax = t.rebate_applied
+			? `<tr><td colspan="2">${__("Within 87A rebate (up to {0}): nil tax", [
+					fmt(t.relief_limit),
+				])}</td></tr>`
+			: row(t.marginal_relief ? __("Tax (after marginal relief)") : __("Annual Tax"), t.annual_tax) +
+				row(__("Cess"), t.cess);
+		return `
+			<h6>${__("Income Tax (estimate)")}</h6>
+			<table class="table table-bordered"><tbody>
+				${row(__("Annual Gross"), t.annual_gross)}
+				${row(__("Standard Deduction"), -t.standard_deduction)}
+				${row(__("Taxable Income"), t.taxable_income)}
+				${tax}
+				${row(__("Annual Tax + Cess"), t.annual_total)}
+				${row(__("Monthly TDS"), t.monthly_tds)}
+			</tbody></table>
+			<p class="text-muted small">${__("Estimate: excludes surcharge & Chapter VI-A.")}</p>`;
 	},
 
 	// Reusable "Preview CTC" dialog for a SAVED salary structure (Assignment /
 	// Bulk Assign). Pass a default base / uan_number so it opens pre-filled with
 	// the assignment's actual figures; the user can still tweak them live.
+	// ``for_employee``: Preview Salary. The same dialog for one employee's assignment, with
+	// their own record in place of the UAN tick, leave encashment and the tax of a slab.
 	show_ctc_preview(opts) {
 		opts = opts || {};
 		if (!opts.salary_structure) {
@@ -491,12 +519,19 @@ $.extend(indian_hrms_compliance, {
 					reqd: 1,
 					default: opts.base || 0,
 				},
-				{
-					fieldname: "uan_number",
-					fieldtype: "Check",
-					label: __("Has UAN (PF applies)"),
-					default: opts.uan_number ? 1 : 0,
-				},
+				opts.for_employee
+					? {
+							fieldname: "leave_encashment",
+							fieldtype: "Currency",
+							label: __("Leave Encashment"),
+							default: 0,
+						}
+					: {
+							fieldname: "uan_number",
+							fieldtype: "Check",
+							label: __("Has UAN (PF applies)"),
+							default: opts.uan_number ? 1 : 0,
+						},
 				{ fieldname: "cb", fieldtype: "Column Break" },
 				{
 					fieldname: "variable",
@@ -504,37 +539,63 @@ $.extend(indian_hrms_compliance, {
 					label: __("Variable (optional)"),
 					default: opts.variable || 0,
 				},
+				...(opts.for_employee
+					? [
+							{
+								fieldname: "income_tax_slab",
+								fieldtype: "Link",
+								options: "Income Tax Slab",
+								label: __("Income Tax Slab"),
+								default: opts.income_tax_slab,
+							},
+						]
+					: []),
 				{ fieldname: "sb", fieldtype: "Section Break" },
 				{ fieldname: "result", fieldtype: "HTML" },
 			],
 		});
+		let latest = 0;
 		const render = () => {
 			const base = d.get_value("base");
+			const turn = ++latest;
 			if (!base) {
 				d.fields_dict.result.$wrapper.html(
 					`<div class="text-muted">${__("Enter a base to preview the CTC.")}</div>`,
 				);
 				return;
 			}
+			const args = {
+				salary_structure: opts.salary_structure,
+				base: base,
+				variable: d.get_value("variable") || 0,
+			};
+			if (opts.for_employee) {
+				args.employee = opts.employee;
+				args.leave_encashment = d.get_value("leave_encashment") || 0;
+				args.income_tax_slab = d.get_value("income_tax_slab");
+			} else {
+				args.uan_number = d.get_value("uan_number") ? 1 : 0;
+			}
+			const doctype = "indian_hrms_compliance.payroll.doctype.";
 			frappe
 				.call({
-					method: "indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure.get_ctc_preview",
-					args: {
-						salary_structure: opts.salary_structure,
-						base: base,
-						uan_number: d.get_value("uan_number") ? 1 : 0,
-						variable: d.get_value("variable") || 0,
-					},
+					method:
+						doctype +
+						(opts.for_employee
+							? "salary_structure_assignment.salary_structure_assignment.preview_salary"
+							: "salary_structure.salary_structure.get_ctc_preview"),
+					args,
 				})
 				.then((r) => {
-					if (r.message)
+					// an answer to figures that have changed since is left out
+					if (r.message && turn === latest)
 						d.fields_dict.result.$wrapper.html(
 							indian_hrms_compliance.render_ctc_preview(r.message),
 						);
 				});
 		};
-		["base", "uan_number", "variable"].forEach((f) => {
-			d.fields_dict[f].df.onchange = render;
+		["base", "uan_number", "variable", "leave_encashment", "income_tax_slab"].forEach((f) => {
+			if (d.fields_dict[f]) d.fields_dict[f].df.onchange = render;
 		});
 		d.show();
 		render();

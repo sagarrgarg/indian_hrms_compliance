@@ -531,17 +531,36 @@ doc_events = {
 		"validate": "indian_hrms_compliance.overrides.grievance_workflow.compute_sla_due_date",
 		"on_update": "indian_hrms_compliance.overrides.grievance_workflow.route_grievance_todos",
 	},
+	# prepared by one person, approved by another (hr/salary_approval.py)
 	"Salary Structure": {
-		"validate": "indian_hrms_compliance.overrides.salary_structure_validator.validate_salary_structure",
-		# stays active while active employees are paid on it (hr/pay_assignment.py)
-		"before_update_after_submit": "indian_hrms_compliance.hr.pay_assignment.guard_structure_deactivation",
+		"onload": "indian_hrms_compliance.hr.salary_approval.say_state",
+		"validate": [
+			"indian_hrms_compliance.overrides.salary_structure_validator.validate_salary_structure",
+			"indian_hrms_compliance.hr.salary_approval.guard_draft",
+		],
+		"before_submit": "indian_hrms_compliance.hr.salary_approval.approve_on_submit",
+		"before_update_after_submit": [
+			# stays active while active employees are paid on it (hr/pay_assignment.py)
+			"indian_hrms_compliance.hr.pay_assignment.guard_structure_deactivation",
+			"indian_hrms_compliance.hr.salary_approval.guard_approved",
+		],
+		"before_cancel": "indian_hrms_compliance.hr.salary_approval.guard_cancel",
+		"before_rename": "indian_hrms_compliance.hr.salary_approval.guard_merge",
 	},
 	"Salary Structure Assignment": {
-		"before_submit": "indian_hrms_compliance.hr.request_approvers.forbid_own_decision",
+		"onload": "indian_hrms_compliance.hr.salary_approval.say_state",
+		"before_submit": [
+			"indian_hrms_compliance.hr.request_approvers.forbid_own_decision",
+			"indian_hrms_compliance.hr.salary_approval.approve_on_submit",
+		],
+		"before_update_after_submit": "indian_hrms_compliance.hr.salary_approval.guard_approved",
+		"before_cancel": "indian_hrms_compliance.hr.salary_approval.guard_cancel",
+		"before_rename": "indian_hrms_compliance.hr.salary_approval.guard_merge",
 		"validate": [
 			"indian_hrms_compliance.overrides.employee_master.block_salary_for_virtual_employee",
 			"indian_hrms_compliance.hr.pay_assignment.refuse_inactive_structure",
 			"indian_hrms_compliance.overrides.salary_structure_validator.validate_salary_structure_assignment",
+			"indian_hrms_compliance.hr.salary_approval.guard_draft",
 		],
 	},
 	# Once PF has been deducted on a Basic, no later slip may carry a lower one.
@@ -692,6 +711,11 @@ for _dt in (
 ):
 	_entry = doc_events.setdefault(_dt, {})
 	_entry["before_validate"] = _entry["on_trash"] = "indian_hrms_compliance.hr.employee_lock.guard_row"
+del _dt, _entry
+# The same for the tables of what somebody is paid (hr/salary_approval.py).
+for _dt in ("Salary Detail", "Employee Benefit Detail", "Salary Structure Branch", "Employee Cost Center"):
+	_entry = doc_events.setdefault(_dt, {})
+	_entry["before_validate"] = _entry["on_trash"] = "indian_hrms_compliance.hr.salary_approval.guard_row"
 del _dt, _entry
 # ERPNext's Bank Account of an employee is the approved one: a Payment Entry pays to it.
 doc_events.setdefault("Bank Account", {})["validate"] = (

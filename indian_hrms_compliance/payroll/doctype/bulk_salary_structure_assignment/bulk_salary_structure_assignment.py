@@ -9,6 +9,7 @@ from frappe.query_builder.functions import Coalesce
 from frappe.query_builder.terms import SubQuery
 from frappe.utils import get_link_to_form
 
+from indian_hrms_compliance.hr import salary_approval
 from indian_hrms_compliance.hr.utils import validate_bulk_tool_fields
 from indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure import (
 	create_salary_structure_assignment,
@@ -85,7 +86,7 @@ class BulkSalaryStructureAssignment(Document):
 		)
 
 	def _bulk_assign_structure(self, employees: list) -> None:
-		success, failure = [], []
+		success, failure, made = [], [], []
 		count = 0
 		savepoint = "before_salary_assignment"
 
@@ -111,15 +112,19 @@ class BulkSalaryStructureAssignment(Document):
 				)
 				failure.append(d["employee"])
 			else:
+				made.append(assignment)
 				success.append(
 					{
-						"doc": get_link_to_form("Salary Structure Assignment", assignment),
+						"doc": get_link_to_form("Salary Structure Assignment", assignment.name),
 						"employee": d["employee"],
 					}
 				)
 
 			count += 1
 			frappe.publish_progress(count * 100 / len(employees), title=_("Assigning Structure..."))
+
+		if made:
+			salary_approval.tell_made(made)
 
 		frappe.publish_realtime(
 			"completed_bulk_salary_structure_assignment",

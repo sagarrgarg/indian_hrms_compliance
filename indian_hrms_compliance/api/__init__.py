@@ -4087,6 +4087,13 @@ def _pending_additional_salary_approvals(user: str) -> list[dict]:
 	return out
 
 
+def _pending_salary_approvals(user: str) -> list[dict]:
+	"""Salary structures and employees' salaries this user approves (hr/salary_approval.py)."""
+	from indian_hrms_compliance.hr import salary_approval
+
+	return salary_approval.waiting_for(user)
+
+
 def _pending_onboarding_tasks(user: str) -> list[dict]:
 	"""Onboarding tasks the user holds (hr/onboarding_hub.py): Approve marks the task
 	done, Reject hands it to HR with the reason."""
@@ -4122,6 +4129,7 @@ _APPROVAL_PROVIDERS = (
 	_pending_onboarding_tasks,
 	_pending_grievance_approvals,
 	_pending_additional_salary_approvals,
+	_pending_salary_approvals,
 )
 
 
@@ -4215,6 +4223,7 @@ def _never_ones_own(doctype) -> bool:
 		"Attendance Request",
 		"Employee Advance",
 		"Additional Salary",
+		"Salary Structure Assignment",
 		"Exit Request",
 		"Employee Grievance",
 	) and self_approval_barred(doctype)
@@ -4336,6 +4345,10 @@ def _validate_approver(doc) -> None:
 		_assert_shift_approver(doc)
 	elif dt in ("Employee Advance", "Additional Salary"):
 		pay_approval.check(doc)
+	elif dt in ("Salary Structure", "Salary Structure Assignment"):
+		from indian_hrms_compliance.hr import salary_approval
+
+		salary_approval.check(doc)
 	elif dt == "Attendance Request":
 		_assert_attendance_approver(doc)
 	elif dt == "Exit Request":
@@ -4806,6 +4819,8 @@ _APPROVAL_DOCTYPES = (
 	"Employee Onboarding Application",
 	"Employee Grievance",
 	"Additional Salary",
+	"Salary Structure",
+	"Salary Structure Assignment",
 	# onboarding tasks: done, or handed to HR
 	"Task",
 )
@@ -4821,6 +4836,9 @@ _SELF_NOTIFIES_ON_DECISION = frozenset(
 		"Shift Request",
 		"Employee Profile Change Request",
 		"Exit Request",
+		# whoever prepared it is told, not the employee whose pay it is
+		"Salary Structure",
+		"Salary Structure Assignment",
 	}
 )
 
@@ -5010,6 +5028,11 @@ def approve_request(doctype: str, name: str, comment: str | None = None) -> dict
 		doc.save(ignore_permissions=True)
 		if doc.docstatus == 0:
 			doc.submit()
+	elif doctype in ("Salary Structure", "Salary Structure Assignment"):
+		from indian_hrms_compliance.hr import salary_approval
+
+		salary_approval.approve(doctype, name)
+		doc = frappe.get_doc(doctype, name)
 	elif doctype == "Goal":
 		# Approve the task-instance completion. Stamping WHO approved and WHEN is
 		# the whole point of an approval control — without it the record proves
@@ -5191,6 +5214,11 @@ def reject_request(doctype: str, name: str, comment: str | None = None) -> dict:
 		doc.rejection_reason = strip_html(comment).strip()
 		doc.flags.approval_action = True
 		doc.save(ignore_permissions=True)
+	elif doctype in ("Salary Structure", "Salary Structure Assignment"):
+		from indian_hrms_compliance.hr import salary_approval
+
+		salary_approval.reject(doctype, name, comment)
+		comment = None  # on the timeline already
 	elif doctype == "Goal":
 		# Bounce the completion back to the employee to redo.
 		#

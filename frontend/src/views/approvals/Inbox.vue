@@ -93,6 +93,8 @@ const INBOX_DOCTYPES = [
 	"Employee Onboarding Application",
 	"Employee Grievance",
 	"Additional Salary",
+	"Salary Structure",
+	"Salary Structure Assignment",
 ]
 
 const filteredItems = computed(() => {

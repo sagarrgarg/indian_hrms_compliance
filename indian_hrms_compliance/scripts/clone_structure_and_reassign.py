@@ -64,6 +64,7 @@ Key kwargs
 import frappe
 from frappe.utils import flt, getdate
 
+from indian_hrms_compliance.hr import salary_approval
 
 # fields copied verbatim from the old assignment onto the new one
 _COPY_FIELDS = (
@@ -144,6 +145,9 @@ def run(
 	if not apply:
 		print("DRY RUN — nothing changed. Add 'apply': 1 to execute.")
 		return {"source": source_structure, "assignments": len(assignments), "would_create": len(assignments)}
+
+	# a repair run from the bench: nobody is asked to approve it (hr/salary_approval.py)
+	frappe.flags[salary_approval.FLAG] = True
 
 	# --- 1. clone the structure ------------------------------------------------
 	src = frappe.get_doc("Salary Structure", source_structure)

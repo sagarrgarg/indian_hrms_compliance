@@ -7,6 +7,7 @@
   Director approves. Nobody approves what they raised, nor their own record, but the MD.
 - An employee without a settled login is replaced by the HR Head or the Director, with a
   letter signed by the employee.
+- The MD changes and approves personal and bank fields without the employee, who is told.
 - A bank change needs its proof, reaches draft payslips only, and leaves no full account
   number on the closed request.
 - Transfer and Promotion carry no personal, bank or login field.
@@ -367,10 +368,35 @@ class TestEmployeeLock(HRMSTestSuite):
 		self.approve(bank, MD)
 		self.assertEqual(self.value("bank_ac_no", own), ACCOUNT["bank_ac_no"])
 
-	def test_the_md_does_not_answer_for_the_employee(self):
-		name = self.by_hr({"cell_number": "9876500004"}, user=MD)[0]["name"]
-		self.refused(self.approve, name, MD, exc=frappe.PermissionError, says="in the app")
-		self.approve(name, PERSON)
+	def test_the_md_changes_personal_and_bank_details_without_the_employee(self):
+		raised = self.by_hr({"cell_number": "9876500004"}, user=MD)[0]
+		self.assertEqual(raised["waits_for"], pcr.THE_APPROVER)
+		self.approve(raised["name"], MD)
+		self.assertEqual(self.value("cell_number"), "9876500004")
+		# a new account still needs its proof, and no letter signed by the employee
+		self.refused(self.by_hr, ACCOUNT, user=MD, proof=None, says="cheque")
+		bank = self.by_hr(ACCOUNT, user=MD)[0]["name"]
+		self.approve(bank, MD)
+		self.assertEqual(self.value("bank_ac_no"), ACCOUNT["bank_ac_no"])
+
+	def test_the_md_decides_what_waits_for_the_employee(self):
+		name = self.by_hr(ACCOUNT)[0]["name"]
+		self.assertEqual(frappe.db.get_value(DOCTYPE, name, "waits_for"), pcr.THE_EMPLOYEE)
+		for user in (HEAD, DIRECTOR):
+			self.refused(self.approve, name, user, exc=frappe.PermissionError)
+		told = []
+		with patch.object(pcr, "_tell", side_effect=lambda users, *a, **kw: told.append(set(users))):
+			self.approve(name, MD)
+		self.assertEqual(self.value("bank_ac_no"), ACCOUNT["bank_ac_no"])
+		self.assertTrue(any(PERSON in users for users in told))
+		again = self.by_hr({"cell_number": "9876500005"})[0]["name"]
+		self.approve(again, PERSON)  # the employee may still answer
+
+	def test_the_hr_head_approves_what_the_md_raised(self):
+		name = self.by_hr({"cell_number": "9876500006"}, user=MD)[0]["name"]
+		self.refused(self.approve, name, PERSON, exc=frappe.PermissionError)
+		self.approve(name, HEAD)
+		self.assertEqual(self.value("cell_number"), "9876500006")
 
 	def test_the_md_needs_the_approver_role_too(self):
 		frappe.get_doc("User", MD).remove_roles("Employee Change Approver")
@@ -408,7 +434,9 @@ class TestEmployeeLock(HRMSTestSuite):
 		(employee, desk), (heads, on_desk) = told[0], told[1]
 		self.assertEqual((employee, desk), ({PERSON}, False))
 		self.assertTrue({HEAD, DIRECTOR} <= heads and on_desk)
-		self.assertTrue({HEAD, DIRECTOR} <= told[2][0])
+		# the MD, who may decide it in the place of the employee, is told so
+		self.assertEqual(told[2], ({MD}, True))
+		self.assertTrue({HEAD, DIRECTOR} <= told[3][0])
 
 	# ------------------------------------------------------------------ the login
 	def test_a_login_linked_just_now_does_not_approve(self):

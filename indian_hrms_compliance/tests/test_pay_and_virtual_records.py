@@ -333,6 +333,37 @@ class TestPayAndVirtualRecords(HRMSTestSuite):
 				eoa.create_employee(app.name)
 		self.assertFalse(frappe.db.exists("Employee", {"pan_number": "PVCPK1234K"}))
 
+	def test_both_previews_show_the_pay_of_the_payslip(self):
+		from indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure import (
+			get_ctc_preview,
+			make_salary_slip,
+		)
+		from indian_hrms_compliance.payroll.doctype.salary_structure_assignment.salary_structure_assignment import (
+			preview_salary,
+		)
+
+		person = self.employee("ZZ PV Preview")  # no UAN: PF goes by the structure's formula
+		salary = preview_salary(self.structure, base=20000, employee=person)
+		ctc = get_ctc_preview(self.structure, base=20000)
+		for figure in (
+			"gross",
+			"bonus_advance",
+			"employer_ctc",
+			"provisions",
+			"total_deduction",
+			"net",
+			"ctc",
+			"total_cost",
+		):
+			self.assertEqual(flt(salary[figure], 2), flt(ctc[figure], 2), figure)
+		pf = next(row for row in salary["deductions"] if row["component"] == "Provident Fund")
+		self.assertEqual(pf["amount"], 2400)
+		self.assertIn("no UAN", pf["note"])
+		self.assertGreater(salary["ctc"], salary["gross"])
+		self.assign(person, 20000)
+		slip = make_salary_slip(self.structure, employee=person, posting_date="2024-02-01", for_preview=1)
+		self.assertEqual((flt(slip.gross_pay), flt(slip.net_pay)), (salary["gross"], salary["net"]))
+
 	def test_an_inactive_structure_cannot_be_assigned(self):
 		emp = self.employee("ZZ PV Inactive")
 		frappe.db.set_value("Salary Structure", self.structure, "is_active", "No")

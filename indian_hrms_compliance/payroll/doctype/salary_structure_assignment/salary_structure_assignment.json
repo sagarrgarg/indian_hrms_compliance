@@ -36,7 +36,14 @@
   "max_benefits",
   "employee_benefits",
   "section_break_17",
-  "payroll_cost_centers"
+  "payroll_cost_centers",
+  "approval_section",
+  "approval_status",
+  "sent_by",
+  "approval_note",
+  "column_break_approval",
+  "approved_by",
+  "approved_on"
  ],
  "fields": [
   {
@@ -193,6 +200,66 @@
    "options": "Employee Cost Center"
   },
   {
+   "collapsible": 0,
+   "depends_on": "approval_status",
+   "fieldname": "approval_section",
+   "fieldtype": "Section Break",
+   "label": "Approval"
+  },
+  {
+   "fieldname": "approval_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Approval Status",
+   "no_copy": 1,
+   "options": "\nDraft\nPending Approval\nApproved\nRejected",
+   "print_hide": 1,
+   "read_only": 1
+  },
+  {
+   "depends_on": "sent_by",
+   "fieldname": "sent_by",
+   "fieldtype": "Link",
+   "label": "Sent for Approval By",
+   "no_copy": 1,
+   "options": "User",
+   "print_hide": 1,
+   "read_only": 1
+  },
+  {
+   "depends_on": "approval_note",
+   "fieldname": "approval_note",
+   "fieldtype": "Small Text",
+   "label": "Approval Note",
+   "no_copy": 1,
+   "print_hide": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_approval",
+   "fieldtype": "Column Break"
+  },
+  {
+   "depends_on": "approved_by",
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "label": "Decided By",
+   "no_copy": 1,
+   "options": "User",
+   "print_hide": 1,
+   "read_only": 1
+  },
+  {
+   "depends_on": "approved_on",
+   "fieldname": "approved_on",
+   "fieldtype": "Datetime",
+   "label": "Decided On",
+   "no_copy": 1,
+   "print_hide": 1,
+   "read_only": 1
+  },
+  {
    "fetch_from": "employee.grade",
    "fieldname": "grade",
    "fieldtype": "Link",
@@ -254,7 +321,7 @@
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-17 13:00:00.000000",
+ "modified": "2026-12-25 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Payroll",
  "name": "Salary Structure Assignment",

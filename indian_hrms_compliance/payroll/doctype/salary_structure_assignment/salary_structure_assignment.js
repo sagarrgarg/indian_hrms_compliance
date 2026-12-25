@@ -45,6 +45,7 @@ frappe.ui.form.on("Salary Structure Assignment", {
 	},
 
 	refresh: function (frm) {
+		indian_hrms_compliance.salary_approval.form(frm);
 		frm.trigger("toggle_opening_balances_section");
 
 		// Available pre-save: tweak base / variable / leave encashment and see
@@ -158,99 +159,17 @@ frappe.ui.form.on("Salary Structure Assignment", {
 	},
 
 	open_salary_preview: function (frm) {
-		if (!frm.doc.salary_structure) {
-			frappe.msgprint(__("Please select a Salary Structure first."));
-			return;
-		}
-		const fmt = (v) => format_currency(v, frm.doc.currency);
-		const dialog = new frappe.ui.Dialog({
-			title: __("Salary Preview"),
-			fields: [
-				{ fieldname: "base", fieldtype: "Currency", label: __("Base"), default: frm.doc.base || 0 },
-				{ fieldname: "variable", fieldtype: "Currency", label: __("Variable"), default: frm.doc.variable || 0 },
-				{ fieldname: "cb", fieldtype: "Column Break" },
-				{ fieldname: "leave_encashment", fieldtype: "Currency", label: __("Leave Encashment"), default: 0 },
-				{
-					fieldname: "income_tax_slab",
-					fieldtype: "Link",
-					options: "Income Tax Slab",
-					label: __("Income Tax Slab"),
-					default: frm.doc.income_tax_slab,
-				},
-				{ fieldname: "sb", fieldtype: "Section Break" },
-				{ fieldname: "results", fieldtype: "HTML" },
-			],
-			primary_action_label: __("Compute"),
-			primary_action(values) {
-				frappe.call({
-					method: "indian_hrms_compliance.payroll.doctype.salary_structure_assignment.salary_structure_assignment.preview_salary",
-					args: {
-						salary_structure: frm.doc.salary_structure,
-						base: values.base || 0,
-						variable: values.variable || 0,
-						leave_encashment: values.leave_encashment || 0,
-						employee: frm.doc.employee,
-						income_tax_slab: frm.doc.income_tax_slab,
-					},
-					freeze: true,
-					callback: function (r) {
-						const m = r.message;
-						if (!m) return;
-						const row = (label, amt, note) =>
-							`<tr><td style="padding:3px 8px;">${frappe.utils.escape_html(label)}${
-								note ? ` <span style="color:#999;font-size:11px;">(${note})</span>` : ""
-							}</td><td style="padding:3px 8px;text-align:right;">${fmt(amt)}</td></tr>`;
-						let html = `<div style="display:flex;gap:16px;flex-wrap:wrap;">`;
-						html += `<div style="flex:1;min-width:220px;"><div style="font-weight:600;color:#1f8c4d;margin-bottom:4px;">${__(
-							"Earnings",
-						)}</div><table style="width:100%;border-collapse:collapse;">${m.earnings
-							.map((e) => row(e.component + (e.statistical ? " *" : ""), e.amount))
-							.join("")}</table></div>`;
-						html += `<div style="flex:1;min-width:220px;"><div style="font-weight:600;color:#c0392b;margin-bottom:4px;">${__(
-							"Deductions",
-						)}</div><table style="width:100%;border-collapse:collapse;">${m.deductions
-							.map((d) => row(d.component, d.amount, d.note))
-							.join("")}</table></div>`;
-						html += `</div><hr>`;
-						html += `<table style="width:100%;border-collapse:collapse;font-weight:600;">
-							${row(__("Gross Wages"), m.gross)}
-							${m.bonus_advance ? row(__("Statutory Bonus (Advance)"), m.bonus_advance) : ""}
-							${row(__("Total Deductions"), m.total_deduction)}
-							<tr><td style="padding:6px 8px;font-size:15px;">${__("Net Pay")}</td><td style="padding:6px 8px;text-align:right;font-size:15px;color:#1f8c4d;">${fmt(
-								m.net,
-							)}</td></tr></table>
-							<div style="color:#999;font-size:11px;margin-top:6px;">* ${__("statistical / CTC component, not paid in net")}</div>`;
-						if (m.tax) {
-							const t = m.tax;
-							html += `<hr><div style="font-weight:600;margin-bottom:4px;">${__(
-								"Income Tax (estimate)",
-							)}</div><table style="width:100%;border-collapse:collapse;">
-								${row(__("Annual Gross"), t.annual_gross)}
-								${row(__("Standard Deduction"), -t.standard_deduction)}
-								${row(__("Taxable Income"), t.taxable_income)}
-								${
-									t.rebate_applied
-										? `<tr><td colspan="2" style="padding:3px 8px;color:#1f8c4d;">${__(
-												"Within 87A rebate (up to {0}) — nil tax",
-												[format_currency(t.relief_limit, frm.doc.currency)],
-											)}</td></tr>`
-										: (t.marginal_relief
-												? row(__("Tax (after marginal relief)"), t.annual_tax)
-												: row(__("Annual Tax"), t.annual_tax)) + row(__("Cess"), t.cess)
-								}
-								${row(__("Annual Tax + Cess"), t.annual_total)}
-								${row(__("Monthly TDS"), t.monthly_tds)}
-							</table>
-							<div style="color:#999;font-size:11px;margin-top:6px;">${__(
-								"Estimate — excludes surcharge & Chapter VI-A.",
-							)}</div>`;
-						}
-						dialog.fields_dict.results.$wrapper.html(html);
-					},
-				});
-			},
+		indian_hrms_compliance.show_ctc_preview({
+			for_employee: 1,
+			salary_structure: frm.doc.salary_structure,
+			employee: frm.doc.employee,
+			base: frm.doc.base,
+			variable: frm.doc.variable,
+			income_tax_slab: frm.doc.income_tax_slab,
+			title: __("Salary Preview — {0}", [
+				frm.doc.employee_name || frm.doc.employee || frm.doc.salary_structure,
+			]),
 		});
-		dialog.show();
 	},
 
 	set_payroll_cost_centers: function (frm) {

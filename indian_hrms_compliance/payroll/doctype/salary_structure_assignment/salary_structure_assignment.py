@@ -437,8 +437,10 @@ def salary_preview(salary_structure, base=0, variable=0, leave_encashment=0, emp
 	against the supplied base / variable / leave-encashment.
 
 	Employee-aware where context is given:
-	  - PF is skipped (flagged) when the employee has no UAN.
+	  - The formulas alone decide on PF, as on the payslip and in Preview CTC; an employee
+	    without a UAN is only pointed out.
 	  - TDS is estimated from the linked Income Tax Slab (else shown as 0).
+	Returns the same keys as SalaryStructure.preview_ctc, so both are drawn by one renderer.
 	Earnings are evaluated first, then deductions with `gross_pay` available."""
 	from datetime import date as _date
 	from math import ceil, floor
@@ -486,17 +488,32 @@ def salary_preview(salary_structure, base=0, variable=0, leave_encashment=0, emp
 		excluded = set(
 			frappe.get_all("Salary Component", filters={"exclude_from_gross_wages": 1}, pluck="name")
 		)
+	# Heads paid at exit only (Gratuity): above CTC, not in it.
+	paid_at_exit = set(frappe.get_all("Salary Component", filters={"exclude_from_ctc": 1}, pluck="name"))
 
 	earnings, gross, bonus_advance = [], 0.0, 0.0
+	employer_ctc, provisions = 0.0, 0.0
 	for r in ss.earnings:
 		amt = row_amount(r)
 		if amt is None:
 			continue
-		earnings.append({"component": r.salary_component, "amount": amt, "statistical": bool(r.statistical_component)})
+		earnings.append(
+			{
+				"component": r.salary_component,
+				"amount": amt,
+				"statistical": bool(r.statistical_component),
+				"exclude_from_ctc": r.salary_component in paid_at_exit,
+				"exclude_from_gross_wages": r.salary_component in excluded,
+			}
+		)
 		if not r.statistical_component:
 			gross += amt
 			if r.salary_component in excluded:
 				bonus_advance += amt
+		elif r.salary_component in paid_at_exit:
+			provisions += amt
+		else:
+			employer_ctc += amt
 	if le:
 		earnings.append({"component": _("Leave Encashment"), "amount": le, "statistical": False})
 		gross += le
@@ -525,17 +542,16 @@ def salary_preview(salary_structure, base=0, variable=0, leave_encashment=0, emp
 				deductions.append({"component": comp, "amount": 0, "note": _("select an Income Tax Slab to estimate TDS")})
 			continue
 
-		# PF — needs the employee to be UAN-registered.
 		is_pf = "provident" in comp.lower() or comp.lower() in ("pf", "pf employee", "employee pf")
-		if is_pf and employee and not emp_uan:
-			data[r.abbr] = 0
-			deductions.append({"component": comp, "amount": 0, "note": _("employee has no UAN — PF not applicable")})
-			continue
-
+		note = _("employee has no UAN yet") if is_pf and employee and not emp_uan else ""
 		amt = row_amount(r)
 		if amt is None:
+			if note:
+				deductions.append({"component": comp, "amount": 0, "note": note})
 			continue
-		deductions.append({"component": comp, "amount": amt, "statistical": bool(r.statistical_component)})
+		deductions.append(
+			{"component": comp, "amount": amt, "statistical": bool(r.statistical_component), "note": note}
+		)
 		if not r.statistical_component:
 			total_ded += amt
 
@@ -546,7 +562,11 @@ def salary_preview(salary_structure, base=0, variable=0, leave_encashment=0, emp
 		# Gross Wages excludes the advance bonus; Net keeps it (it is paid).
 		"gross": flt(gross - bonus_advance, 2),
 		"bonus_advance": flt(bonus_advance, 2),
+		"employer_ctc": flt(employer_ctc, 2),
+		"provisions": flt(provisions, 2),
 		"total_deduction": flt(total_ded, 2),
 		"net": flt(gross - total_ded, 2),
+		"ctc": flt(gross + employer_ctc, 2),
+		"total_cost": flt(gross + employer_ctc + provisions, 2),
 		"tax": tax_detail,
 	}

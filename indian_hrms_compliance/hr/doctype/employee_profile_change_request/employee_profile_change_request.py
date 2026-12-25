@@ -6,15 +6,18 @@
 
   Fields                          Raised by                      Approved by
   Personal and Bank               the employee, in the app       HR Head or Director
-                                  HR, for the employee           the employee, in the app
+                                  HR, for the employee           the employee, in the app,
+                                                                 or the MD
+                                  the MD, for the employee       the MD or the HR Head
   Job and Statutory               HR                             HR Head or Director
   Reports To only                 the department's head as well  HR Head or Director
 
 "HR Head or Director" is whoever holds the role Employee Change Approver, never the person
 who raised the request and never the person it is about. The MD is the exception: nobody is
 above them, so an approver who is the MD too (HR Settings, "MD: Final Approval") approves
-what they raised and what is about themselves. What waits for the employee still does. HR
-changing their own personal details counts as the employee.
+what they raised, what is about themselves, and what HR raised that waits for the employee.
+What the MD raises does not wait for the employee, who is told of it. A new account still
+needs its proof. HR changing their own personal details counts as the employee.
 
 An employee who cannot approve in the app (no login, left, or a login linked to the record
 less than 30 days before the request or after it) is replaced by the HR Head or Director,
@@ -337,7 +340,7 @@ def raised_side(doc) -> str:
 
 def decider(doc, emp=None) -> str:
 	"""Whose approval the request waits for, as things stand now."""
-	if raised_side(doc) == BY_HR and doc.change_group == PERSON:
+	if raised_side(doc) == BY_HR and doc.change_group == PERSON and not is_md(doc.raised_by):
 		if not why_employee_cannot_decide(emp or _employee(doc.employee), doc.submitted_at):
 			return THE_EMPLOYEE
 	return THE_APPROVER
@@ -354,13 +357,18 @@ def approves_alone(user) -> bool:
 	return approver_roles.was_given(approver_roles.HIRING_FINAL, user)
 
 
+def is_md(user) -> bool:
+	"""An approver of these changes who is the MD: needs no approval of the employee."""
+	return bool(user) and is_approver(user) and approves_alone(user)
+
+
 def why_not(doc, user=None) -> str | None:
 	"""Why this user may not decide the request; None when they may."""
 	user = user or frappe.session.user
 	emp = _employee(doc.employee)
 	if user == frappe.session.user and (frappe.session.data or {}).get("impersonated_by"):
 		return _("This is approved with one's own login, not by somebody using it for them.")
-	if decider(doc, emp) == THE_EMPLOYEE:
+	if decider(doc, emp) == THE_EMPLOYEE and not is_md(user):
 		if user != emp.user_id:
 			return _("{0} approves this in the app: HR raised it.").format(emp.employee_name)
 		if user == doc.raised_by:
@@ -383,10 +391,13 @@ def why_not(doc, user=None) -> str | None:
 
 def missing_paper(doc) -> str | None:
 	"""What the HR Head or the Director needs to see before approving."""
-	if decider(doc) == THE_EMPLOYEE:
+	by_md = is_md(frappe.session.user)
+	if decider(doc) == THE_EMPLOYEE and not by_md:
 		return None  # the employee knows their own account
 	if needs_proof(doc.changes) and not doc.proof:
 		return _("Attach the cancelled cheque or the passbook of the new account first.")
+	if by_md or is_md(doc.raised_by):
+		return None  # in the place of the employee, so no letter signed by them
 	if raised_side(doc) == BY_HR and doc.change_group == PERSON and not doc.signed_letter:
 		return _("Attach the letter signed by the employee first: {0}.").format(
 			why_employee_cannot_decide(_employee(doc.employee), doc.submitted_at)
@@ -1080,11 +1091,17 @@ def preview_change(doc: str | dict) -> list[dict]:
 		request = frappe._dict(
 			change_group=group,
 			raised_side=_side(emp, group, rows, False),
+			raised_by=frappe.session.user,
 			employee=emp.name,
 			submitted_at=now_datetime(),
 		)
 		waits_for = decider(request)
-		stand_in = request.raised_side == BY_HR and group == PERSON and waits_for == THE_APPROVER
+		stand_in = (
+			request.raised_side == BY_HR
+			and group == PERSON
+			and waits_for == THE_APPROVER
+			and not is_md(frappe.session.user)
+		)
 		out.append(
 			{
 				"group": _(group),
@@ -1473,12 +1490,13 @@ def _tell_raised(doc):
 			_("{0} (HR) asks to change your {1}. Approve or reject it in Profile Updates.").format(raiser, what),
 			doc,
 		)
-		_tell(
-			approvers(doc.employee, doc.company),
-			_("{0} asked to change {1} of {2}. The employee decides.").format(raiser, what, emp.employee_name),
-			doc,
-			desk=True,
-		)
+		heads = approvers(doc.employee, doc.company)
+		mds = [user for user in heads if is_md(user)]
+		for users, said in (
+			([user for user in heads if user not in mds], _("{0} asked to change {1} of {2}. The employee decides.")),
+			(mds, _("{0} asked to change {1} of {2}. The employee decides, or you.")),
+		):
+			_tell(users, said.format(raiser, what, emp.employee_name), doc, desk=True)
 	else:
 		themselves = bool(emp.user_id) and approves_alone(emp.user_id)
 		deciders = approvers(doc.employee, doc.company, but=() if themselves else (emp.user_id,))

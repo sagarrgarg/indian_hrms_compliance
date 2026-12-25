@@ -110,6 +110,7 @@ frappe.ui.form.on("Salary Structure", {
 	},
 
 	refresh: function (frm) {
+		indian_hrms_compliance.salary_approval.form(frm);
 		frm.trigger("set_dynamic_labels");
 		frm.trigger("toggle_fields");
 		frm.fields_dict["earnings"].grid.set_column_disp("default_amount", false);

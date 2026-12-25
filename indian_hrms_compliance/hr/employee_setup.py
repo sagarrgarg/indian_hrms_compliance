@@ -8,8 +8,9 @@ setup_new_employee(data) creates, in one go:
   1. Employee (Active) with statutory IDs, reporting manager and approvers.
   2. An enabled User login + Company-scoped User Permission (native
      create_user_permission flag adds Company + Employee permissions).
-  3. Salary Structure Assignment (submitted) with the applicable Income Tax Slab and
-     this tax year's opening figures from an earlier employer.
+  3. Salary Structure Assignment with the applicable Income Tax Slab and this tax year's
+     opening figures from an earlier employer. Submitted when it is the pay of the accepted
+     offer, which the MD approved; otherwise it waits for approval (hr/salary_approval.py).
   4. Leave Policy auto-assignment fires via the Employee activation hook.
 
 Employee, User and the salary assignment are made together or not at all: an employee
@@ -25,6 +26,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_months, cint, flt, getdate
 
+from indian_hrms_compliance.hr import approvers, salary_approval
 from indian_hrms_compliance.hr.employee_lock import approved_change
 
 ESS_ROLES = ("Employee", "Employee Self Service")
@@ -98,8 +100,14 @@ def setup_new_employee(data):
 				log.append(
 					_("⚠ Welcome email could not be sent (check the sender Email Account / site encryption key).")
 				)
-		ssa = _assign_salary(d, emp)
-		log.append(_("Salary Structure Assignment {0} submitted.").format(ssa))
+		ssa, approved = _assign_salary(d, emp)
+		log.append(
+			_("Salary Structure Assignment {0} submitted.").format(ssa.name)
+			if approved
+			else _("⚠ Salary Structure Assignment {0} waits for approval ({1}). No pay until then.").format(
+				ssa.name, approvers.named(approvers.SALARY_ASSIGNMENT)
+			)
+		)
 	except Exception:
 		try:
 			frappe.db.rollback(save_point=sp_core)
@@ -319,8 +327,7 @@ def _assign_salary(d, emp):
 	ssa.taxable_earnings_till_date = flt(d.taxable_earnings_till_date)
 	ssa.tax_deducted_till_date = flt(d.tax_deducted_till_date)
 	ssa.insert()
-	ssa.submit()
-	return ssa.name
+	return ssa, salary_approval.assign_joiner(ssa, d.job_offer)
 
 
 def _assign_shift(d, emp):

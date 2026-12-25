@@ -11,6 +11,7 @@ from frappe.utils import cint, cstr, flt
 
 import erpnext
 
+from indian_hrms_compliance.hr import salary_approval
 from indian_hrms_compliance.payroll.utils import full_month_period, sanitize_expression
 
 
@@ -452,7 +453,7 @@ def assign_salary_structure_for_employees(
 			)
 
 	if assignments:
-		frappe.msgprint(_("Structures have been assigned successfully"))
+		salary_approval.tell_made(assignments)
 
 
 def create_salary_structure_assignment(
@@ -499,9 +500,10 @@ def create_salary_structure_assignment(
 	assignment.variable = variable
 	assignment.income_tax_slab = income_tax_slab
 	assignment.save(ignore_permissions=True)
-	assignment.submit()
+	# waits for approval, unless whoever runs this may approve it alone
+	salary_approval.submit_or_send(assignment)
 
-	return assignment.name
+	return assignment
 
 
 def get_existing_assignments(employees, salary_structure, from_date):

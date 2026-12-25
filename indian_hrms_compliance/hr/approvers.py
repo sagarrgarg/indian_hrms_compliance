@@ -6,8 +6,9 @@
 One person asks (the maker), another approves (the checker). Which roles may be the checker
 is a setting, one multi-select per approval; only a System Manager opens HR Settings. The
 rules around it are not a setting and stay with each document: nobody decides what they
-raised, nobody decides about themselves. Only the MD does, for the changes of an employee's
-record (employee_profile_change_request.approves_alone).
+raised, nobody decides about themselves. The MD, with nobody above, decides the changes of an
+employee's record they ask for, their own included (employee_profile_change_request), and the
+salary of others they prepared (salary_approval).
 
 A setting is never empty: with no role chosen, the roles in DEFAULTS apply.
 """
@@ -22,6 +23,8 @@ HIRING_FIRST = "hiring_first_approvers"
 HIRING_FINAL = "hiring_final_approvers"
 EMPLOYEE_CHANGE = "employee_change_approvers"
 PAY = "pay_approvers"
+SALARY_STRUCTURE = "salary_structure_approvers"
+SALARY_ASSIGNMENT = "salary_assignment_approvers"
 EXIT = "exit_approvers"
 HR_EXIT = "hr_exit_approvers"
 FILED_RETURNS = "filed_return_reopeners"
@@ -32,6 +35,9 @@ DEFAULTS = {
 	HIRING_FINAL: ("Hiring Approver",),
 	EMPLOYEE_CHANGE: ("Employee Change Approver",),
 	PAY: ("HR Manager", "HR User"),
+	# the HR Head; the MD
+	SALARY_STRUCTURE: ("HR Manager",),
+	SALARY_ASSIGNMENT: ("Hiring Approver",),
 	EXIT: ("HR Manager", "HR User"),
 	# the HR Head or the MD, one of them
 	HR_EXIT: ("HR Manager", "Hiring Approver"),
@@ -45,6 +51,9 @@ READS = {
 	HIRING_FINAL: ("Job Requisition", "Job Offer"),
 	EMPLOYEE_CHANGE: ("Employee Profile Change Request", "Employee"),
 	PAY: ("Additional Salary", "Employee Advance"),
+	# each stands in for the other (salary_approval.deciders)
+	SALARY_STRUCTURE: ("Salary Structure", "Salary Structure Assignment"),
+	SALARY_ASSIGNMENT: ("Salary Structure", "Salary Structure Assignment"),
 	EXIT: ("Exit Request",),
 	HR_EXIT: ("Exit Request",),
 }

@@ -554,6 +554,38 @@ def _actions(scope):
 		where({"docstatus": 0}),
 		age_field="creation",
 	)
+	for doctype, label, approval, scoped in (
+		(
+			"Salary Structure",
+			_("Salary structures to approve"),
+			approvers.SALARY_STRUCTURE,
+			partial(where, employee=None),
+		),
+		(
+			"Salary Structure Assignment",
+			_("Salaries of employees to approve"),
+			approvers.SALARY_ASSIGNMENT,
+			where,
+		),
+	):
+		add(
+			label,
+			doctype,
+			scoped({"docstatus": 0, "approval_status": "Pending Approval"}),
+			age_field="modified",
+			hint=_("Approved by the role {0}. No pay is worked out on it until then.").format(
+				approvers.named(approval)
+			),
+		)
+		if not approvers.holders(approval):
+			_names_action(
+				actions,
+				_("Nobody can approve: {0}").format(_(doctype)),
+				"Role",
+				list(approvers.roles(approval)),
+				tone="red",
+				hint=_("Give this role to somebody, or choose another under Approvals in HR Settings."),
+			)
 	add(
 		_("Draft salary slips"),
 		"Salary Slip",

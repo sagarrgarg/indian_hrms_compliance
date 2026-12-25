@@ -3,7 +3,7 @@
 **Status**: as built, December 2026.
 **Read with**: [Flow 1](01_employee_master.md) (how an Employee record is changed) and [Flow 2](02_pre_hire_to_confirmation.md) (hiring).
 
-One person asks, another approves. Nobody decides what they raised, and nobody decides about themselves, HR included. The MD alone does, for changes of an employee's record ([Flow 1](01_employee_master.md)). The rule is on the server; a hidden button only follows it.
+One person asks, another approves. Nobody decides what they raised, and nobody decides about themselves, HR included. The MD alone does, with nobody above: for changes of an employee's record ([Flow 1](01_employee_master.md)), and for salaries of others the MD prepared. The rule is on the server; a hidden button only follows it.
 
 ---
 
@@ -19,6 +19,8 @@ Only a **System Manager** opens or changes HR Settings. What HR needs from it is
 | MD: Final Approval | Hiring Approver | The same, after the HR Head |
 | Changes of an Employee's Record | Employee Change Approver | Employee Profile Change Requests |
 | Pay Grants and Advances | HR Manager, HR User | Additional Salary, Employee Advance |
+| Salary Structures | HR Manager | A new Salary Structure, a change of an approved one, its cancellation |
+| Salary of an Employee | Hiring Approver | Every Salary Structure Assignment, and its cancellation |
 | Resignations | HR Manager, HR User | An employee's own resignation, besides the reporting manager |
 | Exits Raised by HR | HR Manager, Hiring Approver | Every other exit: one approval, by the HR Head or the MD |
 | Old Attendance | HRMS Master Manager | Attendance older than the limit |
@@ -36,7 +38,18 @@ A role chosen here is given the right to read what it approves. Taking the role 
 
 What another document works out by itself needs no second approval: an Arrear, a Payroll Correction, a Gratuity, a Leave Encashment, an Employee Benefit Claim and the recovery plan of an advance. One person in HR submits those, never for themselves, and their code marks the Additional Salary (`flags.made_by_source`). A reference typed on the form proves nothing, so a referral bonus and an advance returned through salary are approved like any other grant.
 
-**What gives a person days, pay or a post** (Attendance Request, Leave Encashment, Salary Structure Assignment, Gratuity, Full and Final Statement and others in `hooks.py`): somebody else submits it. Nobody cancels or disables an Additional Salary of their own either.
+**What gives a person days, pay or a post** (Attendance Request, Leave Encashment, Gratuity, Full and Final Statement and others in `hooks.py`): somebody else submits it. Nobody cancels or disables an Additional Salary of their own either.
+
+**Salary Structure and Salary Structure Assignment** (`hr/salary_approval.py`). HR prepares a draft and uses Send for Approval, on the form or for several ticked in the list. The HR Head approves a structure, the MD a salary. Approving submits it.
+
+- The rule is on submitting, so the Submit button, an import and the API keep to it. Import salaries as drafts and send them from the list.
+- A change of a draft that waits takes it back to Draft. What is approved is what was sent.
+- Nobody approves what they prepared or sent, except the MD. Nobody approves their own salary, the MD included. When that leaves nobody of the one list, the other list approves: the MD a structure of the only HR Head, the HR Head the salary of the only MD. When nobody was given the role, nothing is sent, and the Command Centre says so in red. Administrator is no approver.
+- After the approval only an approver changes the pay on it or cancels it, with a reason. That holds for Update Salary Structures on a Salary Component as well. Cost centres and the letter head stay open to HR, and the HR Head corrects this year's pay and tax from an earlier employer.
+- A joiner's first salary needs no second approval when company, structure, base and date are those of the accepted offer: the MD approved that pay on the job requisition, or on the offer when it was above the band. Any other joiner's salary waits for the MD, and there is no pay until then.
+- Bulk Salary Structure Assignment and Assign to Employees send what they make for approval.
+- The approver finds it in the app's Approvals and in the list, with the present pay next to the new one.
+- What was submitted before December 2026 has no approval status and stays valid.
 
 **Grievance.** Whom it names as responsible does not decide, change or delete it, and is not sent it for review. When that person is the manager who would look into it, HR does.
 

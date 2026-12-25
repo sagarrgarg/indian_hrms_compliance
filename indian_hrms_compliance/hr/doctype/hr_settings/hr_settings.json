@@ -85,6 +85,10 @@
   "hr_exit_approvers",
   "column_break_approvals_2",
   "pay_approvers",
+  "approvals_salary_section",
+  "salary_structure_approvers",
+  "column_break_approvals_4",
+  "salary_assignment_approvers",
   "approvals_records_section",
   "backdated_attendance_approvers",
   "column_break_approvals_3",
@@ -674,7 +678,7 @@
    "fieldtype": "Table MultiSelect",
    "options": "HR Approver Role",
    "label": "MD: Final Approval",
-   "description": "After the HR Head. This approval opens the job, or lets the offer above the pay band be sent. With a role of Changes of an Employee's Record as well, the MD also approves the changes they ask for and those of their own record. Usually Hiring Approver, given to the MD only."
+   "description": "After the HR Head. This approval opens the job, or lets the offer above the pay band be sent. With a role of Changes of an Employee's Record as well, the MD also approves the changes they ask for, those of their own record, and personal and bank changes in the place of the employee. Usually Hiring Approver, given to the MD only."
   },
   {
    "fieldname": "approvals_employee_section",
@@ -712,6 +716,30 @@
    "options": "HR Approver Role",
    "label": "Pay Grants and Advances",
    "description": "Additional Salary and Employee Advance. For somebody who holds one of these roles, their reporting manager approves. Leave, expense claims and shift requests also come here when the employee has no approver and no manager. Usually HR Manager and HR User."
+  },
+  {
+   "fieldname": "approvals_salary_section",
+   "fieldtype": "Section Break",
+   "label": "Salary",
+   "description": "Submitting is the approval: the draft is sent for approval first. Nobody approves what they prepared, except the MD, and nobody approves their own salary. When these rules leave nobody of one list, the other list approves."
+  },
+  {
+   "fieldname": "salary_structure_approvers",
+   "fieldtype": "Table MultiSelect",
+   "options": "HR Approver Role",
+   "label": "Salary Structures",
+   "description": "Approve a new Salary Structure, change an approved one and cancel it. Usually HR Manager: the HR Head."
+  },
+  {
+   "fieldname": "column_break_approvals_4",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "salary_assignment_approvers",
+   "fieldtype": "Table MultiSelect",
+   "options": "HR Approver Role",
+   "label": "Salary of an Employee",
+   "description": "Approve and cancel a Salary Structure Assignment: every new salary and every raise. A joiner paid what the MD approved for the offer needs no second approval. Usually Hiring Approver: the MD."
   },
   {
    "fieldname": "approvals_records_section",
@@ -1494,7 +1522,7 @@
  "idx": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-25 12:00:00.000000",
+ "modified": "2026-12-25 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HR Settings",
