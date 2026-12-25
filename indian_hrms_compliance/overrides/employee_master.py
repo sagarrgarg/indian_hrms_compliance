@@ -6,6 +6,7 @@ import re
 import frappe
 from frappe import _
 from frappe.model.naming import make_autoname, set_name_by_naming_series
+from frappe.sessions import clear_sessions
 from frappe.utils import add_years, cint, get_link_to_form, getdate
 
 from erpnext.setup.doctype.employee.employee import Employee
@@ -328,6 +329,55 @@ class EmployeeMaster(Employee):
 				),
 				frappe.DuplicateEntryError,
 			)
+
+	def update_user_status(self):
+		"""ERPNext turns the login off when a record stops being Active. One login serves every
+		record of a person, so it stays on when a virtual record is closed, or the record in one
+		company of the group, while they still work in another."""
+		if self.status != "Active" and works_elsewhere(self.name, self.user_id):
+			return
+		super().update_user_status()
+
+
+def works_elsewhere(employee, user) -> bool:
+	"""Whether the person behind this login has another active record that is a real employment."""
+	return bool(
+		user
+		and frappe.db.exists(
+			"Employee", exclude_virtual({"user_id": user, "status": "Active", "name": ("!=", employee)})
+		)
+	)
+
+
+def close_login(doc, method=None):
+	"""Employee on_update: whoever is marked Left loses the login at once, and is signed out of the
+	app. Frappe signs a disabled user out only when somebody does it on screen, not when the daily
+	job of the exits does, and older versions of ERPNext leave the login on."""
+	if doc.status != "Left" or not doc.user_id or not doc.has_value_changed("status"):
+		return
+	if works_elsewhere(doc.name, doc.user_id):
+		return
+	user = frappe.get_doc("User", doc.user_id)
+	if user.enabled:
+		user.enabled = 0
+		user.save(ignore_permissions=True)
+	clear_sessions(user=doc.user_id, force=True)
+
+
+def left_with_login(filters=None) -> set:
+	"""People who left and can still sign in: marked before the login was closed with the record,
+	or switched on again since."""
+	rows = frappe.get_all(
+		"Employee",
+		filters=exclude_virtual({**(filters or {}), "status": "Left", "user_id": ("is", "set")}),
+		fields=["name", "user_id"],
+	)
+	on = set(
+		frappe.get_all(
+			"User", filters={"enabled": 1, "name": ("in", [r.user_id for r in rows] or [""])}, pluck="name"
+		)
+	)
+	return {r.name for r in rows if r.user_id in on and not works_elsewhere(r.name, r.user_id)}
 
 
 def validate_statutory_id_formats(doc, method=None):

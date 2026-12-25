@@ -38,6 +38,7 @@ from indian_hrms_compliance.hr.employee_lock import unapproved_accounts
 from indian_hrms_compliance.hr.pay_assignment import without_working_assignment
 from indian_hrms_compliance.hr.statutory_ids import pf_ceiling_today, without_esi_number, without_uan
 from indian_hrms_compliance.hr.untracked import untracked
+from indian_hrms_compliance.overrides.employee_master import left_with_login
 from indian_hrms_compliance.overrides.salary_structure_validator import enforcement_level
 
 ROLES = ("HR Manager", "HR User", "System Manager")
@@ -707,6 +708,14 @@ def _actions(scope):
 		unfinished["pf_exit"],
 		tone="red" if late else "amber",
 		hint=_("Due by the 15th of the month after the last working day. Then press PF Exit Entered on the exit."),
+	)
+	_names_action(
+		actions,
+		_("Left, but can still sign in"),
+		"Employee",
+		left_with_login(people),
+		tone="red",
+		hint=_("Disable the User. The login closes by itself when somebody is marked Left; these were not."),
 	)
 	_names_action(
 		actions,

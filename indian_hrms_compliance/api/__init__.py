@@ -2619,39 +2619,11 @@ def get_my_exit_clearance() -> dict:
 
 @frappe.whitelist()
 def get_my_exit_documents() -> dict:
-	"""Downloadable exit documents for the active Employee.
-
-	- Exit letters: the Appointment Letter records HR has given (Relieving / Experience
-	  / Service Certificate) for this employee, exposed via the print view URL.
-	- Form 16: only those with issue_status='Issued' that carry a signed PDF.
+	"""The issued Form 16s of the active employee that carry a signed PDF. The exit letters are
+	not here: they are made after the last working day, when the login is closed, so HR hands
+	them over.
 	"""
 	employee = get_current_employee()
-
-	exit_letter_types = ("Relieving Letter", "Experience Letter", "Service Certificate")
-	letters = []
-	for row in frappe.get_all(
-		"Appointment Letter",
-		filters={
-			"employee": employee,
-			"letter_type": ["in", exit_letter_types],
-			"given_on": ["is", "set"],  # a draft HR has not checked yet is not theirs
-		},
-		fields=["name", "letter_type", "company", "appointment_date"],
-		order_by="appointment_date desc, creation desc",
-	):
-		letters.append(
-			{
-				"name": row.name,
-				"letter_type": row.letter_type,
-				"company": row.company,
-				"date": row.appointment_date,
-				"print_url": (
-					f"/printview?doctype=Appointment%20Letter&name={frappe.utils.quote(row.name)}"
-					"&format=Employee%20Letter&trigger_print=1"
-				),
-			}
-		)
-
 	form16 = []
 	for row in frappe.get_all(
 		"Form 16",
@@ -2672,7 +2644,7 @@ def get_my_exit_documents() -> dict:
 			}
 		)
 
-	return {"letters": letters, "form16": form16}
+	return {"form16": form16}
 
 
 # ---------------------------------------------------------------------------

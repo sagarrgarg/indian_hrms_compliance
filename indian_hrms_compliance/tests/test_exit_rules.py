@@ -11,6 +11,7 @@ from indian_hrms_compliance.hr import approvers
 from indian_hrms_compliance.hr.doctype.exit_request import exit_request as exits
 from indian_hrms_compliance.hr.doctype.exit_request.exit_request import set_clearance
 from indian_hrms_compliance.hr.request_approvers import forbid_own_decision
+from indian_hrms_compliance.overrides.employee_master import left_with_login
 from indian_hrms_compliance.tests.test_hiring_flow import (
 	HR_EXEC,
 	HR_HEAD,
@@ -535,13 +536,34 @@ class TestExitRules(HiringFixtures):
 		self.assertIn("payment of the settlement", told[0].message)
 		self.assertIn("Relieving Letter", told[0].message)
 
-	def test_the_leaver_sees_a_letter_once_it_was_given(self):
-		name, _ = self.submitted()
+	def signed_in(self):
+		return frappe.db.count("Sessions", {"user": LEAVER})
+
+	def test_whoever_left_cannot_sign_in_and_is_signed_out(self):
+		frappe.db.sql(
+			"insert into `tabSessions` (user, sid, sessiondata, lastupdate, status) values (%s, %s, '{}', now(), 'Active')",
+			(LEAVER, frappe.generate_hash()),
+		)
+		self.assertTrue(self.signed_in())
+		self.assertTrue(frappe.db.get_value("User", LEAVER, "enabled"))
+		self.settlement()  # the daily job marks them Left
+		self.assertEqual(frappe.db.get_value("Employee", self.leaver, "status"), "Left")
+		self.assertFalse(frappe.db.get_value("User", LEAVER, "enabled"))
+		self.assertFalse(self.signed_in())
+		self.assertNotIn(self.leaver, left_with_login())
+		# switched on again: HR hears of it
 		frappe.db.set_value("User", LEAVER, "enabled", 1)
-		frappe.db.set_value("Employee", self.leaver, "status", "Active")
-		self.assertEqual(self.as_hr(api.get_my_exit_documents, user=LEAVER)["letters"], [])
-		self.as_hr(exits.letters_given, name)
-		self.assertEqual(len(self.as_hr(api.get_my_exit_documents, user=LEAVER)["letters"]), 3)
+		self.assertIn(self.leaver, left_with_login())
+
+	def test_the_login_stays_while_the_person_works_in_another_company(self):
+		other = self.employee("ZZ Exit Elsewhere", self.dept, self.op)
+		here = frappe.db.get_value("Employee", self.leaver, "company")
+		elsewhere = frappe.db.get_value("Company", {"name": ("!=", here)}, "name")
+		frappe.db.set_value("Employee", other, {"user_id": LEAVER, "company": elsewhere})
+		self.settlement()
+		self.assertEqual(frappe.db.get_value("Employee", self.leaver, "status"), "Left")
+		self.assertTrue(frappe.db.get_value("User", LEAVER, "enabled"))
+		self.assertNotIn(self.leaver, left_with_login())
 
 	def test_what_is_submitted_is_what_was_prepared(self):
 		name = self.settlement()

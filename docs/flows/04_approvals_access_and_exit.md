@@ -96,8 +96,9 @@ An **Exit Request** goes Draft → Pending Approval → Approved → Completed, 
 | The Description of the statement says in words why the person leaves. It starts from the Remarks of the Exit Request, and a termination or an absconding is not settled without it. | `validate_description` |
 | Nobody submits their own Full and Final Statement, and none is submitted while a blocking clearance is open. | `hooks.py`, `sync_settlement` |
 | After the last working day a daily job moves the reports to the next manager, marks the employee Left and drafts the settlement. It marks somebody Left once: who came back stays. | `process_exits`, `mark_left` |
+| Whoever is marked Left cannot sign in any more and is signed out of the app at once. The login stays only while the person has another active record that is not virtual. The Command Centre lists in red whoever left and can still sign in. | `employee_master.close_login`, `left_with_login` |
 | Submitting the settlement drafts the letters: Relieving Letter, Experience Letter and Service Certificate, or the Service Certificate only for Absconding and Death. An amended settlement takes them over. | `make_exit_letters` |
-| HR checks and prints the letters, then presses **Letters Given**. A letter that was given keeps its wording, and the app shows it to the person from then on. | `letters_given` |
+| HR checks and prints the letters, then presses **Letters Given**. A letter that was given keeps its wording. They are not in the app, because the login is closed by then. | `letters_given` |
 | For a PF member HR enters the date of exit on the EPFO portal, by the 15th of the month after the last working day, then presses **PF Exit Entered**. | `pf_exit_entered`, `pf_exit_due` |
 | The exit is Completed when the settlement is paid, the letters are given and the PF exit is entered. Cancelling the payment entry opens it again. | `open_items`, `sync_settlement` |
 | Until then the Command Centre lists it: a settlement that is approved and not paid in red, letters to give, PF exit dates to enter (red once late). HR Managers are told what is open every seventh day after the last working day. | `unfinished`, `remind` |

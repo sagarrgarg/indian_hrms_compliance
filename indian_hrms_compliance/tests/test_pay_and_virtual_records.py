@@ -495,6 +495,8 @@ class TestPayAndVirtualRecords(HRMSTestSuite):
 			frappe.db.get_value("Employee", name, ["status", "relieving_date"]),
 			("Left", getdate("2026-12-15")),
 		)
+		# a virtual record alone does not keep the login open
+		self.assertFalse(frappe.db.get_value("User", PERSON, "enabled"))
 
 	def test_a_virtual_record_draws_no_pay_and_has_no_exit(self):
 		original = self.employee("ZZ PV NoPay", user_id=PERSON)
@@ -519,6 +521,8 @@ class TestPayAndVirtualRecords(HRMSTestSuite):
 		virtual_employee.close_virtual_record(name)
 		frappe.set_user("Administrator")
 		self.assertEqual(frappe.db.get_value("Employee", name, "status"), "Left")
+		# the login is the one of the real record, and stays
+		self.assertTrue(frappe.db.get_value("User", PERSON, "enabled"))
 
 	def test_ticking_virtual_by_hand_links_the_real_record(self):
 		original = self.employee("ZZ PV Real", user_id=PERSON)

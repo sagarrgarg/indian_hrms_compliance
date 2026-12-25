@@ -392,6 +392,8 @@ doc_events = {
 		],
 		"on_update": [
 			"indian_hrms_compliance.hr.virtual_employee.follow_original",
+			# whoever left cannot sign in, and is signed out
+			"indian_hrms_compliance.overrides.employee_master.close_login",
 			"indian_hrms_compliance.overrides.employee_master.update_approver_role",
 			"indian_hrms_compliance.overrides.employee_master.auto_assign_leave_policy_on_activation",
 			"indian_hrms_compliance.overrides.employee_master.enroll_in_active_policies_on_activation",

@@ -13,7 +13,7 @@
 					<div class="text-sm text-gray-600 leading-relaxed">
 						{{
 							__(
-								"Pick a reason and your last working day. Your manager approves once; clearance, final settlement and exit documents are then tracked here."
+								"Pick a reason and your last working day. Your manager approves once; your no-dues clearance is then tracked here."
 							)
 						}}
 					</div>
@@ -140,22 +140,11 @@
 					/>
 				</div>
 
-				<!-- Exit documents -->
+				<!-- Form 16. Exit letters come after the login is closed: HR hands them over -->
 				<div v-if="hasDocuments" class="flex flex-col gap-3">
 					<div class="text-base font-semibold text-gray-700">
-						{{ __("Exit Documents") }}
+						{{ __("Form 16") }}
 					</div>
-					<DocumentItem
-						v-for="letter in documents.letters"
-						:key="letter.name"
-						:title="letter.letter_type"
-						:subtitle="
-							letter.date
-								? dayjs(letter.date).format('D MMM YYYY')
-								: letter.company
-						"
-						:href="letter.print_url"
-					/>
 					<DocumentItem
 						v-for="f16 in documents.form16"
 						:key="f16.name"
@@ -176,7 +165,7 @@
 						!hasDocuments
 					"
 					:message="
-						__('Clearance items and exit documents appear here as HR processes your exit.')
+						__('Clearance items appear here as HR processes your exit.')
 					"
 				/>
 			</div>
@@ -230,14 +219,9 @@ const clearanceItems = computed(
 const boardingStatus = computed(() => myExitClearance.data?.boarding_status)
 
 const documents = computed(
-	() => myExitDocuments.data || { letters: [], form16: [] }
+	() => myExitDocuments.data || { form16: [] }
 )
-const hasDocuments = computed(
-	() =>
-		(documents.value.letters?.length || 0) +
-			(documents.value.form16?.length || 0) >
-		0
-)
+const hasDocuments = computed(() => (documents.value.form16?.length || 0) > 0)
 
 const stateColor = computed(() => {
 	switch (resignation.value?.status) {
