@@ -13,13 +13,19 @@ When overtime starts, how much of it a quarter may hold, what work on a weekly o
 |---|---|---|
 | Overtime After (hours a day) | Hours of a day over this are overtime | HR Settings |
 | Overtime After (hours a week) | Hours of a week over this are overtime | HR Settings |
-| Most Overtime in a Quarter (hours) | Create Overtime Pay names whoever is over it | HR Settings |
+| Most Overtime in a Quarter (hours) | The register names whoever is over it; nothing is stopped | HR Settings |
 | Work on a Weekly Off Earns | Day Off Only, or Double Pay and a Day Off | Day Off Only |
 | Leave Policy | Given to new joiners and at the start of a leave year | The company's |
 | Where These Figures Come From | The rule and its date, for whoever checks the figures | |
 
 - Only the Branch counts. Professional tax also falls back on the address of the branch or the company; pay for overtime does not, so nothing here applies until HR sets the State on the Branch. The Command Centre lists branches in use without one.
 - The figures are used from the day they are entered, also for a past period that is worked out again. Overtime already paid is not changed.
+
+### Reported, not paid
+
+**Pay Overtime and Weekly-off Work** in HR Settings is off by default. The Time and Overtime Register then shows the hours, the days off owed and who is over the quarter limit, and nothing more: there is no Create Overtime Pay button, the server refuses the call, and nobody is stopped from working or punching. What HR decides to pay goes through an Additional Salary by hand.
+
+A System Manager switches it on when the company is ready to pay from the register.
 
 ### What is filled in
 
@@ -31,16 +37,16 @@ The patch `state_work_rules_of_2026` fills only fields that are empty, so a figu
 | Delhi | 48 a week; the day follows HR Settings | 144 | Double pay and a day off | Final rules, November 2026 |
 | Haryana | HR Settings | HR Settings | Day off only | Draft rules only in December 2026 |
 
-The final rules speak of every employee, so double pay covers office staff of the branch as well. If a labour consultant advises otherwise for a state, HR changes the field to Day Off Only.
+The final rules speak of every employee, so the hours of office staff of the branch count as well. If a labour consultant advises otherwise for a state, HR changes the field to Day Off Only.
 
 ### Work on a weekly off
 
-- The Time and Overtime Register shows the payable hours in **Weekly-off Hours (payable)**, apart from the overtime of working days. They count neither towards the day nor towards the week.
-- A full day pays the wage of a full day (eight hours at the overtime rate) or the hours clocked when they are longer. A half day pays half.
-- Paid only with punches, or with an attendance request. A weekly off marked present by hand is named by Create Overtime Pay, for HR to check.
+- The Time and Overtime Register shows the hours the state pays for in **Weekly-off Hours**, apart from the overtime of working days. They count neither towards the day nor towards the week.
+- A full day counts eight hours, or the hours clocked when they are longer. A half day counts half.
+- Counted only with punches, or with an attendance request.
 - The day off is owed as well, through a Compensatory Leave Request.
 - A holiday that is not a weekly off earns another day off and no pay.
-- Create Overtime Pay puts overtime and weekly-off pay together on the Overtime component, as Additional Salary. It is a step HR takes; nothing is paid by itself.
+- With the switch on, Create Overtime Pay puts overtime and weekly-off hours together on the Overtime component, at the overtime rate, as Additional Salary. It names weekly offs marked present by hand, for HR to check. It is a step HR takes; nothing is paid by itself.
 
 ### Leave policy
 

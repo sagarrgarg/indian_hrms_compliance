@@ -6,6 +6,9 @@ twice the ordinary rate of wages), and work on a weekly off where the state of t
 employee's branch pays for it (Wages Rules: the day at the overtime rate, besides
 the day off given for it).
 
+Only while Pay Overtime and Weekly-off Work is on in HR Settings; it is off by default, and the
+register then only reports.
+
 Hours come from the Time and Overtime Register (Attendance working hours, daily vs
 weekly excess; holiday work, and weekly-off work elsewhere, earns a comp-off only).
 This module only values them and books them as Additional Salary on the "Overtime"
@@ -23,7 +26,7 @@ submit=1 approves and submits them straight away.
 
 import frappe
 from frappe import _
-from frappe.utils import add_months, cint, flt, get_first_day, getdate
+from frappe.utils import cint, flt, getdate
 
 from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
 	get_mapping_for_company,
@@ -31,10 +34,19 @@ from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_com
 from indian_hrms_compliance.hr.report.time_and_overtime_register.time_and_overtime_register import (
 	execute as overtime_register,
 )
-from indian_hrms_compliance.hr.state_rules import work_rules
+from indian_hrms_compliance.hr.report.time_and_overtime_register.time_and_overtime_register import (
+	over_quarter_limit,
+	pays_overtime,
+)
 from indian_hrms_compliance.overrides.salary_structure_validator import _is_pf_wage_row, _row_monthly_amount
 
 OVERTIME_COMPONENT = "Overtime"
+
+
+@frappe.whitelist()
+def is_overtime_paid() -> bool:
+	"""For the register: whether to offer Create Overtime Pay."""
+	return pays_overtime()
 
 
 @frappe.whitelist()
@@ -43,16 +55,21 @@ def create_overtime_pay(company, from_date, to_date, payroll_date=None, submit=0
 	overtime or weekly-off hours in [from_date, to_date]. Returns a summary for the
 	caller to show."""
 	frappe.only_for(("HR Manager", "System Manager"))
+	if not pays_overtime():
+		frappe.throw(
+			_(
+				"Overtime is only reported, not paid. A System Manager switches on Pay Overtime and "
+				"Weekly-off Work in HR Settings."
+			)
+		)
 	if not frappe.db.exists("Salary Component", OVERTIME_COMPONENT):
 		frappe.throw(_("Create the Salary Component '{0}' first.").format(OVERTIME_COMPONENT))
 
 	payroll_date = getdate(payroll_date or to_date)
 	settings = _settings()
 	rows = overtime_register({"company": company, "from_date": from_date, "to_date": to_date})[1]
-	quarter_hours = _quarter_hours(company, to_date)
-	rules = work_rules([row["employee"] for row in rows])
 
-	created, updated, skipped, over_limit = [], [], [], []
+	created, updated, skipped = [], [], []
 	for row in rows:
 		employee = row["employee"]
 		if row.get("wo_unclocked"):
@@ -85,17 +102,14 @@ def create_overtime_pay(company, from_date, to_date, payroll_date=None, submit=0
 				"amount": amount,
 			}
 		)
-		limit = rules[employee].quarter or settings.quarter_limit
-		if quarter_hours.get(employee, 0) > limit:
-			over_limit.append(
-				{"employee": employee, "quarter_hours": quarter_hours[employee], "limit": limit}
-			)
 
+	paid = {row["employee"] for row in (*created, *updated)}
+	over_limit = over_quarter_limit({"company": company, "to_date": to_date})
 	return {
 		"created": created,
 		"updated": updated,
 		"skipped": skipped,
-		"over_quarterly_limit": over_limit,
+		"over_quarterly_limit": [row for row in over_limit if row["employee"] in paid],
 	}
 
 
@@ -128,16 +142,7 @@ def _settings():
 		multiplier=get("ot_rate_multiplier", 2),
 		days=get("ot_wage_divisor_days", 26),
 		hours=get("ot_wage_divisor_hours", 8),
-		quarter_limit=get("ot_quarterly_limit_hours", 144),
 	)
-
-
-def _quarter_hours(company, to_date):
-	"""Payable OT hours per employee from the start of to_date's calendar quarter."""
-	to_date = getdate(to_date)
-	quarter_start = add_months(get_first_day(to_date), -((to_date.month - 1) % 3))
-	rows = overtime_register({"company": company, "from_date": quarter_start, "to_date": to_date})[1]
-	return {r["employee"]: flt(r.get("ot_hours")) for r in rows}
 
 
 def _upsert(employee, company, payroll_date, amount, submit):

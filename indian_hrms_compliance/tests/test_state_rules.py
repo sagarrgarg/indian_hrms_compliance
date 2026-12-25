@@ -62,6 +62,7 @@ class TestStateRules(HiringFixtures):
 		super().setUp()
 		frappe.db.savepoint("state_rules")
 		self.rule(ot_daily_hours=8, ot_weekly_hours=48, ot_quarter_limit=115, weekly_off_work=PAY_AND_DAY_OFF)
+		self.pay_overtime(1)
 
 	def tearDown(self):
 		super().tearDown()
@@ -71,6 +72,12 @@ class TestStateRules(HiringFixtures):
 	# ------------------------------------------------------------------ helpers
 	def rule(self, **values):
 		frappe.db.set_value("Indian State", STATE, values)
+
+	def pay_overtime(self, on):
+		frappe.db.set_single_value("HR Settings", "pay_overtime", on)
+
+	def message(self):
+		return register({"company": self.company, **PERIOD})[2]
 
 	def worked(self, employee, day, hours, status="Present", **extra):
 		doc = frappe.get_doc(
@@ -205,7 +212,32 @@ class TestStateRules(HiringFixtures):
 		self.worked(self.elsewhere, MONDAY, 12)
 		self.rule(ot_quarter_limit=2)
 		over = self.pay()[1]["over_quarterly_limit"]
-		self.assertEqual(over, [{"employee": self.worker, "quarter_hours": 3, "limit": 2}])
+		self.assertEqual(
+			[(row["employee"], row["quarter_hours"], row["limit"]) for row in over], [(self.worker, 3, 2)]
+		)
+
+	def test_until_it_is_switched_on_the_register_reports_and_pays_nothing(self):
+		self.assertEqual(frappe.get_meta("HR Settings").get_field("pay_overtime").default, "0")
+		self.worked(self.worker, SUNDAY, 9)
+		self.worked(self.worker, MONDAY, 12)
+		self.pay_overtime(0)
+		self.assertFalse(overtime.is_overtime_paid())
+		with patch.object(overtime, "_upsert") as booked:
+			self.assertRaisesRegex(
+				frappe.ValidationError, "only reported", overtime.create_overtime_pay, self.company, **PERIOD
+			)
+		booked.assert_not_called()
+		row = self.row(self.worker)
+		self.assertEqual((row.ot_hours, row.wo_pay_hours, row.compoff_owed), (3, 8, 1))
+		self.assertIn("For information only", self.message())
+
+	def test_the_register_names_who_is_over_the_quarter_limit(self):
+		self.worked(self.worker, "2026-10-05", 11)  # two hours over, before the period shown
+		self.worked(self.worker, "2026-09-30", 20)  # the quarter before
+		self.worked(self.worker, MONDAY, 11)
+		self.assertIsNone(self.message())
+		self.rule(ot_quarter_limit=3)
+		self.assertIn(f"{self.worker} (4.0 of 3.0 hours)", self.message())
 
 	# ------------------------------------------------------------------- leave
 	def test_the_leave_policy_is_the_employees_then_the_states_then_the_companys(self):

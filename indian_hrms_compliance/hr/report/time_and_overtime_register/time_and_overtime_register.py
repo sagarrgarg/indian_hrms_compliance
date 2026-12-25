@@ -13,14 +13,14 @@ Each day is ONE of:
     comp-off was already raised for it). Working a rest day is compensated by a
     substitute holiday (comp-off), NOT hourly OT — so it feeds "WO/Holiday Worked"
     and contributes nothing to net hours or OT. Where the state of the employee's
-    branch also pays for a worked weekly off, the day feeds "Weekly-off Hours
-    (payable)" too: a full day (half for Half Day), or the hours clocked if longer.
+    branch also pays for a worked weekly off, the day feeds "Weekly-off Hours"
+    too: a full day (half for Half Day), or the hours clocked if longer.
   * ORDINARY working day — feeds net hours and OT:
         daily OT  = max(0, net_day - daily threshold)
         weekly OT = max(0, week_net - weekly threshold)
         The thresholds are those of the state of the employee's branch
         (hr/state_rules.py), else HR Settings (9h and 48h).
-        OT (payable) per week = GREATER of the two (never both).
+        OT per week = GREATER of the two (never both).
     Permitted = net - OT.
 
 Comp-off suggestion:
@@ -35,7 +35,8 @@ Missing check-ins:
     the weekly 48h test) — a day nobody clocked must never generate overtime pay.
     Nor weekly-off pay, unless an approved Attendance Request says it was worked.
 
-Hours only: payroll/overtime.py values them. Reads Attendance.working_hours (from
+Hours only, and only a report until Pay Overtime and Weekly-off Work is on in HR
+Settings; payroll/overtime.py then values and books them. Reads Attendance.working_hours (from
 check-ins).
 """
 
@@ -43,7 +44,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, flt, getdate
+from frappe.utils import add_days, add_months, cint, escape_html, flt, get_first_day, getdate
 
 from indian_hrms_compliance.hr.state_rules import work_rules
 
@@ -53,11 +54,64 @@ def execute(filters=None):
 	if not filters.get("company"):
 		frappe.throw(_("Please select a Company."))
 	weekly = bool(filters.get("weekly_breakdown"))
+	return get_columns(weekly), _data(filters, weekly), _message(filters)
+
+
+def _data(filters, weekly=False):
 	rows = _attendance_rows(filters)
 	holidays = _holiday_dates(list({r.employee for r in rows}), filters, rows)
-	compoff = _compoff_dates(filters)
 	rules = work_rules([r.employee for r in rows])
-	return get_columns(weekly), _compute(rows, _ot_settings(), holidays, compoff, weekly, rules)
+	return _compute(rows, _ot_settings(), holidays, _compoff_dates(filters), weekly, rules)
+
+
+def pays_overtime() -> bool:
+	"""Whether anything is paid from this register, or it only reports. Off unless switched on."""
+	return bool(cint(frappe.db.get_single_value("HR Settings", "pay_overtime")))
+
+
+def over_quarter_limit(filters) -> list:
+	"""Who has more overtime in the calendar quarter of to_date, up to that day, than their
+	state allows, or HR Settings where it is silent."""
+	to_date = getdate(filters.get("to_date"))
+	quarter = frappe._dict(filters)
+	quarter.from_date = add_months(get_first_day(to_date), -((to_date.month - 1) % 3))
+	rows = _data(quarter)
+	rules, usual = work_rules([row["employee"] for row in rows]), _ot_settings().quarter
+	over = []
+	for row in rows:
+		limit = rules[row["employee"]].quarter or usual
+		if row["ot_hours"] > limit:
+			over.append(
+				{
+					"employee": row["employee"],
+					"employee_name": row["employee_name"],
+					"quarter_hours": row["ot_hours"],
+					"limit": limit,
+				}
+			)
+	return over
+
+
+def _message(filters):
+	lines = []
+	if not pays_overtime():
+		lines.append(_("For information only: no overtime or work on a weekly off is paid from here."))
+	if filters.get("to_date"):
+		over = over_quarter_limit(filters)
+		if over:
+			lines.append(
+				_("More overtime in the quarter than allowed: {0}").format(
+					", ".join(
+						_("{0} ({1} of {2} hours)").format(
+							escape_html(row["employee_name"] or row["employee"]),
+							row["quarter_hours"],
+							row["limit"],
+						)
+						for row in over
+					)
+				)
+			)
+	return "<br>".join(lines) or None
 
 
 def get_columns(weekly=False):
@@ -75,8 +129,8 @@ def get_columns(weekly=False):
 		{"label": _("Permitted Hours"), "fieldname": "permitted_hours", "fieldtype": "Float", "width": 110},
 		{"label": _("Daily-basis OT"), "fieldname": "daily_ot", "fieldtype": "Float", "width": 105},
 		{"label": _("Weekly-basis OT"), "fieldname": "weekly_ot", "fieldtype": "Float", "width": 110},
-		{"label": _("OT Hours (payable)"), "fieldname": "ot_hours", "fieldtype": "Float", "width": 120},
-		{"label": _("Weekly-off Hours (payable)"), "fieldname": "wo_pay_hours", "fieldtype": "Float", "width": 160},
+		{"label": _("OT Hours"), "fieldname": "ot_hours", "fieldtype": "Float", "width": 120},
+		{"label": _("Weekly-off Hours"), "fieldname": "wo_pay_hours", "fieldtype": "Float", "width": 160},
 		{"label": _("WO/Holiday Worked"), "fieldname": "wo_worked", "fieldtype": "Int", "width": 125},
 		{"label": _("Comp-Off Given"), "fieldname": "compoff_given", "fieldtype": "Int", "width": 105},
 		{"label": _("Comp-Off Owed"), "fieldname": "compoff_owed", "fieldtype": "Int", "width": 105},
@@ -103,6 +157,7 @@ def _ot_settings():
 		assumed_hours=g("ot_assumed_hours_no_checkin", 7) or 7,
 		# a day of the monthly wage, as payroll/overtime.py divides it
 		day_hours=g("ot_wage_divisor_hours", 8) or 8,
+		quarter=g("ot_quarterly_limit_hours", 144) or 144,
 	)
 
 

@@ -45,8 +45,10 @@ frappe.query_reports["Time and Overtime Register"] = {
 		},
 	],
 
-	onload(report) {
+	async onload(report) {
 		if (!frappe.user.has_role(["HR Manager", "System Manager"])) return;
+		// a report only, until Pay Overtime and Weekly-off Work is on in HR Settings
+		if (!(await frappe.xcall("indian_hrms_compliance.payroll.overtime.is_overtime_paid"))) return;
 		report.page.add_inner_button(__("Create Overtime Pay"), () => {
 			const f = report.get_values();
 			if (!f) return;

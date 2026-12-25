@@ -65,6 +65,7 @@
   "missing_attendance_column_break",
   "missing_attendance_notify_hr",
   "overtime_section",
+  "pay_overtime",
   "ot_lunch_break_minutes",
   "ot_daily_threshold_hours",
   "ot_weekly_threshold_hours",
@@ -589,6 +590,13 @@
    "label": "Overtime (OT)"
   },
   {
+   "default": "0",
+   "description": "Off: the Time and Overtime Register reports the hours and nothing is paid from it. On: HR can create overtime pay from the register, for work on a weekly off too where the state pays for it.",
+   "fieldname": "pay_overtime",
+   "fieldtype": "Check",
+   "label": "Pay Overtime and Weekly-off Work"
+  },
+  {
    "fieldname": "ot_lunch_break_minutes",
    "fieldtype": "Int",
    "label": "Lunch / Break Minutes (excluded from work hours)",
@@ -637,7 +645,7 @@
    "label": "OT Limit per Quarter (hours)",
    "default": "144",
    "non_negative": 1,
-   "description": "Overtime beyond this in a calendar quarter is flagged when creating overtime pay (OSH Central Rules 2026: 144). It is still paid."
+   "description": "The Time and Overtime Register names whoever is over this in a calendar quarter (OSH Central Rules 2026: 144). Nothing is stopped."
   },
   {
    "fieldname": "unlink_payment_section",
@@ -1514,7 +1522,7 @@
  "idx": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-25 18:00:00.000000",
+ "modified": "2026-12-25 23:30:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HR Settings",

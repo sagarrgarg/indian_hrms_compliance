@@ -247,7 +247,7 @@
    "label": "Most Overtime in a Quarter (hours)",
    "non_negative": 1,
    "precision": "2",
-   "description": "Create Overtime Pay names whoever is over it."
+   "description": "The Time and Overtime Register names whoever is over it. Nothing is stopped."
   },
   {
    "fieldname": "column_break_work",
@@ -258,7 +258,7 @@
    "fieldtype": "Select",
    "label": "Work on a Weekly Off Earns",
    "options": "\nDay Off Only\nDouble Pay and a Day Off",
-   "description": "Double pay: the day at the overtime rate, paid with the overtime of the period. The day off is given through a Compensatory Leave Request either way. Blank: the day off only."
+   "description": "Double pay: the day at the overtime rate. The register shows the hours; they are paid only when Pay Overtime and Weekly-off Work is on in HR Settings. The day off is given through a Compensatory Leave Request either way. Blank: the day off only."
   },
   {
    "fieldname": "leave_policy",
@@ -303,7 +303,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-25 10:00:00.000000",
+ "modified": "2026-12-25 23:30:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Indian State",
