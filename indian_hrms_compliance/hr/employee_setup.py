@@ -386,9 +386,9 @@ def _default_income_tax_slab(company, on_date):
 
 
 @frappe.whitelist()
-def get_setup_defaults(company: str | None = None) -> dict:
-	"""Per-company defaults the Employee Setup tab prefills: the company's
-	default Leave Policy + Leave Period, a suggested probation length (from HR
+def get_setup_defaults(company: str | None = None, branch: str | None = None) -> dict:
+	"""Defaults the Employee Setup tab prefills: the Leave Policy of the state of
+	the branch, else the company's, + Leave Period, a suggested probation length (from HR
 	Settings), and the company's Active acknowledgement-requiring policies to
 	offer (pre-checked) for the new joiner."""
 	frappe.only_for(SETUP_ROLES)
@@ -397,8 +397,9 @@ def get_setup_defaults(company: str | None = None) -> dict:
 		return out
 
 	from indian_hrms_compliance.hr.leave_period_setup import get_current_leave_period
+	from indian_hrms_compliance.hr.state_rules import leave_policy_for
 
-	out["leave_policy"] = frappe.get_cached_value("Company", company, "default_leave_policy")
+	out["leave_policy"] = leave_policy_for(company, branch)
 	# Leave period is derived from the Fiscal Year (India), not a company field.
 	out["leave_period"] = get_current_leave_period()
 

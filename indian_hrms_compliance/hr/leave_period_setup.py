@@ -6,8 +6,9 @@
 India's leave year is the fiscal year (1 Apr – 31 Mar). This module keeps a
 national Leave Period aligned to each Fiscal Year (mirroring the national
 Payroll Period). The current period is *derived* from the Fiscal Year via
-``get_current_leave_period`` — it is never stored per company — and the
-company's default Leave Policy is auto-granted to every active employee for the
+``get_current_leave_period`` — it is never stored per company — and the default
+Leave Policy (the employee's own, else that of the state of their branch, else the
+company's: hr/state_rules.py) is auto-granted to every active employee for the
 period, so leave allocation is fully hands-off.
 
 Wired in hooks.py:
@@ -79,13 +80,15 @@ def create_leave_period_from_fiscal_year(doc, method=None):
 
 
 def grant_default_leave_for_period(leave_period):
-	"""Create + submit a Leave Policy Assignment (each employee's company default
-	Leave Policy) for every active Employee, for ``leave_period``. Pro-rates from
-	the joining date. Idempotent — skips employees who already have an
-	overlapping assignment or whose company has no default Leave Policy."""
+	"""Create + submit a Leave Policy Assignment (each employee's default Leave
+	Policy) for every active Employee, for ``leave_period``. Pro-rates from the
+	joining date. Idempotent — skips employees who already have an overlapping
+	assignment or for whom no Leave Policy is set."""
 	from indian_hrms_compliance.hr.doctype.leave_policy_assignment.leave_policy_assignment import (
 		create_assignment,
 	)
+	from indian_hrms_compliance.hr.state_rules import leave_policy_for
+	from indian_hrms_compliance.overrides.employee_master import exclude_virtual
 
 	period = frappe.db.get_value(
 		"Leave Period", leave_period, ["from_date", "to_date"], as_dict=True
@@ -107,23 +110,17 @@ def grant_default_leave_for_period(leave_period):
 		)
 	)
 
-	policy_by_company = {}
 	granted = skipped = failed = 0
 
 	for emp in frappe.get_all(
 		"Employee",
-		filters={"status": "Active"},
-		fields=["name", "company", "date_of_joining", "leave_policy"],
+		filters=exclude_virtual({"status": "Active"}),
+		fields=["name", "company", "branch", "date_of_joining", "leave_policy"],
 	):
 		if not emp.company or emp.name in already_assigned:
 			skipped += 1
 			continue
-		if emp.company not in policy_by_company:
-			policy_by_company[emp.company] = frappe.get_cached_value(
-				"Company", emp.company, "default_leave_policy"
-			)
-		# The employee's own Leave Policy override wins; else the company default.
-		policy = emp.leave_policy or policy_by_company[emp.company]
+		policy = leave_policy_for(emp.company, emp.branch, emp.leave_policy)
 		if not policy:
 			skipped += 1
 			continue

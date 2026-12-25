@@ -497,6 +497,17 @@ def _actions(scope):
 		where({"docstatus": 0}, company=None),
 		age_field="creation",
 	)
+	_names_action(
+		actions,
+		_("Branches without a State"),
+		"Branch",
+		_branches_without_state(scope),
+		hint=_(
+			"Overtime limits, pay for work on a weekly off, the leave policy, professional tax and the "
+			"welfare fund follow the State on the Branch."
+		),
+	)
+
 	# attendance (SOP HR-03): pay is worked out from attendance, and punches become
 	# attendance only for people with a shift
 	_names_action(
@@ -928,6 +939,23 @@ def _active_people(scope):
 		"Employee",
 		filters=_employees(scope, {"status": "Active", "date_of_joining": ("<=", scope.today)}),
 		fields=["name", "default_shift"],
+	)
+
+
+def _branches_without_state(scope):
+	"""Branches that somebody active works at and nobody gave a State."""
+	used = {
+		row.branch
+		for row in frappe.get_all(
+			"Employee",
+			filters=_employees(scope, {"status": "Active"}),
+			fields=["branch"],
+			distinct=True,
+		)
+		if row.branch
+	}
+	return used and frappe.get_all(
+		"Branch", filters={"name": ("in", list(used)), "indian_state": ("is", "not set")}, pluck="name"
 	)
 
 

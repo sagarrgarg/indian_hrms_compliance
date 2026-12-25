@@ -163,3 +163,4 @@ indian_hrms_compliance.patches.v15_0.clear_people_named_by_mistake
 indian_hrms_compliance.patches.v15_0.name_who_prepared_open_settlements
 indian_hrms_compliance.patches.v15_0.let_hr_manager_amend_settlements
 indian_hrms_compliance.patches.v15_0.file_papers_of_joiners
+indian_hrms_compliance.patches.v15_0.state_work_rules_of_2026

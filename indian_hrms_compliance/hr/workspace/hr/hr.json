@@ -288,7 +288,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Performance",
-   "link_count": 6,
+   "link_count": 7,
    "onboard": 0,
    "type": "Card Break"
   },
@@ -338,6 +338,16 @@
    "label": "Appraisal",
    "link_count": 0,
    "link_to": "Appraisal",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Training Event",
+   "link_count": 0,
+   "link_to": "Training Event",
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"
@@ -404,7 +414,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Conduct & Compliance",
-   "link_count": 8,
+   "link_count": 9,
    "onboard": 0,
    "type": "Card Break"
   },
@@ -461,6 +471,16 @@
   {
    "hidden": 0,
    "is_query_report": 0,
+   "label": "HRMS Notice",
+   "link_count": 0,
+   "link_to": "HRMS Notice",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
    "label": "Employee Policy Acknowledgement",
    "link_count": 0,
    "link_to": "Employee Policy Acknowledgement",
@@ -492,7 +512,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Setup",
-   "link_count": 16,
+   "link_count": 17,
    "onboard": 0,
    "type": "Card Break"
   },
@@ -522,6 +542,16 @@
    "label": "Branch",
    "link_count": 0,
    "link_to": "Branch",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Indian State",
+   "link_count": 0,
+   "link_to": "Indian State",
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"
@@ -815,7 +845,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-24 18:00:00.000000",
+ "modified": "2026-12-25 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HR",

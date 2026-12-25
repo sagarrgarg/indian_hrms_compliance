@@ -2,14 +2,19 @@
 # License: GNU General Public License v3. See license.txt
 
 """Overtime pay (OSH Code s.27: work beyond the daily / weekly limit is paid at
-twice the ordinary rate of wages).
+twice the ordinary rate of wages), and work on a weekly off where the state of the
+employee's branch pays for it (Wages Rules: the day at the overtime rate, besides
+the day off given for it).
 
 Hours come from the Time and Overtime Register (Attendance working hours, daily vs
-weekly excess, holiday / weekly-off work counted as comp-off, not OT). This module
-only values them and books them as Additional Salary on the "Overtime" component:
+weekly excess; holiday work, and weekly-off work elsewhere, earns a comp-off only).
+This module only values them and books them as Additional Salary on the "Overtime"
+component:
 
     hourly rate = monthly (Basic + DA) / (days x hours)     HR Settings, 26 x 8
-    amount      = OT hours x hourly rate x multiplier        HR Settings, 2
+    amount      = hours x hourly rate x multiplier           HR Settings, 2
+
+so a weekly off worked for a normal day earns twice the day's wage.
 
 Basic + DA is the employee's full-month wage from the Salary Structure Assignment
 in force at the period end. Drafts go through the usual Additional Salary approval;
@@ -26,6 +31,7 @@ from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_com
 from indian_hrms_compliance.hr.report.time_and_overtime_register.time_and_overtime_register import (
 	execute as overtime_register,
 )
+from indian_hrms_compliance.hr.state_rules import work_rules
 from indian_hrms_compliance.overrides.salary_structure_validator import _is_pf_wage_row, _row_monthly_amount
 
 OVERTIME_COMPONENT = "Overtime"
@@ -34,7 +40,8 @@ OVERTIME_COMPONENT = "Overtime"
 @frappe.whitelist()
 def create_overtime_pay(company, from_date, to_date, payroll_date=None, submit=0):
 	"""Create (or refresh) one Overtime Additional Salary per employee with payable
-	OT hours in [from_date, to_date]. Returns a summary for the caller to show."""
+	overtime or weekly-off hours in [from_date, to_date]. Returns a summary for the
+	caller to show."""
 	frappe.only_for(("HR Manager", "System Manager"))
 	if not frappe.db.exists("Salary Component", OVERTIME_COMPONENT):
 		frappe.throw(_("Create the Salary Component '{0}' first.").format(OVERTIME_COMPONENT))
@@ -43,13 +50,21 @@ def create_overtime_pay(company, from_date, to_date, payroll_date=None, submit=0
 	settings = _settings()
 	rows = overtime_register({"company": company, "from_date": from_date, "to_date": to_date})[1]
 	quarter_hours = _quarter_hours(company, to_date)
+	rules = work_rules([row["employee"] for row in rows])
 
 	created, updated, skipped, over_limit = [], [], [], []
 	for row in rows:
-		hours = flt(row.get("ot_hours"))
+		employee = row["employee"]
+		if row.get("wo_unclocked"):
+			skipped.append(
+				_("{0}: {1} weekly off(s) marked present without punches or an attendance request, not paid").format(
+					employee, row["wo_unclocked"]
+				)
+			)
+		weekly_off_hours = flt(row.get("wo_pay_hours"))
+		hours = flt(row.get("ot_hours")) + weekly_off_hours
 		if hours <= 0:
 			continue
-		employee = row["employee"]
 		wage = monthly_wage(employee, company, to_date)
 		if not wage:
 			skipped.append(_("{0}: no Basic + DA found on the salary assignment").format(employee))
@@ -62,17 +77,25 @@ def create_overtime_pay(company, from_date, to_date, payroll_date=None, submit=0
 			skipped.append(_("{0}: overtime already submitted for {1}").format(employee, payroll_date))
 			continue
 		(created if status == "created" else updated).append(
-			{"employee": employee, "hours": hours, "hourly_rate": flt(hourly, 2), "amount": amount}
+			{
+				"employee": employee,
+				"hours": hours,
+				"weekly_off_hours": weekly_off_hours,
+				"hourly_rate": flt(hourly, 2),
+				"amount": amount,
+			}
 		)
-		if settings.quarter_limit and quarter_hours.get(employee, 0) > settings.quarter_limit:
-			over_limit.append({"employee": employee, "quarter_hours": quarter_hours[employee]})
+		limit = rules[employee].quarter or settings.quarter_limit
+		if quarter_hours.get(employee, 0) > limit:
+			over_limit.append(
+				{"employee": employee, "quarter_hours": quarter_hours[employee], "limit": limit}
+			)
 
 	return {
 		"created": created,
 		"updated": updated,
 		"skipped": skipped,
 		"over_quarterly_limit": over_limit,
-		"quarterly_limit": settings.quarter_limit,
 	}
 
 

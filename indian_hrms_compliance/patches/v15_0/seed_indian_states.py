@@ -334,5 +334,9 @@ def execute():
 			doc.insert(ignore_permissions=True)
 		# Restore so subsequent re-runs see the same spec
 		spec["pt_slabs"] = slabs
+	# kept apart from the specs above: these fill what is empty and never write over HR
+	from indian_hrms_compliance.patches.v15_0 import state_work_rules_of_2026
+
+	state_work_rules_of_2026.execute()
 	frappe.db.commit()
 	print(f"  Seeded / updated {len(STATES)} Indian State records with PT slabs")

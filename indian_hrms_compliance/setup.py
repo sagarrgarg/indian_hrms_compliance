@@ -1341,8 +1341,8 @@ def get_custom_fields():
 				"in_list_view": 1,
 				"in_standard_filter": 1,
 				"description": _(
-					"Work state of this branch. Drives state Labour Welfare Fund and Professional Tax "
-					"on salary slips of employees posted here."
+					"Work state of this branch. Labour Welfare Fund, Professional Tax, overtime limits, "
+					"pay for work on a weekly off and the leave policy of employees posted here follow it."
 				),
 			},
 		],
@@ -1869,8 +1869,8 @@ def make_fixtures():
 			"doctype": "Leave Type",
 			"leave_type_name": _("Casual Leave"),
 			"name": _("Casual Leave"),
-			"allow_encashment": 1,
-			"is_carry_forward": 1,
+			"allow_encashment": 0,
+			"is_carry_forward": 0,
 			"max_continuous_days_allowed": "3",
 			"include_holiday": 1,
 		},
@@ -1895,9 +1895,12 @@ def make_fixtures():
 			"doctype": "Leave Type",
 			"leave_type_name": _("Privilege Leave"),
 			"name": _("Privilege Leave"),
-			"allow_encashment": 0,
-			"is_carry_forward": 0,
-			"include_holiday": 1,
+			# annual leave of the OSH Code, s.32: holidays inside it are not counted, 30
+			# days go on to the next year, and the rest is paid when asked for
+			"allow_encashment": 1,
+			"is_carry_forward": 1,
+			"maximum_carry_forwarded_leaves": 30,
+			"include_holiday": 0,
 		},
 		{
 			"doctype": "Leave Type",

@@ -34,7 +34,7 @@
                     <li>{{_("End Time")}}: <b>{{ end.strftime("%A, %d %b %Y at %I:%M %p") }}</b>
                     </li>
                     {% endif %}
-                    <li>{{ _('Event Link') }}: {{ frappe.utils.get_link_to_form(doc.doctype, doc.name) }}</li>
+                    <li>{{ _('Event Link') }}: <a href="{{ frappe.utils.get_url('/indian_hrms_compliance/training/' ~ (doc.name | urlencode)) }}">{{ doc.event_name }}</a></li>
                 </ul>
             </div>
         </td>

@@ -88,10 +88,10 @@ frappe.query_reports["Time and Overtime Register"] = {
 							if ((s.over_quarterly_limit || []).length) {
 								msg +=
 									"<br><br>" +
-									__("Above the {0}-hour quarterly limit:", [s.quarterly_limit]) +
+									__("More overtime in the quarter than allowed:") +
 									"<br>" +
 									s.over_quarterly_limit
-										.map((o) => `${o.employee}: ${o.quarter_hours} h`)
+										.map((o) => __("{0}: {1} hours, the limit is {2}", [o.employee, o.quarter_hours, o.limit]))
 										.join("<br>");
 							}
 							frappe.msgprint({ title: __("Overtime Pay"), message: msg });

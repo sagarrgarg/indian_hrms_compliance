@@ -12,6 +12,8 @@ Per-state config used by the Salary Structure Validator:
     filing frequency.
   - Shops & Establishments: act name + annual return form + due date
     + certificate validity (used for compliance calendar generation).
+  - Overtime, weekly-off work and leave: what hr/state_rules.py gives to
+    everybody whose Branch has this State.
   - Labour Codes notification status (Wage Code et al.) — informational
     field for HR; the actual Wage Code §2(y) 50% rule check lives in the
     validator and reads HR Settings.wage_code_enforcement.
@@ -31,6 +33,13 @@ class IndianState(Document):
 	def validate(self):
 		self._normalise_state_code()
 		self._validate_pt_slabs()
+		self._validate_leave_policy()
+
+	def _validate_leave_policy(self):
+		if not self.leave_policy or not self.has_value_changed("leave_policy"):
+			return
+		if frappe.db.get_value("Leave Policy", self.leave_policy, "docstatus") != 1:
+			frappe.throw(_("Submit Leave Policy {0} before giving it to a state.").format(self.leave_policy))
 
 	def _normalise_state_code(self):
 		if self.state_code:

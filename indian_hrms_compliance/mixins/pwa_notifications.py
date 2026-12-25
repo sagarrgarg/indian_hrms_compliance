@@ -3,6 +3,43 @@
 import frappe
 from frappe import bold
 
+import indian_hrms_compliance
+
+
+def tell(users, message, doc, refetch=None):
+	"""An app notification, and the push that goes with it, to each of the users: once the save
+	is through, and away from it, as there may be hundreds. `message` is HTML. `refetch` names
+	the cached list of the app that shows the change."""
+	users = sorted({user for user in users if user})
+	if users:
+		frappe.enqueue(
+			send_to_users,
+			queue="long",
+			enqueue_after_commit=True,
+			users=users,
+			message=message,
+			doctype=doc.doctype,
+			name=doc.name,
+			sender=frappe.session.user,
+			refetch=refetch,
+		)
+
+
+def send_to_users(users, message, doctype, name, sender=None, refetch=None):
+	for user in frappe.get_all("User", filters={"name": ("in", users), "enabled": 1}, pluck="name"):
+		frappe.get_doc(
+			{
+				"doctype": "PWA Notification",
+				"to_user": user,
+				"from_user": sender,
+				"message": message,
+				"reference_document_type": doctype,
+				"reference_document_name": name,
+			}
+		).insert(ignore_permissions=True)
+		if refetch:
+			indian_hrms_compliance.refetch_resource(refetch, user)
+
 
 class PWANotificationsMixin:
 	"""Mixin class for managing PWA updates"""

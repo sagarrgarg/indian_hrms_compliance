@@ -880,13 +880,13 @@ def update_approver_role(doc, method=None):
 
 
 def auto_assign_leave_policy_on_activation(doc, method=None):
-	"""When an Employee becomes Active, auto-assign the company's default Leave
-	Policy. Submitting the Leave Policy Assignment cascades into Leave
+	"""When an Employee becomes Active, auto-assign the default Leave Policy.
+	Submitting the Leave Policy Assignment cascades into Leave
 	Allocations, so this collapses the leave-setup chain to zero clicks.
 
 	Opt-in via HR Settings.auto_assign_leave_policy_on_activation. Policy =
-	Employee.leave_policy override if set, else Company.default_leave_policy;
-	period is Fiscal-Year-derived (get_current_leave_period). Idempotent (skips
+	Employee.leave_policy override if set, else that of the state of the branch,
+	else Company.default_leave_policy; period is Fiscal-Year-derived (get_current_leave_period). Idempotent (skips
 	if an overlapping assignment exists) and never blocks the Employee
 	save — failures are logged, not raised.
 	"""
@@ -908,10 +908,9 @@ def auto_assign_leave_policy_on_activation(doc, method=None):
 
 	if not doc.company:
 		return
-	# The employee's own Leave Policy override wins; else the company default.
-	leave_policy = doc.get("leave_policy") or frappe.get_cached_value(
-		"Company", doc.company, "default_leave_policy"
-	)
+	from indian_hrms_compliance.hr.state_rules import leave_policy_for
+
+	leave_policy = leave_policy_for(doc.company, doc.get("branch"), doc.get("leave_policy"))
 	if not leave_policy:
 		return
 

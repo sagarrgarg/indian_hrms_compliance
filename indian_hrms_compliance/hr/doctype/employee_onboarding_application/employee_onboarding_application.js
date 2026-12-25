@@ -112,6 +112,11 @@ frappe.ui.form.on(APP_DOCTYPE, {
 		load_company_defaults(frm);
 	},
 
+	target_branch(frm) {
+		// the state of the branch may have a leave policy of its own
+		load_company_defaults(frm);
+	},
+
 	status(frm) {
 		// Clear rejection_reason if user toggles away from Rejected.
 		if (frm.doc.status !== "Rejected" && frm.doc.rejection_reason) {
@@ -133,15 +138,19 @@ frappe.ui.form.on(APP_DOCTYPE, {
 	},
 });
 
-// The company's leave policy and period, and the probation length from HR
-// Settings, filled in where HR has not chosen yet.
+// The leave policy of the branch's state or the company, the leave period, and the
+// probation length from HR Settings, filled in where HR has not chosen yet.
 function load_company_defaults(frm) {
 	if (!frm.doc.target_company || ["Converted", "Rejected"].includes(frm.doc.status)) return;
 	frappe
-		.call({ method: "indian_hrms_compliance.hr.employee_setup.get_setup_defaults", args: { company: frm.doc.target_company } })
+		.call({ method: "indian_hrms_compliance.hr.employee_setup.get_setup_defaults", args: { company: frm.doc.target_company, branch: frm.doc.target_branch } })
 		.then((r) => {
 			const m = r.message || {};
-			if (m.leave_policy && !frm.doc.leave_policy) frm.set_value("leave_policy", m.leave_policy);
+			// one filled in here before gives way to the one of the branch chosen since
+			if (m.leave_policy && (!frm.doc.leave_policy || frm.doc.leave_policy === frm.filled_leave_policy)) {
+				frm.set_value("leave_policy", m.leave_policy);
+				frm.filled_leave_policy = m.leave_policy;
+			}
 			if (m.leave_period && !frm.doc.leave_period) frm.set_value("leave_period", m.leave_period);
 			if (m.probation_months && !frm.doc.probation_months) frm.set_value("probation_months", m.probation_months);
 		});

@@ -1,5 +1,7 @@
 # Copyright (c) 2023, Frappe Technologies Pvt. Ltd. and contributors
 # For license information, please see license.txt
+from urllib.parse import quote
+
 import frappe
 from frappe.model.document import Document
 
@@ -52,5 +54,10 @@ class PWANotification(Document):
 		elif self.reference_document_type == "Goal":
 			# Task Instances are Goals under the hood; the PWA routes them at /tasks.
 			return f"{base_url}/tasks/{self.reference_document_name}"
+		elif self.reference_document_type == "HRMS Notice":
+			return f"{base_url}/notices/{self.reference_document_name}"
+		elif self.reference_document_type == "Training Event":
+			# named by its title, which may hold any character
+			return f"{base_url}/training/{quote(self.reference_document_name, safe='')}"
 
 		return base_url

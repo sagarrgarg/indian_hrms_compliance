@@ -10,6 +10,14 @@
 						:overdue-count="overduePolicyCount"
 					/>
 
+					<PreviewList
+						v-if="noticeItems.length"
+						:title="__('Notices')"
+						:items="noticeItems"
+						:more-to="{ name: 'NoticesDashboard' }"
+						:max="3"
+					/>
+
 					<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
 						<TaskCalendar :tasks="tasks" />
 						<PreviewList
@@ -45,12 +53,15 @@ import TaskCalendar from "@/components/home/TaskCalendar.vue"
 import PreviewList from "@/components/home/PreviewList.vue"
 import { myTasks } from "@/data/tasks"
 import { pendingPolicies } from "@/data/policies"
+import { notices } from "@/data/notices"
+import { myTraining } from "@/data/training"
 import AttendanceIcon from "@/components/icons/AttendanceIcon.vue"
 import ShiftIcon from "@/components/icons/ShiftIcon.vue"
 import ExpenseIcon from "@/components/icons/ExpenseIcon.vue"
 import SalaryIcon from "@/components/icons/SalaryIcon.vue"
 import PolicyIcon from "@/components/icons/PolicyIcon.vue"
 import TaskIcon from "@/components/icons/TaskIcon.vue"
+import TrainingIcon from "@/components/icons/TrainingIcon.vue"
 import GrievanceIcon from "@/components/icons/GrievanceIcon.vue"
 import POSHIcon from "@/components/icons/POSHIcon.vue"
 import ApprovalsIcon from "@/components/icons/ApprovalsIcon.vue"
@@ -139,6 +150,12 @@ const allLinks = [
 		color: "fuchsia",
 	},
 	{
+		icon: markRaw(TrainingIcon),
+		title: __("Training"),
+		route: "TrainingDashboard",
+		color: "rose",
+	},
+	{
 		icon: markRaw(PolicyIcon),
 		title: __("HR Policies"),
 		route: "PoliciesDashboard",
@@ -164,17 +181,31 @@ const allLinks = [
 const pendingPolicyCount = computed(() => (pendingPolicies.data || []).length)
 const overduePolicyCount = computed(() => getOverduePolicies().length)
 
-const quickLinks = computed(() =>
-	allLinks
-		.filter((l) => !l.hrOnly || canViewCockpit.data)
-		.map((l) =>
-			l.route === "PoliciesDashboard" && pendingPolicyCount.value
-				? { ...l, badge: pendingPolicyCount.value }
-				: l,
-		),
+const comingTrainingCount = computed(
+	() => (myTraining.data?.coming || []).filter((t) => t.event_status === "Scheduled").length,
 )
 
+const quickLinks = computed(() => {
+	const badges = {
+		PoliciesDashboard: pendingPolicyCount.value,
+		TrainingDashboard: comingTrainingCount.value,
+	}
+	return allLinks
+		.filter((l) => !l.hrOnly || canViewCockpit.data)
+		.map((l) => (badges[l.route] ? { ...l, badge: badges[l.route] } : l))
+})
+
 // --- Dashboard previews ---
+const noticeItems = computed(() =>
+	(notices.data || []).map((n) => ({
+		title: n.title,
+		subtitle: n.excerpt || (n.has_attachment ? __("Attachment") : ""),
+		tone: n.is_new ? "red" : "grey",
+		badge: n.is_new ? __("New") : "",
+		to: { name: "NoticeDetailView", params: { id: n.name } },
+	})),
+)
+
 const todayStr = todayISO()
 const tasks = computed(() => myTasks.data || [])
 

@@ -57,6 +57,7 @@ from indian_hrms_compliance.hr import offer_flow, onboarding_hub
 from indian_hrms_compliance.hr.employee_lock import ACCOUNT
 from indian_hrms_compliance.hr.employee_papers import add_papers
 from indian_hrms_compliance.hr.kept_fields import keep
+from indian_hrms_compliance.hr.state_rules import leave_policy_for
 from indian_hrms_compliance.hr.doctype.employee_family_member.employee_family_member import (
 	validate_family_members,
 )
@@ -165,6 +166,7 @@ class EmployeeOnboardingApplication(Document):
 		self._check_source()
 		# what the accepted offer fixed: role, place, joining date, pay, email and mobile
 		offer_flow.keep_offer_values(self)
+		self._suggest_leave_policy()
 		self._normalise()
 		self._check_again_what_changed()
 		self._note_who_gave_the_account()
@@ -176,6 +178,11 @@ class EmployeeOnboardingApplication(Document):
 		self._validate_earlier_pay()
 		self._validate_required_documents()
 		self._validate_status_transitions()
+
+	def _suggest_leave_policy(self):
+		"""The one of the place they join at, until HR chooses another."""
+		if self.target_company and not self.leave_policy:
+			self.leave_policy = leave_policy_for(self.target_company, self.target_branch)
 
 	def _keep_links(self):
 		"""Whose form this is, and the employee made from it: written when the offer is

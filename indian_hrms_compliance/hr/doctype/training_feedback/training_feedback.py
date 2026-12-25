@@ -30,6 +30,18 @@ class TrainingFeedback(Document):
 		if emp_event_details.attendance == "Absent":
 			frappe.throw(_("Feedback cannot be recorded for an absent Employee."))
 
+		given = frappe.db.exists(
+			"Training Feedback",
+			{
+				"training_event": self.training_event,
+				"employee": self.employee,
+				"docstatus": ("<", 2),
+				"name": ("!=", self.name),
+			},
+		)
+		if given:
+			frappe.throw(_("This feedback was already given: {0}.").format(given))
+
 	def on_submit(self):
 		employee = frappe.db.get_value(
 			"Training Event Employee", {"parent": self.training_event, "employee": self.employee}

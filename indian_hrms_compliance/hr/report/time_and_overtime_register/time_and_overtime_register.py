@@ -12,10 +12,14 @@ Each day is ONE of:
   * WORKED WEEKLY-OFF / HOLIDAY — the date is in the employee's Holiday List (or a
     comp-off was already raised for it). Working a rest day is compensated by a
     substitute holiday (comp-off), NOT hourly OT — so it feeds "WO/Holiday Worked"
-    and contributes nothing to net hours or OT.
+    and contributes nothing to net hours or OT. Where the state of the employee's
+    branch also pays for a worked weekly off, the day feeds "Weekly-off Hours
+    (payable)" too: a full day (half for Half Day), or the hours clocked if longer.
   * ORDINARY working day — feeds net hours and OT:
-        daily OT  = max(0, net_day - daily threshold)   (statutory 9h)
-        weekly OT = max(0, week_net - weekly threshold)  (statutory 48h)
+        daily OT  = max(0, net_day - daily threshold)
+        weekly OT = max(0, week_net - weekly threshold)
+        The thresholds are those of the state of the employee's branch
+        (hr/state_rules.py), else HR Settings (9h and 48h).
         OT (payable) per week = GREATER of the two (never both).
     Permitted = net - OT.
 
@@ -29,9 +33,10 @@ Missing check-ins:
     is not shown as having worked zero. Imputed hours count towards Net / Permitted
     / Days, but are EXCLUDED from the OT base entirely (both the daily 9h test and
     the weekly 48h test) — a day nobody clocked must never generate overtime pay.
+    Nor weekly-off pay, unless an approved Attendance Request says it was worked.
 
-Hours only for now — valuing OT (x multiplier on Basic+DA hourly) comes later.
-Reads Attendance.working_hours (from check-ins).
+Hours only: payroll/overtime.py values them. Reads Attendance.working_hours (from
+check-ins).
 """
 
 from collections import defaultdict
@@ -39,6 +44,8 @@ from collections import defaultdict
 import frappe
 from frappe import _
 from frappe.utils import add_days, flt, getdate
+
+from indian_hrms_compliance.hr.state_rules import work_rules
 
 
 def execute(filters=None):
@@ -49,7 +56,8 @@ def execute(filters=None):
 	rows = _attendance_rows(filters)
 	holidays = _holiday_dates(list({r.employee for r in rows}), filters, rows)
 	compoff = _compoff_dates(filters)
-	return get_columns(weekly), _compute(rows, _ot_settings(), holidays, compoff, weekly)
+	rules = work_rules([r.employee for r in rows])
+	return get_columns(weekly), _compute(rows, _ot_settings(), holidays, compoff, weekly, rules)
 
 
 def get_columns(weekly=False):
@@ -57,6 +65,7 @@ def get_columns(weekly=False):
 		{"label": _("Employee"), "fieldname": "employee", "fieldtype": "Link", "options": "Employee", "width": 120},
 		{"label": _("Employee Name"), "fieldname": "employee_name", "fieldtype": "Data", "width": 160},
 		{"label": _("Department"), "fieldname": "department", "fieldtype": "Data", "width": 130},
+		{"label": _("State"), "fieldname": "state", "fieldtype": "Link", "options": "Indian State", "width": 65},
 	]
 	if weekly:
 		cols.append({"label": _("Week Starting"), "fieldname": "week", "fieldtype": "Date", "width": 105})
@@ -67,6 +76,7 @@ def get_columns(weekly=False):
 		{"label": _("Daily-basis OT"), "fieldname": "daily_ot", "fieldtype": "Float", "width": 105},
 		{"label": _("Weekly-basis OT"), "fieldname": "weekly_ot", "fieldtype": "Float", "width": 110},
 		{"label": _("OT Hours (payable)"), "fieldname": "ot_hours", "fieldtype": "Float", "width": 120},
+		{"label": _("Weekly-off Hours (payable)"), "fieldname": "wo_pay_hours", "fieldtype": "Float", "width": 160},
 		{"label": _("WO/Holiday Worked"), "fieldname": "wo_worked", "fieldtype": "Int", "width": 125},
 		{"label": _("Comp-Off Given"), "fieldname": "compoff_given", "fieldtype": "Int", "width": 105},
 		{"label": _("Comp-Off Owed"), "fieldname": "compoff_owed", "fieldtype": "Int", "width": 105},
@@ -91,12 +101,15 @@ def _ot_settings():
 		# Imputed net hours for a present day that has NO check-ins. Generous but
 		# below the daily OT threshold so it never fabricates overtime.
 		assumed_hours=g("ot_assumed_hours_no_checkin", 7) or 7,
+		# a day of the monthly wage, as payroll/overtime.py divides it
+		day_hours=g("ot_wage_divisor_hours", 8) or 8,
 	)
 
 
 def _holiday_dates(employees, filters, rows=()):
-	"""{employee: set('YYYY-MM-DD') holidays / weekly-offs in the period}, from the
-	holiday list in effect on each date (Holiday List Assignment, Employee, Company)."""
+	"""{employee: {'YYYY-MM-DD': whether a weekly off}} for the holidays and weekly offs in the
+	period, from the holiday list in effect on each date (Holiday List Assignment, Employee,
+	Company)."""
 	from indian_hrms_compliance.utils.holiday_list import (
 		get_holiday_list_ranges_for_employees,
 		get_holidays_in_ranges_map,
@@ -108,14 +121,14 @@ def _holiday_dates(employees, filters, rows=()):
 	from_date = filters.get("from_date") or (min(dates) if dates else None)
 	to_date = filters.get("to_date") or (max(dates) if dates else None)
 	if not (from_date and to_date):
-		return {e: set() for e in employees}
+		return {e: {} for e in employees}
 
 	companies = dict(
 		frappe.get_all("Employee", filters={"name": ("in", employees)}, fields=["name", "company"], as_list=True)
 	)
 	ranges = get_holiday_list_ranges_for_employees(companies, from_date, to_date)
 	holidays = get_holidays_in_ranges_map(ranges)
-	return {e: {str(h.holiday_date) for h in holidays.get(e, [])} for e in employees}
+	return {e: {str(h.holiday_date): bool(h.weekly_off) for h in holidays.get(e, [])} for e in employees}
 
 
 def _compoff_dates(filters):
@@ -161,13 +174,26 @@ def _attendance_rows(filters):
 	return frappe.get_all(
 		"Attendance",
 		filters=conds,
-		fields=["employee", "employee_name", "department", "attendance_date", "working_hours", "status"],
+		fields=[
+			"employee",
+			"employee_name",
+			"department",
+			"attendance_date",
+			"working_hours",
+			"status",
+			"attendance_request",
+		],
 		order_by="employee asc, attendance_date asc",
 	)
 
 
-def _compute(rows, s, holidays, compoff, weekly=False):
+def _compute(rows, s, holidays, compoff, weekly=False, rules=None):
 	from datetime import date
+
+	rules = rules or {}
+
+	def rule(emp, key):
+		return (rules.get(emp) or {}).get(key)
 
 	# Comp-offs already granted — count per employee and per (employee, ISO week).
 	comp_emp = defaultdict(int)
@@ -178,7 +204,9 @@ def _compute(rows, s, holidays, compoff, weekly=False):
 		comp_emp_week[(emp, (iso[0], iso[1]))] += 1
 
 	emp_meta = {}
-	wk = defaultdict(lambda: {"net": 0.0, "ot_net": 0.0, "dot": 0.0, "days": 0, "wo": 0})
+	wk = defaultdict(
+		lambda: {"net": 0.0, "ot_net": 0.0, "dot": 0.0, "days": 0, "wo": 0, "wo_pay": 0.0, "wo_unclocked": 0}
+	)
 	for r in rows:
 		emp_meta[r.employee] = (r.employee_name, r.department)
 		dstr = str(r.attendance_date)
@@ -187,13 +215,19 @@ def _compute(rows, s, holidays, compoff, weekly=False):
 		# Worked a weekly-off / holiday (or already comp-off'd) -> comp-off, not OT.
 		if dstr in holidays.get(r.employee, ()) or (r.employee, dstr) in compoff:
 			bucket["wo"] += 1
+			if holidays.get(r.employee, {}).get(dstr) and rule(r.employee, "weekly_off_paid"):
+				if flt(r.working_hours) > 0 or r.get("attendance_request"):
+					day = s.day_hours / 2.0 if r.status == "Half Day" else s.day_hours
+					bucket["wo_pay"] += max(day, flt(r.working_hours) - s.lunch_hours)
+				else:
+					bucket["wo_unclocked"] += 1
 			continue
 		wh = flt(r.working_hours)
 		if wh > 0:
 			net = max(0.0, wh - s.lunch_hours)
 			# Only measured (clocked) hours feed the OT base, daily and weekly.
 			bucket["ot_net"] += net
-			bucket["dot"] += max(0.0, net - s.daily)
+			bucket["dot"] += max(0.0, net - (rule(r.employee, "daily") or s.daily))
 		else:
 			# No check-ins captured — impute a modest full day (half for Half Day)
 			# so the person is not shown as zero. Already a net figure, so no
@@ -203,22 +237,26 @@ def _compute(rows, s, holidays, compoff, weekly=False):
 		bucket["net"] += net
 		bucket["days"] += 1
 
-	def split(b):
+	def split(emp, b):
 		# Weekly OT is measured against clocked hours only (ot_net), never imputed.
-		w_ot = max(0.0, b["ot_net"] - s.weekly)
+		w_ot = max(0.0, b["ot_net"] - (rule(emp, "weekly") or s.weekly))
 		return max(b["dot"], w_ot), b["dot"], w_ot
 
-	def row(emp, days, net, dot, wot, ot, wo, given, week=None):
+	def row(emp, days, net, dot, wot, ot, wo, given, wo_pay, wo_unclocked, week=None):
 		d = {
 			"employee": emp,
 			"employee_name": emp_meta[emp][0],
 			"department": emp_meta[emp][1],
+			"state": rule(emp, "state"),
 			"days": days,
 			"net_hours": round(net, 2),
 			"permitted_hours": round(net - ot, 2),
 			"daily_ot": round(dot, 2),
 			"weekly_ot": round(wot, 2),
 			"ot_hours": round(ot, 2),
+			"wo_pay_hours": round(wo_pay, 2),
+			# weekly offs marked present with nothing to show they were worked
+			"wo_unclocked": wo_unclocked,
 			"wo_worked": wo,
 			"compoff_given": given,
 			"compoff_owed": max(0, wo - given),
@@ -230,25 +268,60 @@ def _compute(rows, s, holidays, compoff, weekly=False):
 	if weekly:
 		data = []
 		for (emp, w), b in sorted(wk.items(), key=lambda kv: (kv[0][0], kv[0][1])):
-			ot, dot, wot = split(b)
+			ot, dot, wot = split(emp, b)
 			data.append(
-				row(emp, b["days"], b["net"], dot, wot, ot, b["wo"], comp_emp_week.get((emp, w), 0), date.fromisocalendar(w[0], w[1], 1))
+				row(
+					emp,
+					b["days"],
+					b["net"],
+					dot,
+					wot,
+					ot,
+					b["wo"],
+					comp_emp_week.get((emp, w), 0),
+					b["wo_pay"],
+					b["wo_unclocked"],
+					date.fromisocalendar(w[0], w[1], 1),
+				)
 			)
 		return data
 
-	agg = defaultdict(lambda: {"days": 0, "net": 0.0, "dot": 0.0, "wot": 0.0, "ot": 0.0, "wo": 0})
+	agg = defaultdict(
+		lambda: {
+			"days": 0,
+			"net": 0.0,
+			"dot": 0.0,
+			"wot": 0.0,
+			"ot": 0.0,
+			"wo": 0,
+			"wo_pay": 0.0,
+			"wo_unclocked": 0,
+		}
+	)
 	for (emp, w), b in wk.items():
-		ot, dot, wot = split(b)
+		ot, dot, wot = split(emp, b)
 		a = agg[emp]
 		a["days"] += b["days"]
 		a["net"] += b["net"]
 		a["dot"] += dot
 		a["wot"] += wot
 		a["ot"] += ot
-		a["wo"] += b["wo"]
+		for key in ("wo", "wo_pay", "wo_unclocked"):
+			a[key] += b[key]
 
 	data = [
-		row(emp, a["days"], a["net"], a["dot"], a["wot"], a["ot"], a["wo"], comp_emp.get(emp, 0))
+		row(
+			emp,
+			a["days"],
+			a["net"],
+			a["dot"],
+			a["wot"],
+			a["ot"],
+			a["wo"],
+			comp_emp.get(emp, 0),
+			a["wo_pay"],
+			a["wo_unclocked"],
+		)
 		for emp, a in agg.items()
 	]
 	data.sort(key=lambda x: (-x["ot_hours"], -x["compoff_owed"]))

@@ -203,6 +203,7 @@ before_app_uninstall = "indian_hrms_compliance.setup.before_app_uninstall"
 
 permission_query_conditions = {
 	"HRMS Policy": "indian_hrms_compliance.hr.doctype.hrms_policy.hrms_policy.get_permission_query_conditions",
+	"HRMS Notice": "indian_hrms_compliance.hr.doctype.hrms_notice.hrms_notice.get_permission_query_conditions",
 	"Employee Policy Acknowledgement": "indian_hrms_compliance.hr.doctype.employee_policy_acknowledgement.employee_policy_acknowledgement.get_permission_query_conditions",
 	"Goal": "indian_hrms_compliance.overrides.goal.get_permission_query_conditions",
 	"POSH Complaint": "indian_hrms_compliance.overrides.posh_access.posh_complaint_query",
@@ -219,6 +220,7 @@ permission_query_conditions = {
 
 has_permission = {
 	"HRMS Policy": "indian_hrms_compliance.hr.doctype.hrms_policy.hrms_policy.has_permission",
+	"HRMS Notice": "indian_hrms_compliance.hr.doctype.hrms_notice.hrms_notice.has_permission",
 	"Employee Policy Acknowledgement": "indian_hrms_compliance.hr.doctype.employee_policy_acknowledgement.employee_policy_acknowledgement.has_permission",
 	"POSH Complaint": "indian_hrms_compliance.overrides.posh_access.posh_complaint_has_permission",
 	# Row-level teeth for Task Instances — query conditions only scope reads, so

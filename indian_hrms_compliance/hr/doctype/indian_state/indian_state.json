@@ -34,6 +34,14 @@
   "column_break_shops",
   "shops_estab_annual_return_due",
   "shops_estab_certificate_validity",
+  "work_rules_section",
+  "ot_daily_hours",
+  "ot_weekly_hours",
+  "ot_quarter_limit",
+  "column_break_work",
+  "weekly_off_work",
+  "leave_policy",
+  "work_rules_basis",
   "labour_code_section",
   "labour_code_notification_status",
   "minimum_wage_notification_url",
@@ -213,6 +221,58 @@
    "options": "\n1 year\n5 years\nLifetime"
   },
   {
+   "fieldname": "work_rules_section",
+   "fieldtype": "Section Break",
+   "label": "Overtime, Weekly Off and Leave",
+   "description": "For everybody whose Branch has this State. What is blank here follows HR Settings and the leave policy of the company."
+  },
+  {
+   "fieldname": "ot_daily_hours",
+   "fieldtype": "Float",
+   "label": "Overtime After (hours a day)",
+   "non_negative": 1,
+   "precision": "2",
+   "description": "Hours worked, without the lunch break."
+  },
+  {
+   "fieldname": "ot_weekly_hours",
+   "fieldtype": "Float",
+   "label": "Overtime After (hours a week)",
+   "non_negative": 1,
+   "precision": "2"
+  },
+  {
+   "fieldname": "ot_quarter_limit",
+   "fieldtype": "Float",
+   "label": "Most Overtime in a Quarter (hours)",
+   "non_negative": 1,
+   "precision": "2",
+   "description": "Create Overtime Pay names whoever is over it."
+  },
+  {
+   "fieldname": "column_break_work",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "weekly_off_work",
+   "fieldtype": "Select",
+   "label": "Work on a Weekly Off Earns",
+   "options": "\nDay Off Only\nDouble Pay and a Day Off",
+   "description": "Double pay: the day at the overtime rate, paid with the overtime of the period. The day off is given through a Compensatory Leave Request either way. Blank: the day off only."
+  },
+  {
+   "fieldname": "leave_policy",
+   "fieldtype": "Link",
+   "label": "Leave Policy",
+   "options": "Leave Policy",
+   "description": "Given to new joiners and at the start of a leave year, unless the Employee has a leave policy of their own."
+  },
+  {
+   "fieldname": "work_rules_basis",
+   "fieldtype": "Small Text",
+   "label": "Where These Figures Come From"
+  },
+  {
    "fieldname": "labour_code_section",
    "fieldtype": "Section Break",
    "label": "Labour Codes"
@@ -243,7 +303,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-09-30 18:00:00.000000",
+ "modified": "2026-12-25 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Indian State",

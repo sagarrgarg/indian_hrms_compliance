@@ -11,6 +11,28 @@ const routes = [
 		component: () => import("@/views/policy/AcknowledgeView.vue"),
 	},
 	{
+		name: "NoticesDashboard",
+		path: "/notices",
+		component: () => import("@/views/notice/Dashboard.vue"),
+	},
+	{
+		name: "NoticeDetailView",
+		path: "/notices/:id",
+		props: true,
+		component: () => import("@/views/notice/DetailView.vue"),
+	},
+	{
+		name: "TrainingDashboard",
+		path: "/training",
+		component: () => import("@/views/training/Dashboard.vue"),
+	},
+	{
+		name: "TrainingDetailView",
+		path: "/training/:id",
+		props: true,
+		component: () => import("@/views/training/DetailView.vue"),
+	},
+	{
 		name: "TasksDashboard",
 		path: "/tasks",
 		component: () => import("@/views/task/Dashboard.vue"),

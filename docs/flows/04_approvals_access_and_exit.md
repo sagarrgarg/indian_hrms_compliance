@@ -1,7 +1,7 @@
 # Flow 4 — Approvals, access and exit
 
 **Status**: as built, December 2026.
-**Read with**: [Flow 1](01_employee_master.md) (how an Employee record is changed) and [Flow 2](02_pre_hire_to_confirmation.md) (hiring).
+**Read with**: [Flow 1](01_employee_master.md) (how an Employee record is changed), [Flow 2](02_pre_hire_to_confirmation.md) (hiring) and [Flow 5](05_work_rules_notices_training.md) (overtime, notices, training).
 
 One person asks, another approves. Nobody decides what they raised, and nobody decides about themselves, HR included. The MD alone does, with nobody above: for changes of an employee's record ([Flow 1](01_employee_master.md)), and for salaries of others the MD prepared. The rule is on the server; a hidden button only follows it.
 
