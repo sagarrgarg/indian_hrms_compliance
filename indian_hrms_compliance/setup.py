@@ -197,6 +197,49 @@ def sync_india_compliance_fields():
 	create_hrms_custom_fields()
 
 
+def get_paper_fields() -> list:
+	"""The Documents tab of the Employee down to the documents table."""
+	fields = [
+		("documents_tab", "Tab Break", _("Documents")),
+		("papers_due", "HTML", ""),
+		("signed_papers_section", "Section Break", _("Signed Papers")),
+		("signed_offer_letter", "Attach", _("Offer Letter, Signed")),
+		("signed_appointment_letter", "Attach", _("Appointment Letter, Signed")),
+		("signed_papers_column", "Column Break", ""),
+		("signed_pf_form_11", "Attach", _("PF Declaration, Signed (Form 11)")),
+		("signed_pf_form_2", "Attach", _("PF Nomination, Signed (Form 2)")),
+		("signed_papers_column_2", "Column Break", ""),
+		("signed_esic_form_1", "Attach", _("ESIC Declaration, Signed (Form 1)")),
+		("esic_card_copy", "Attach", _("ESIC e-Pehchan Card")),
+		("identity_papers_section", "Section Break", _("Identity, Address and Bank")),
+		("pan_copy", "Attach", _("PAN Card")),
+		("aadhaar_copy", "Attach", _("Aadhaar Card")),
+		("identity_papers_column", "Column Break", ""),
+		("address_proof_copy", "Attach", _("Address Proof")),
+		("bank_proof_copy", "Attach", _("Cancelled Cheque / Passbook")),
+		("earlier_papers_section", "Section Break", _("Education, Earlier Job and Consent")),
+		("education_certificate_copy", "Attach", _("Education Certificate")),
+		("earlier_relieving_letter", "Attach", _("Relieving Letter of the Earlier Job")),
+		("earlier_papers_column", "Column Break", ""),
+		("earlier_payslip", "Attach", _("Payslip of the Earlier Job")),
+		("earlier_tax_proof", "Attach", _("Tax Proof of the Earlier Job")),
+		("earlier_papers_column_2", "Column Break", ""),
+		("signed_consent_page", "Attach", _("Consent Page, Signed")),
+	]
+	extra = {
+		"signed_pf_form_2": {"description": _("Or the print of the e-Nomination from the EPFO portal.")},
+		"earlier_tax_proof": {"description": _("Form 12B, Form 16 or the last payslip.")},
+	}
+	out, previous = [], "place_of_issue"  # the end of the Personal tab
+	for fieldname, fieldtype, label in fields:
+		field = {"fieldname": fieldname, "fieldtype": fieldtype, "label": label, "insert_after": previous}
+		if fieldtype == "Attach":
+			field["no_copy"] = 1
+		out.append({**field, **extra.get(fieldname, {})})
+		previous = fieldname
+	return out
+
+
 def sync_custom_fields():
 	"""Idempotently (re)create all HR/Payroll custom fields.
 
@@ -901,13 +944,15 @@ def get_custom_fields():
 				"label": _("Health Insurance No"),
 				"insert_after": "health_insurance_provider",
 			},
-			# Identity and statutory documents (Frappe HR v16). Onboarding copies the candidate's
-			# documents here, the employee uploads more from the app, and HR verifies them.
+			# The Documents tab (hr/employee_papers.py): a field for each paper, and below them the
+			# table with all of them. Onboarding copies the candidate's documents here, the employee
+			# uploads more from the app, and HR verifies them.
+			*get_paper_fields(),
 			{
 				"fieldname": "documents_section",
 				"fieldtype": "Section Break",
-				"label": _("Documents"),
-				"insert_after": "health_insurance_no",
+				"label": _("All Documents"),
+				"insert_after": "signed_consent_page",
 			},
 			{
 				"fieldname": "documents",
@@ -1373,12 +1418,34 @@ def get_custom_fields():
 				"depends_on": "eval:in_list(['Relieving Letter','Experience Letter','Service Certificate'], doc.letter_type)",
 				"read_only": 1,
 			},
+			# written by Letters Given on the Exit Request
+			{
+				"fieldname": "given_on",
+				"fieldtype": "Date",
+				"label": _("Given On"),
+				"insert_after": "full_and_final_statement",
+				"depends_on": "given_on",
+				"read_only": 1,
+				"no_copy": 1,
+				"print_hide": 1,
+			},
+			{
+				"fieldname": "given_by",
+				"fieldtype": "Link",
+				"options": "User",
+				"label": _("Given By"),
+				"insert_after": "given_on",
+				"depends_on": "given_by",
+				"read_only": 1,
+				"no_copy": 1,
+				"print_hide": 1,
+			},
 			{
 				"fieldname": "warning_level",
 				"fieldtype": "Select",
 				"label": _("Warning Level"),
 				"options": "\nFirst Warning\nSecond Warning\nFinal Warning",
-				"insert_after": "full_and_final_statement",
+				"insert_after": "given_by",
 				"depends_on": "eval:doc.letter_type=='Warning Letter'",
 				"in_list_view": 1,
 				"in_standard_filter": 1,

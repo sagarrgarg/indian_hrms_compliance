@@ -356,6 +356,193 @@ class TestExitRules(HiringFixtures):
 		self.assertRaises(frappe.PermissionError, self.checked, name, HR_EXEC)  # an HR User prepares only
 		self.assertEqual(self.checked(name, SECOND_HEAD).docstatus, 1)
 
+	# ------------------------------------------------------------------ until it is over
+	def submitted(self, **values):
+		"""An exit whose settlement is submitted, with something to pay."""
+		name = self.settlement(**values)
+		frappe.set_user(HR_EXEC)
+		doc = frappe.get_doc("Full and Final Statement", name)
+		doc.append("payables", {"component": "ZZ Bonus", "amount": 900, "status": "Settled"})
+		doc.description = doc.description or "Left."
+		doc.save()
+		self.prepared(name)
+		self.checked(name, HR_HEAD)
+		frappe.set_user("Administrator")
+		return frappe.db.get_value("Full and Final Statement", name, "exit_request"), name
+
+	def paid(self, statement, status="Paid"):
+		"""What a payment entry does to the statement (update_full_and_final_statement_status)."""
+		frappe.db.set_value("Full and Final Statement", statement, "status", status)
+		exits.sync_settlement(frappe.get_doc("Full and Final Statement", statement), "payment")
+
+	def as_hr(self, method, *args, user=HR_EXEC):
+		frappe.set_user(user)
+		try:
+			return method(*args)
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_an_exit_is_over_when_paid_and_the_letters_are_given(self):
+		name, statement = self.submitted()
+		letters = frappe.get_all(
+			"Appointment Letter", {"full_and_final_statement": statement}, ["letter_type", "given_on"]
+		)
+		self.assertEqual(
+			sorted(letter.letter_type for letter in letters),
+			["Experience Letter", "Relieving Letter", "Service Certificate"],
+		)
+		self.assertEqual(self.status(name), "Approved")
+		self.assertIn(name, exits.unfinished()["letters"])
+
+		self.paid(statement)
+		self.assertEqual(self.status(name), "Approved")
+		self.as_hr(exits.letters_given, name)
+		self.assertEqual(self.status(name), "Completed")
+		self.assertNotIn(name, exits.unfinished()["letters"])
+		given = frappe.get_all("Appointment Letter", {"full_and_final_statement": statement}, ["given_on", "given_by"])
+		self.assertEqual({(str(g.given_on), g.given_by) for g in given}, {(today(), HR_EXEC)})
+
+		# the payment entry is cancelled: it is not over after all
+		self.paid(statement, "Unpaid")
+		self.assertEqual(self.status(name), "Approved")
+		self.paid(statement)
+		self.assertEqual(self.status(name), "Completed")
+
+	def test_the_payment_entry_itself_moves_the_exit(self):
+		from indian_hrms_compliance.hr.doctype.full_and_final_statement.full_and_final_statement import (
+			update_full_and_final_statement_status,
+		)
+
+		name, statement = self.submitted()
+		self.as_hr(exits.letters_given, name)
+		self.assertEqual(self.status(name), "Approved")
+		entry = frappe.new_doc("Journal Entry")
+		entry.update({"docstatus": 1, "full_and_final_statement": statement})
+		update_full_and_final_statement_status(entry)
+		self.assertEqual(self.status(name), "Completed")
+		entry.docstatus = 2
+		update_full_and_final_statement_status(entry)
+		self.assertEqual(self.status(name), "Approved")
+
+	def test_a_pf_member_waits_for_the_exit_date_on_the_portal(self):
+		frappe.db.set_value("Employee", self.leaver, "uan_number", "100200300400")
+		name, statement = self.submitted()
+		self.paid(statement)
+		self.as_hr(exits.letters_given, name)
+		self.assertEqual(self.status(name), "Approved")
+		self.assertIn(name, exits.unfinished()["pf_exit"])
+		steps = {step["key"]: step["state"] for step in exits.get_exit_progress(name)["steps"]}
+		self.assertEqual((steps["settlement"], steps["letters"], steps["pf_exit"]), ("done", "done", "current"))
+
+		for day in (add_days(today(), 1), add_days(today(), -2)):  # not yet, or before the last day
+			self.assertRaises(frappe.ValidationError, self.as_hr, exits.pf_exit_entered, name, day)
+		self.as_hr(exits.pf_exit_entered, name)
+		self.assertEqual(self.status(name), "Completed")
+		self.assertEqual(frappe.db.get_value("Exit Request", name, "pf_exit_entered_by"), HR_EXEC)
+
+	def test_the_pf_exit_date_is_late_after_the_15th_of_the_next_month(self):
+		self.assertEqual(str(exits.pf_exit_due("2026-12-10")), "2027-01-15")
+		self.assertEqual(str(exits.pf_exit_due("2027-01-31")), "2027-02-15")
+		frappe.db.set_value("Employee", self.leaver, "uan_number", "100200300400")
+		name, _ = self.submitted()
+		self.assertNotIn(name, exits.unfinished()["pf_exit_late"])
+		frappe.db.set_value("Exit Request", name, "intended_last_working_date", add_days(today(), -50))
+		self.assertIn(name, exits.unfinished()["pf_exit_late"])
+
+	def test_the_last_steps_are_for_hr_and_not_for_the_leaver(self):
+		frappe.db.set_value("Employee", self.leaver, "uan_number", "100200300400")
+		name, _ = self.submitted()
+		for user in (LEAVER, MANAGER, MD):
+			for method in (exits.letters_given, exits.pf_exit_entered):
+				self.assertRaises(frappe.PermissionError, self.as_hr, method, name, user=user)
+		# nor are the marks written by hand
+		frappe.set_user(HR_EXEC)
+		doc = frappe.get_doc("Exit Request", name)
+		doc.update({"pf_exit_entered_on": today(), "left_on": None, "status": "Completed"})
+		doc.save()
+		doc.reload()
+		self.assertEqual((doc.pf_exit_entered_on, doc.status), (None, "Approved"))
+		self.assertTrue(doc.left_on)
+
+	def test_the_letters_come_after_the_settlement(self):
+		statement = self.settlement()
+		name = frappe.db.get_value("Full and Final Statement", statement, "exit_request")
+		self.assertRaisesRegex(frappe.ValidationError, "Full and Final", self.as_hr, exits.letters_given, name)
+		self.assertFalse(frappe.db.count("Appointment Letter", {"employee": self.leaver}))
+
+	def test_somebody_who_stopped_coming_gets_the_service_certificate_only(self):
+		_, statement = self.submitted(request_type="Absconding")
+		kinds = frappe.get_all("Appointment Letter", {"full_and_final_statement": statement}, pluck="letter_type")
+		self.assertEqual(kinds, ["Service Certificate"])
+
+	def test_a_letter_that_was_given_stays_as_it_is(self):
+		name, statement = self.submitted()
+		frappe.set_user(HR_HEAD)
+		letter = frappe.get_last_doc("Appointment Letter", {"full_and_final_statement": statement})
+		letter.update({"letter_body": "Checked wording.", "given_on": today()})
+		letter.save()
+		self.assertFalse(letter.given_on)  # marked from the exit only
+		self.as_hr(exits.letters_given, name)
+		frappe.set_user(HR_HEAD)
+		letter.reload()
+		letter.letter_body = "Another wording."
+		self.assertRaisesRegex(frappe.ValidationError, "wording stays", letter.save)
+		self.assertRaisesRegex(frappe.ValidationError, "stays on record", letter.delete)
+
+	def test_an_amended_settlement_takes_over_the_letters(self):
+		name, statement = self.submitted()
+		self.as_hr(exits.letters_given, name)
+		doc = frappe.get_doc("Full and Final Statement", statement)
+		doc.cancel()
+		new = frappe.copy_doc(doc)
+		new.amended_from = statement
+		new.insert()
+		self.prepared(new.name)
+		self.checked(new.name, HR_HEAD)
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.count("Appointment Letter", {"employee": self.leaver}), 3)
+		self.assertEqual(frappe.get_doc("Exit Request", name).letters_to_give(), [])
+
+	def test_a_letter_that_fails_does_not_hold_up_the_settlement(self):
+		frappe.db.set_value(
+			"Appointment Letter Template", {"letter_type": "Relieving Letter"}, "letter_type", "Other"
+		)
+		name, statement = self.submitted()
+		self.assertFalse(frappe.db.count("Appointment Letter", {"full_and_final_statement": statement}))
+		doc = frappe.get_doc("Exit Request", name)
+		doc.settle()
+		self.assertIn("Relieving Letter", doc.exit_blocker)
+		self.assertEqual(doc.status, "Approved")
+
+	def test_who_came_back_is_not_marked_left_again(self):
+		name, _ = self.submitted()
+		frappe.db.set_value("Employee", self.leaver, {"status": "Active", "relieving_date": None})
+		frappe.get_doc("Exit Request", name).settle()
+		self.assertEqual(frappe.db.get_value("Employee", self.leaver, "status"), "Active")
+
+	def test_hr_hears_once_a_week_what_is_open(self):
+		name, _ = self.submitted()
+
+		def told_after(days):
+			frappe.db.delete("PWA Notification", {"reference_document_name": name})
+			frappe.db.set_value("Exit Request", name, "intended_last_working_date", add_days(today(), -days))
+			frappe.get_doc("Exit Request", name).remind()
+			return frappe.get_all("PWA Notification", {"reference_document_name": name}, ["to_user", "message"])
+
+		self.assertFalse(told_after(6))
+		told = told_after(7)
+		self.assertIn(HR_HEAD, {t.to_user for t in told})
+		self.assertIn("payment of the settlement", told[0].message)
+		self.assertIn("Relieving Letter", told[0].message)
+
+	def test_the_leaver_sees_a_letter_once_it_was_given(self):
+		name, _ = self.submitted()
+		frappe.db.set_value("User", LEAVER, "enabled", 1)
+		frappe.db.set_value("Employee", self.leaver, "status", "Active")
+		self.assertEqual(self.as_hr(api.get_my_exit_documents, user=LEAVER)["letters"], [])
+		self.as_hr(exits.letters_given, name)
+		self.assertEqual(len(self.as_hr(api.get_my_exit_documents, user=LEAVER)["letters"]), 3)
+
 	def test_what_is_submitted_is_what_was_prepared(self):
 		name = self.settlement()
 		self.prepared(name)

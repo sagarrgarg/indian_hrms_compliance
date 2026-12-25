@@ -39,6 +39,9 @@
   "decision_comment",
   "column_break_trail",
   "linked_full_and_final",
+  "left_on",
+  "pf_exit_entered_on",
+  "pf_exit_entered_by",
   "exit_blocker",
   "linked_employee_separation"
  ],
@@ -287,6 +290,32 @@
    "read_only": 1
   },
   {
+   "depends_on": "left_on",
+   "fieldname": "left_on",
+   "fieldtype": "Date",
+   "label": "Marked Left On",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "depends_on": "pf_exit_entered_on",
+   "description": "The day the date of exit was entered on the EPFO portal.",
+   "fieldname": "pf_exit_entered_on",
+   "fieldtype": "Date",
+   "label": "PF Exit Entered On",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "depends_on": "pf_exit_entered_by",
+   "fieldname": "pf_exit_entered_by",
+   "fieldtype": "Link",
+   "label": "PF Exit Entered By",
+   "no_copy": 1,
+   "options": "User",
+   "read_only": 1
+  },
+  {
    "description": "Why the employee could not be marked Left or settled automatically.",
    "fieldname": "exit_blocker",
    "fieldtype": "Small Text",
@@ -306,7 +335,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-24 18:00:00.000000",
+ "modified": "2026-12-25 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Exit Request",

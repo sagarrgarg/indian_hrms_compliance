@@ -16,8 +16,10 @@ Whose exit it is and of what kind stay as approved.
 
 Approval sets the relieving date on the Employee and opens the no-dues
 clearance. Once the last working day has passed, the daily job marks the
-employee Left, starts the Full and Final Statement and, when that is submitted,
-closes the request. A step that cannot run records why in `exit_blocker`
+employee Left and starts the Full and Final Statement. Submitting that makes the
+exit letters. The request is Completed when nothing is open any more (open_items):
+the settlement is paid, the letters are given and, for a PF member, the exit date
+is on the EPFO portal. A step that cannot run records why in `exit_blocker`
 instead of failing the rest.
 """
 
@@ -25,7 +27,16 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.model.naming import make_autoname
-from frappe.utils import add_days, cint, date_diff, formatdate, getdate, strip_html, today
+from frappe.utils import (
+	add_days,
+	cint,
+	date_diff,
+	formatdate,
+	get_first_day,
+	getdate,
+	strip_html,
+	today,
+)
 
 from indian_hrms_compliance.hr import approvers, employee_access
 from indian_hrms_compliance.hr.employee_lock import approved_change
@@ -43,7 +54,12 @@ WRITTEN_BY_FLOW = (
 	"decision_comment",
 	"linked_full_and_final",
 	"exit_blocker",
+	"left_on",
+	"pf_exit_entered_on",
+	"pf_exit_entered_by",
 )
+# the wording of the other two does not fit somebody who stopped coming or died
+SERVICE_ONLY_TYPES = ("Absconding", "Death")
 HR_ROLES = ("HR Manager", "HR User")
 # The date of these exits is fixed by the event itself: no notice arithmetic.
 NO_NOTICE_TYPES = ("Retirement", "End of Contract", "Death")
@@ -446,6 +462,7 @@ class ExitRequest(Document):
 		if values:
 			frappe.db.set_value("Employee", self.employee, values)
 		self.exit_blocker = None
+		self.left_on = None
 
 	def fill_clearance(self):
 		"""Copy the default no-dues items of the best matching Employee Separation
@@ -522,6 +539,7 @@ class ExitRequest(Document):
 		for label, step in (
 			(_("Mark Left"), self.mark_left),
 			(_("Full and Final"), self.start_full_and_final),
+			(_("Letters"), self.make_letters),
 		):
 			try:
 				frappe.db.savepoint("exit_step")
@@ -540,8 +558,11 @@ class ExitRequest(Document):
 		self.close_if_settled()
 
 	def mark_left(self):
+		if self.left_on:
+			return  # once: somebody who came back while the exit is open stays
 		emp = frappe.get_doc("Employee", self.employee)
 		if emp.status == "Left":
+			self.db_set("left_on", today())
 			return
 		self.reassign_reportees(emp)
 		emp.status = "Left"
@@ -550,6 +571,7 @@ class ExitRequest(Document):
 			emp.reason_for_leaving = ": ".join(filter(None, [self.request_type, self.reason_category]))
 		with approved_change():
 			emp.save(ignore_permissions=True)
+		self.db_set("left_on", today())
 
 	def reassign_reportees(self, emp):
 		"""ERPNext refuses to relieve a manager who still has active reportees."""
@@ -611,20 +633,95 @@ class ExitRequest(Document):
 			as_dict=True,
 		)
 
-	def close_if_settled(self):
+	# ------------------------------------------------------------------ until it is over
+	def has_left(self) -> bool:
+		return bool(self.left_on) or frappe.db.get_value("Employee", self.employee, "status") == "Left"
+
+	def make_letters(self):
+		"""The letters this exit takes, drafted once its settlement is submitted."""
+		from indian_hrms_compliance.overrides.full_and_final_extension import make_exit_letters
+
 		fnf = self.full_and_final()
-		if (
-			self.status == "Approved"
-			and fnf
-			and fnf.docstatus == 1
-			and frappe.db.get_value("Employee", self.employee, "status") == "Left"
-		):
+		if fnf and fnf.docstatus == 1:
+			make_exit_letters(frappe.get_doc("Full and Final Statement", fnf.name), self.letter_types())
+
+	def letter_types(self) -> tuple:
+		from indian_hrms_compliance.overrides.full_and_final_extension import EXIT_LETTER_TYPES
+
+		return ("Service Certificate",) if self.request_type in SERVICE_ONLY_TYPES else EXIT_LETTER_TYPES
+
+	def letters(self) -> list:
+		"""The letters made for the settlement of this exit."""
+		if not self.linked_full_and_final:
+			return []
+		return frappe.get_all(
+			"Appointment Letter",
+			filters={
+				"full_and_final_statement": self.linked_full_and_final,
+				"letter_type": ("in", self.letter_types()),
+			},
+			fields=["name", "letter_type", "given_on"],
+			order_by="creation",
+		)
+
+	def letters_to_give(self) -> list:
+		"""The kinds of letter the person does not have yet."""
+		given = {letter.letter_type for letter in self.letters() if letter.given_on}
+		return [kind for kind in self.letter_types() if kind not in given]
+
+	def pf_exit_open(self) -> bool:
+		return not self.pf_exit_entered_on and is_pf_member(self.employee)
+
+	def open_items(self) -> list:
+		"""What the exit still waits for, in words. The exit is over when there is nothing."""
+		items = []
+		fnf = self.full_and_final()
+		if not self.has_left():
+			items.append(_("the last working day"))
+		if not fnf or fnf.docstatus != 1:
+			items.append(_("the Full and Final Statement"))
+		else:
+			if fnf.status != "Paid":
+				items.append(_("payment of the settlement"))
+			if self.letters_to_give():
+				items.append(_("the letters ({0})").format(", ".join(_(kind) for kind in self.letters_to_give())))
+		if self.pf_exit_open():
+			items.append(_("the exit date on the EPFO portal"))
+		return items
+
+	def close_if_settled(self):
+		if self.status == "Approved" and not self.open_items():
 			self.db_set("status", "Completed")
 			self.route_clearance_todos()
 
+	def remind(self):
+		"""Once a week after the last working day, HR hears what is still open."""
+		days = date_diff(today(), self.intended_last_working_date)
+		if self.status != "Approved" or days <= 0 or days % 7:
+			return
+		self.notify(
+			hr_managers(),
+			_("{0} left on {1}. Still open: {2}.").format(
+				self.employee_name, short_date(self.intended_last_working_date), ", ".join(self.open_items())
+			),
+		)
+
+	def check_day(self, day):
+		"""The day HR says a last step was done."""
+		day = getdate(day or today())
+		if day > getdate(today()):
+			frappe.throw(_("The date cannot be in the future."))
+		if day < getdate(self.intended_last_working_date):
+			frappe.throw(
+				_("The date cannot be before the last working day, {0}.").format(
+					short_date(self.intended_last_working_date)
+				)
+			)
+		return day
+
 	# ------------------------------------------------------------------ progress
 	def get_progress(self):
-		"""The exit as five steps for the form strip and the employee app. Each is
+		"""The exit as steps for the form strip and the employee app. Each is
 		{key, label, state, detail}; state is done, current, pending or blocked."""
 		approved = self.status in ("Approved", "Completed")
 		called_off = self.status in ("Rejected", "Withdrawn")
@@ -651,7 +748,7 @@ class ExitRequest(Document):
 			clearance = (state, _("{0} of {1} cleared").format(cleared, len(items)))
 
 		last_day = short_date(self.intended_last_working_date)
-		left = frappe.db.get_value("Employee", self.employee, "status") == "Left"
+		left = self.has_left()
 		if approved and left:
 			leaving = ("done", _("Left on {0}").format(last_day))
 		elif approved and self.exit_blocker:
@@ -663,7 +760,7 @@ class ExitRequest(Document):
 		if not fnf:
 			settlement = ("pending", _("Starts after the last working day"))
 		elif fnf.docstatus == 1:
-			settlement = ("done", _("Submitted - {0}").format(_(fnf.status)))
+			settlement = ("done", _("Paid")) if fnf.status == "Paid" else ("current", _("Approved, not paid yet"))
 		else:
 			net = (fnf.total_payable_amount or 0) - (fnf.total_receivable_amount or 0)
 			amount = frappe.format_value(abs(net), {"fieldtype": "Currency"})
@@ -674,24 +771,38 @@ class ExitRequest(Document):
 				else _("Draft - {0} recoverable from the employee").format(amount),
 			)
 
-		letters = frappe.db.count("Appointment Letter", {"full_and_final_statement": fnf.name}) if fnf else 0
-		letter_step = (
-			("done", _("{0} letters").format(letters))
-			if letters
-			else ("pending", _("After the Full and Final"))
-		)
+		to_give = self.letters_to_give() if fnf else []
+		if not fnf or fnf.docstatus != 1:
+			letter_step = ("pending", _("After the Full and Final"))
+		elif to_give and self.status == "Approved":
+			letter_step = ("current", _("To give: {0}").format(", ".join(_(kind) for kind in to_give)))
+		else:
+			letter_step = ("done", _("Given") if not to_give else _("{0} letters").format(len(self.letters())))
 
 		steps = [
 			("approval", _("Approval"), approval),
 			("clearance", _("Clearance"), clearance),
-			("last_day", _("Last Working Day"), leaving),
+			("last_day", _("Last Day"), leaving),
 			("settlement", _("Full and Final"), settlement),
 			("letters", _("Letters"), letter_step),
 		]
+		if self.pf_exit_entered_on:
+			steps.append(("pf_exit", _("PF Exit"), ("done", _("Entered on {0}").format(short_date(self.pf_exit_entered_on)))))
+		elif self.status not in CLOSED_STATUSES and is_pf_member(self.employee):
+			due = short_date(pf_exit_due(self.intended_last_working_date))
+			steps.append(
+				(
+					"pf_exit",
+					_("PF Exit"),
+					("current" if approved and left else "pending", _("On the EPFO portal by {0}").format(due)),
+				)
+			)
 		return {
 			"name": self.name,
 			"status": self.status,
 			"full_and_final": fnf.name if fnf else None,
+			"letters_to_give": bool(self.status == "Approved" and fnf and fnf.docstatus == 1 and to_give),
+			"pf_exit_open": bool(self.status == "Approved" and left and self.pf_exit_open()),
 			"steps": [{"key": k, "label": label, "state": s[0], "detail": s[1]} for k, label, s in steps],
 		}
 
@@ -814,6 +925,18 @@ def full_name(user):
 	return (frappe.db.get_value("User", user, "full_name", cache=True) or user) if user else ""
 
 
+def is_pf_member(employee) -> bool:
+	from indian_hrms_compliance.hr.statutory_ids import pf_members
+
+	return bool(pf_members([employee]))
+
+
+def pf_exit_due(last_day):
+	"""Para 24(2)(v), Employees' Provident Funds Scheme, 2026: who left in a month is reported
+	within fifteen days of its close."""
+	return add_days(get_first_day(last_day, d_months=1), 14)
+
+
 def separation_template_for(doc):
 	"""The Employee Separation Template whose company / department / designation
 	all match the leaver, the most specific first."""
@@ -871,15 +994,82 @@ def withdraw(name: str, comment: str | None = None):
 @frappe.whitelist()
 def settle(name: str):
 	"""HR: retry the automatic steps now, after fixing what blocked them."""
+	doc = _open_exit(name)
+	if getdate(doc.intended_last_working_date) >= getdate(today()):
+		frappe.throw(_("The last working day has not passed yet."))
+	doc.settle()
+	return doc.get_progress()
+
+
+def _open_exit(name):
+	"""An approved exit, for whoever in HR looks after it."""
 	frappe.only_for(HR_ROLES)
 	doc = frappe.get_doc("Exit Request", name)
 	if not doc.is_for_hr():
 		frappe.throw(_("You do not look after {0}.").format(doc.company), frappe.PermissionError)
 	doc.require_status("Approved")
-	if getdate(doc.intended_last_working_date) >= getdate(today()):
+	return doc
+
+
+@frappe.whitelist(methods=["POST"])
+def letters_given(name: str, given_on: str | None = None):
+	"""HR handed the exit letters over, or sent them."""
+	doc = _open_exit(name)
+	fnf = doc.full_and_final()
+	if not fnf or fnf.docstatus != 1:
+		frappe.throw(_("The letters are made when the Full and Final Statement is submitted."))
+	day = doc.check_day(given_on)
+	doc.make_letters()
+	given = [letter for letter in doc.letters() if not letter.given_on]
+	for letter in given:
+		frappe.db.set_value(
+			"Appointment Letter", letter.name, {"given_on": day, "given_by": frappe.session.user}
+		)
+	if given:
+		doc.add_comment(
+			"Info",
+			_("Given on {0}: {1}").format(short_date(day), ", ".join(_(letter.letter_type) for letter in given)),
+		)
+	doc.close_if_settled()
+	return doc.status
+
+
+@frappe.whitelist(methods=["POST"])
+def pf_exit_entered(name: str, entered_on: str | None = None):
+	"""HR entered the date of exit on the EPFO portal."""
+	doc = _open_exit(name)
+	if not doc.has_left():
 		frappe.throw(_("The last working day has not passed yet."))
-	doc.settle()
-	return doc.get_progress()
+	if not doc.pf_exit_open():
+		frappe.throw(_("No PF exit is waiting for {0}.").format(doc.employee_name))
+	doc.db_set(
+		{"pf_exit_entered_on": doc.check_day(entered_on), "pf_exit_entered_by": frappe.session.user}
+	)
+	doc.close_if_settled()
+	return doc.status
+
+
+def unfinished(filters=None) -> dict:
+	"""For the Command Centre: the exits of people who have left that wait for their letters or
+	for the PF exit date, and those whose PF date is late."""
+	out = {"letters": set(), "pf_exit": set(), "pf_exit_late": set()}
+	names = frappe.get_all(
+		"Exit Request",
+		filters={**(filters or {}), "status": "Approved", "intended_last_working_date": ("<", today())},
+		pluck="name",
+	)
+	for name in names:
+		doc = frappe.get_doc("Exit Request", name)
+		if not doc.has_left():
+			continue
+		fnf = doc.full_and_final()
+		if fnf and fnf.docstatus == 1 and doc.letters_to_give():
+			out["letters"].add(name)
+		if doc.pf_exit_open():
+			out["pf_exit"].add(name)
+			if getdate(today()) > getdate(pf_exit_due(doc.intended_last_working_date)):
+				out["pf_exit_late"].add(name)
+	return out
 
 
 @frappe.whitelist()
@@ -942,20 +1132,29 @@ def sync_settlement(fnf, method=None):
 		doc.close_if_settled()
 	elif method == "on_cancel" and doc.status == "Completed":
 		doc.db_set("status", "Approved")
+	elif method == "payment":
+		# its payment entry was submitted or cancelled
+		if fnf.status == "Paid":
+			doc.close_if_settled()
+		elif doc.status == "Completed":
+			doc.db_set("status", "Approved")
 	elif method == "on_trash" and doc.linked_full_and_final == fnf.name:
 		# Runs before Frappe's link check, so a draft settlement can be deleted.
 		doc.db_set("linked_full_and_final", None)
 
 
 def process_exits():
-	"""Daily: settle every approved exit whose last working day has passed."""
+	"""Daily: run the steps of every approved exit whose last working day has passed, and once a
+	week tell HR what is still open."""
 	for name in frappe.get_all(
 		"Exit Request",
 		filters={"status": "Approved", "intended_last_working_date": ("<", today())},
 		pluck="name",
 	):
 		try:
-			frappe.get_doc("Exit Request", name).settle()
+			doc = frappe.get_doc("Exit Request", name)
+			doc.settle()
+			doc.remind()
 			frappe.db.commit()
 		except Exception:
 			frappe.db.rollback()

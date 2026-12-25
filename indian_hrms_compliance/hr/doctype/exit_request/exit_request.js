@@ -18,7 +18,7 @@ frappe.ui.form.on("Exit Request", {
 		frm.trigger("add_actions");
 	},
 
-	// The whole exit on one strip: approval, clearance, last day, settlement, letters.
+	// The whole exit on one strip: approval, clearance, last day, settlement, letters, PF exit.
 	render_progress(frm) {
 		frappe.call(`${EXIT_REQUEST}.get_exit_progress`, { name: frm.doc.name }).then((r) => {
 			const progress = r.message;
@@ -26,9 +26,9 @@ frappe.ui.form.on("Exit Request", {
 			const steps = progress.steps
 				.map(
 					(s) => `
-				<div class="exit-step" data-step="${s.key}" style="flex:1 1 0;min-width:140px;padding:10px 12px;
+				<div class="exit-step" data-step="${s.key}" style="flex:1 1 0;min-width:112px;padding:10px;
 					border:1px solid var(--border-color);border-radius:8px;cursor:pointer;">
-					<span class="indicator-pill ${STEP_COLOURS[s.state] || "gray"}">${frappe.utils.escape_html(s.label)}</span>
+					<span class="indicator-pill ${STEP_COLOURS[s.state] || "gray"}" style="white-space:nowrap;">${frappe.utils.escape_html(s.label)}</span>
 					<div class="text-muted small" style="margin-top:6px;white-space:pre-line;">${frappe.utils.escape_html(
 						s.detail || ""
 					)}</div>
@@ -42,6 +42,7 @@ frappe.ui.form.on("Exit Request", {
 				__("Exit Progress")
 			);
 			frm.dashboard.show();
+			frm.events.last_steps(frm, progress);
 			section.on("click", ".exit-step", (e) => {
 				const key = $(e.currentTarget).data("step");
 				if (key === "clearance") frm.scroll_to_field("no_dues_items");
@@ -54,6 +55,55 @@ frappe.ui.form.on("Exit Request", {
 					});
 			});
 		});
+	},
+
+	// what HR does by hand once the person has left (exit_request.open_items)
+	last_steps(frm, progress) {
+		if (!frappe.user.has_role(["HR Manager", "HR User"])) return;
+		const button = (label, title, method, field, description) => {
+			frm.remove_custom_button(label);
+			frm.add_custom_button(label, () =>
+				frappe.prompt(
+					{
+						fieldname: field,
+						fieldtype: "Date",
+						label: __("On"),
+						default: frappe.datetime.get_today(),
+						reqd: 1,
+						description,
+					},
+					(values) =>
+						frappe
+							.call({
+								method: `${EXIT_REQUEST}.${method}`,
+								args: { name: frm.doc.name, ...values },
+								freeze: true,
+							})
+							.then(() => frm.reload_doc()),
+					title
+				)
+			);
+		};
+		if (progress.letters_to_give) {
+			button(
+				__("Letters Given"),
+				__("Letters handed over or sent"),
+				"letters_given",
+				"given_on",
+				__("Check and print them first: click Letters in the strip above.")
+			);
+		}
+		if (progress.pf_exit_open) {
+			button(
+				__("PF Exit Entered"),
+				__("Date of exit entered on the EPFO portal"),
+				"pf_exit_entered",
+				"entered_on",
+				__("Employer portal, Member menu. The date of exit is {0}.", [
+					frappe.datetime.str_to_user(frm.doc.intended_last_working_date),
+				])
+			);
+		}
 	},
 
 	add_actions(frm) {

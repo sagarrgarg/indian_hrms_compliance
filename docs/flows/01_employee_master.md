@@ -54,6 +54,8 @@ The bank account:
 - On the joining form, an account the candidate gave and HR checked goes on the record, and the new employee is told which account it is. One HR typed waits for approval like any other change.
 - A daily check, and the HR Command Centre, show every account that has no approval behind it.
 
+**Papers.** The Documents tab has a field for each paper (signed offer and appointment letter, PF Form 11 and nomination, ESIC Form 1 and e-Pehchan card, PAN, Aadhaar, cheque, address proof, education, earlier job, consent page) and the table with all of them below. The table is the record; a field shows the latest verified copy of its kind. Create Employee brings over every file of the joining form. HR puts a file in a field without a request, but not on their own record; a copy is replaced by a new one, never taken off. The tab says which signed papers are missing and prints the forms, and the Command Centre counts the people concerned (`hr/employee_papers.py`).
+
 HR still asks for, verifies and sends back the employee's documents on the form, but not their own. Two employees are never merged into one, and only a System Manager gives an employee another ID.
 
 ---

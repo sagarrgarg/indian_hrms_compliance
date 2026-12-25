@@ -281,6 +281,36 @@ class TestOnboardingSetupAndSelfPhoto(HRMSTestSuite):
 		with self.assertRaisesRegex(frappe.ValidationError, "already Converted"):
 			eoa.create_employee(app.name)
 
+	def test_every_file_of_the_form_is_on_the_employee(self):
+		if not self.leave_policy:
+			self.skipTest("A submitted Leave Policy is needed.")
+		def upload(name):
+			file = {"doctype": "File", "file_name": f"{name}.txt", "content": frappe.generate_hash(), "is_private": 1}
+			return frappe.get_doc(file).insert(ignore_permissions=True).file_url
+
+		kinds = ("Aadhaar Card", "PAN Card", "Cancelled Cheque / Passbook", "Signed PF Form 2", "Other")
+		files = {kind: upload(f"ob-{i}") for i, kind in enumerate(kinds)}
+		form_12b, consent = upload("ob-form12b"), upload("ob-consent")
+		app = self.ready(
+			self.application(documents=[{"document_type": k, "document": url} for k, url in files.items()])
+		)
+		frappe.db.set_value(app.doctype, app.name, {"earlier_pay_proof": form_12b, "consent_form": consent})
+		with patch("frappe.db.commit"):
+			emp = frappe.get_doc("Employee", eoa.create_employee(app.name)["employee"])
+		self.assertEqual(
+			(emp.aadhaar_copy, emp.pan_copy, emp.bank_proof_copy, emp.signed_pf_form_2),
+			tuple(files.values())[:4],
+		)
+		self.assertEqual(emp.earlier_tax_proof, form_12b)
+		self.assertEqual(emp.signed_consent_page, consent)
+		table = {row.document_type: (row.attachment, row.status) for row in emp.documents}
+		self.assertEqual(table["Other"], (files["Other"], "Verified"))
+		self.assertEqual(len(emp.documents), 7)
+		attached = frappe.get_all(
+			"File", filters={"attached_to_doctype": "Employee", "attached_to_name": emp.name}, pluck="file_url"
+		)
+		self.assertEqual({row.attachment for row in emp.documents} - set(attached), set())
+
 	def test_hr_without_system_manager_creates_the_login(self):
 		if not self.leave_policy:
 			self.skipTest("A submitted Leave Policy is needed.")

@@ -21,12 +21,15 @@ from frappe.utils import (
 	to_timedelta,
 )
 
+from indian_hrms_compliance.hr.kept_fields import keep
 from indian_hrms_compliance.hr.doctype.appointment_letter_template.appointment_letter_template import (
 	get_default_template,
 )
 
 
 DEFAULT_PRINT_FORMAT = "Appointment Letter Classic"
+# what the person reads in a letter
+WORDING = ("letter_type", "applicant_name", "employee", "company", "appointment_date", "letter_body")
 
 
 class AppointmentLetter(Document):
@@ -40,7 +43,20 @@ class AppointmentLetter(Document):
 			)
 			self.letter_body = self.get_template_body()
 
+	def on_trash(self):
+		if self.get("given_on") and frappe.session.user != "Administrator":
+			frappe.throw(_("This letter was given on {0}, so it stays on record.").format(format_date(self.given_on)))
+
+	def keep_what_was_given(self):
+		"""Exit letters are marked as given from the Exit Request, and stay as they were given."""
+		keep(self, ("given_on", "given_by"))
+		if self.get("given_on") and any(self.has_value_changed(field) for field in WORDING):
+			frappe.throw(
+				_("This letter was given on {0}, so its wording stays.").format(format_date(self.given_on))
+			)
+
 	def validate(self):
+		self.keep_what_was_given()
 		# job_offer is mandatory unless the letter is to an existing employee
 		# (mandatory_depends_on is enforced only in the form).
 		if not (self.job_offer or self.employee):

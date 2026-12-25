@@ -1,8 +1,8 @@
 // Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 // For license information, please see license.txt
 
-// Full and Final Statement add-ons: settle every line in one click, generate the
-// exit letters, and jump to the Exit Request. Notice, gratuity, leave encashment
+// Full and Final Statement add-ons: settle every line in one click, and jump to the exit
+// letters (made on submit) and to the Exit Request. Notice, gratuity, leave encashment
 // and TDS lines are recomputed on every save.
 frappe.ui.form.on("Full and Final Statement", {
 	refresh(frm) {
@@ -37,24 +37,13 @@ frappe.ui.form.on("Full and Final Statement", {
 				frm.dirty();
 				frm.save();
 			});
-			frm.add_custom_button(__("Generate Exit Letters"), () => {
-				frappe.call({
-					method: "indian_hrms_compliance.overrides.full_and_final_extension.generate_exit_letters_from_fnf",
-					args: { fnf_name: frm.doc.name },
-					freeze: true,
-					freeze_message: __("Generating exit letters..."),
-					callback: (r) => {
-						if (r.message && r.message.length) {
-							frappe.show_alert({
-								message: __("Generated {0} letters. Open from the Appointment Letter list.", [
-									r.message.length,
-								]),
-								indicator: "green",
-							});
-						}
-					},
-				});
-			});
+		}
+		if (frm.doc.docstatus === 1) {
+			frm.add_custom_button(
+				__("Exit Letters"),
+				() => frappe.set_route("List", "Appointment Letter", { full_and_final_statement: frm.doc.name }),
+				__("View")
+			);
 		}
 
 		if (frm.doc.exit_request) {

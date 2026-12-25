@@ -40,6 +40,12 @@ def validate_uan_aadhaar_linking(doc, method=None):
 	if (doc.status or "Active") != "Active":
 		return
 
+	# once, when it comes up: not at every paper HR files on the record
+	if not doc.is_new() and not any(
+		doc.has_value_changed(field) for field in ("uan_number", "uan_seeding_status", "status")
+	):
+		return
+
 	# Only warn after the employee has been on the rolls for >30 days
 	doj = doc.date_of_joining
 	if not doj:

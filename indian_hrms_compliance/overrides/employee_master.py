@@ -10,6 +10,7 @@ from frappe.utils import add_years, cint, get_link_to_form, getdate
 
 from erpnext.setup.doctype.employee.employee import Employee
 from indian_hrms_compliance.hr.employee_lock import is_approved
+from indian_hrms_compliance.hr.employee_papers import for_form
 from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 PAN_RE = re.compile(r"^[A-Z]{5}[0-9]{4}[A-Z]$")
@@ -271,6 +272,9 @@ def employee_id_series_for_company(company: str) -> str | None:
 
 
 class EmployeeMaster(Employee):
+	def onload(self):
+		self.set_onload("papers", for_form(self))
+
 	def autoname(self):
 		series = employee_id_series_for_company(self.company)
 		if series:

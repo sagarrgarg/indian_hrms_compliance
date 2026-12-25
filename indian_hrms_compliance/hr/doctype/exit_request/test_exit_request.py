@@ -10,7 +10,11 @@ from frappe.utils import add_days, getdate, today
 from erpnext.setup.doctype.employee.test_employee import make_employee
 
 from indian_hrms_compliance.hr.doctype.exit_request import exit_request as exit_module
-from indian_hrms_compliance.hr.doctype.exit_request.exit_request import process_exits, set_clearance
+from indian_hrms_compliance.hr.doctype.exit_request.exit_request import (
+	letters_given,
+	process_exits,
+	set_clearance,
+)
 
 COMPANY = "_Test Company"
 BRANCH = "_Test Exit Branch"
@@ -144,7 +148,9 @@ class TestExitRequest(FrappeTestCase):
 		for row in [*fnf.payables, *fnf.receivables]:
 			row.status = "Settled"
 		fnf.submit()
-		self.assertEqual(frappe.db.get_value("Exit Request", doc.name, "status"), "Completed")
+		# nothing to pay, so it is Paid; the letters are still to be given
+		self.assertEqual(frappe.db.get_value("Exit Request", doc.name, "status"), "Approved")
+		self.assertEqual(letters_given(doc.name), "Completed")
 
 		fnf.cancel()
 		self.assertEqual(frappe.db.get_value("Exit Request", doc.name, "status"), "Approved")
@@ -362,7 +368,7 @@ class TestExitRequest(FrappeTestCase):
 		)
 		# The non-blocking row is still pending and does not hold the settlement.
 		frappe.get_doc("Full and Final Statement", fnf.name).submit()
-		self.assertEqual(frappe.db.get_value("Exit Request", doc.name, "status"), "Completed")
+		self.assertEqual(letters_given(doc.name), "Completed")
 
 	def test_settled_lines_stay_settled_until_their_amount_changes(self):
 		doc = self.make_exit(

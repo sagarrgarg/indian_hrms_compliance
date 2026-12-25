@@ -38,7 +38,6 @@ from frappe.utils import (
 	get_datetime,
 	getdate,
 	now_datetime,
-	today,
 )
 
 HR_ROLES = ("HR Manager", "HR User", "System Manager")
@@ -56,6 +55,7 @@ from indian_hrms_compliance.overrides.employee_master import (
 
 from indian_hrms_compliance.hr import offer_flow, onboarding_hub
 from indian_hrms_compliance.hr.employee_lock import ACCOUNT
+from indian_hrms_compliance.hr.employee_papers import add_papers
 from indian_hrms_compliance.hr.kept_fields import keep
 from indian_hrms_compliance.hr.doctype.employee_family_member.employee_family_member import (
 	validate_family_members,
@@ -1640,15 +1640,11 @@ def mark_converted(application: str, employee: str) -> list:
 	if emp_updates:
 		frappe.db.set_value("Employee", employee, emp_updates)
 
-	# Re-attach uploaded documents to the Employee as File records, so HR can
-	# find them on the Employee form rather than chasing back to the application.
-	_attach_documents_to_employee(app, employee)
-
-	# Copy the candidate's documents child table onto Employee.documents (same
-	# type + file + notes, Verified: HR verified the application), so the
-	# structured list survives on the Employee form alongside the loose File
-	# attachments above.
-	_copy_documents_table_to_employee(app, employee)
+	# Every file of the form goes along: attached to the Employee, in the documents table as
+	# Verified (HR verified the application) and in the fields of the Documents tab.
+	papers = papers_of(app)
+	_attach_documents_to_employee([paper["document"] for paper in papers] + [app.get("photo")], employee)
+	add_papers(employee, papers, app.get("verified_on"))
 	_copy_family_members_to_employee(app, employee)
 
 	# Stamp the application before writing the consent row so the consent row
@@ -1751,15 +1747,29 @@ def _form_11_employee_values(app) -> dict:
 	return {f: v for f, v in values.items() if v not in (None, "") and meta.has_field(f)}
 
 
-def _attach_documents_to_employee(app, employee: str):
-	"""Each row in app.documents points at a File. Clone the File against the
-	Employee so the candidate's uploads survive even if the application is
-	purged (DPDP retention) and so HR sees them on the Employee form. The photo
-	is cloned too: it becomes the Employee's image, which the employee can open
-	only through a File attached to their own Employee record."""
-	urls = [row.document for row in app.get("documents") or [] if row.document]
-	if app.get("photo"):
-		urls.append(app.photo)
+def papers_of(app) -> list:
+	"""The files of a joining form with the kind of document each is: the documents table, the
+	files with a field of their own, and the offer a walk-in signed at the desk."""
+	papers = [
+		{"document_type": row.document_type or "Other", "document": row.document, "notes": row.get("notes")}
+		for row in app.get("documents") or []
+	]
+	papers += [
+		{"document_type": "Earlier Job Tax Proof", "document": app.get("earlier_pay_proof")},
+		{"document_type": "Signed Consent Page", "document": app.get("consent_form")},
+	]
+	if app.get("job_offer"):
+		signed = frappe.db.get_value("Job Offer", app.job_offer, "signed_offer")
+		papers.append({"document_type": "Signed Offer Letter", "document": signed})
+	return [paper for paper in papers if paper["document"]]
+
+
+def _attach_documents_to_employee(urls: list, employee: str):
+	"""Clone the File of each upload against the Employee so the candidate's uploads survive
+	even if the application is purged (DPDP retention) and so HR sees them on the Employee form.
+	The photo is cloned too: it becomes the Employee's image, which the employee can open only
+	through a File attached to their own Employee record."""
+	urls = [url for url in dict.fromkeys(urls) if url]
 	for file_url in urls:
 		try:
 			source = frappe.db.get_value(
@@ -1796,66 +1806,6 @@ def _attach_documents_to_employee(app, employee: str):
 				title="Onboarding: attach document to Employee failed",
 				message=frappe.get_traceback(),
 			)
-
-
-def _copy_documents_table_to_employee(app, employee: str):
-	"""Mirror app.documents onto Employee.documents (Employee Document) row-for-row.
-
-	HR verified the application before converting it, so the documents arrive Verified.
-	Uses low-level child-row inserts rather than a full emp.save(): by the time
-	mark_converted runs the in_new_employee_setup flag is already cleared, so a
-	save would re-fire the Employee activation hooks (leave setup, policy acks).
-	Idempotent — a (document_type, attachment) pair already present is skipped, so
-	re-running conversion never duplicates rows."""
-	from indian_hrms_compliance.hr.doctype.employee_document_type.employee_document_type import (
-		ensure_document_type,
-	)
-
-	if not frappe.get_meta("Employee").has_field("documents"):
-		return  # sync_custom_fields hasn't run on this site yet
-	src_rows = app.get("documents") or []
-	if not src_rows:
-		return
-
-	table_filters = {
-		"parent": employee,
-		"parenttype": "Employee",
-		"parentfield": "documents",
-	}
-	existing = {
-		(r.document_type, r.attachment)
-		for r in frappe.get_all(
-			"Employee Document",
-			filters=table_filters,
-			fields=["document_type", "attachment"],
-		)
-	}
-	idx = frappe.db.count("Employee Document", table_filters)
-	verified_on = getdate(app.get("verified_on") or today())
-
-	for row in src_rows:
-		if not row.document:
-			continue
-		document_type = ensure_document_type(row.document_type or "Other")
-		key = (document_type, row.document)
-		if key in existing:
-			continue
-		idx += 1
-		frappe.get_doc(
-			{
-				"doctype": "Employee Document",
-				"parenttype": "Employee",
-				"parent": employee,
-				"parentfield": "documents",
-				"idx": idx,
-				"document_type": document_type,
-				"attachment": row.document,
-				"status": "Verified",
-				"verified_on": verified_on,
-				"remarks": row.get("notes"),
-			}
-		).db_insert()  # the files are attached to the Employee above, not to the row
-		existing.add(key)
 
 
 FAMILY_MEMBER_FIELDS = (

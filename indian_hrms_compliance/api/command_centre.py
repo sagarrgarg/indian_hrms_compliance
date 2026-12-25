@@ -32,7 +32,8 @@ from frappe.utils import (
 )
 
 from indian_hrms_compliance.compat import agg
-from indian_hrms_compliance.hr import approvers
+from indian_hrms_compliance.hr import approvers, employee_papers
+from indian_hrms_compliance.hr.doctype.exit_request import exit_request
 from indian_hrms_compliance.hr.employee_lock import unapproved_accounts
 from indian_hrms_compliance.hr.pay_assignment import without_working_assignment
 from indian_hrms_compliance.hr.statutory_ids import pf_ceiling_today, without_esi_number, without_uan
@@ -345,6 +346,15 @@ def _actions(scope):
 		without_esi_number(people),
 		tone="red",
 		hint=_("Register them with ESIC: it expects the declaration within 10 days of joining."),
+	)
+	_names_action(
+		actions,
+		_("Signed papers missing (appointment letter, PF or ESIC forms)"),
+		"Employee",
+		set(employee_papers.due(people)),
+		hint=_(
+			"The Documents tab of the employee says which ones, prints the forms and takes the signed copies."
+		),
 	)
 
 	# hiring (SOP HR-01): each step has its time limit, the age shows who is late
@@ -671,6 +681,32 @@ def _actions(scope):
 		"Full and Final Statement",
 		where({"docstatus": 0}),
 		age_field="transaction_date",
+	)
+	add(
+		_("Full and final approved, not paid"),
+		"Full and Final Statement",
+		where({"docstatus": 1, "status": "Unpaid"}),
+		tone="red",
+		age_field="transaction_date",
+		money="total_payable_amount" if scope.show_pay else None,
+		hint=_("Wages are due within two working days of the last day. Make the payment entry from the statement."),
+	)
+	unfinished = exit_request.unfinished(where({}))
+	_names_action(
+		actions,
+		_("Exit letters to give"),
+		"Exit Request",
+		unfinished["letters"],
+		hint=_("Check and print them from the exit, then press Letters Given."),
+	)
+	late = unfinished["pf_exit_late"]
+	_names_action(
+		actions,
+		_("PF exit date to enter on the EPFO portal"),
+		"Exit Request",
+		unfinished["pf_exit"],
+		tone="red" if late else "amber",
+		hint=_("Due by the 15th of the month after the last working day. Then press PF Exit Entered on the exit."),
 	)
 	_names_action(
 		actions,

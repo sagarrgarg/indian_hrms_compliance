@@ -31,6 +31,7 @@ from frappe.query_builder.functions import Coalesce
 from frappe.utils import cint, cstr, flt, get_datetime, getdate, now_datetime
 
 from indian_hrms_compliance.hr import approvers
+from indian_hrms_compliance.hr.doctype.employee_document_type.employee_document_type import PAPERS
 
 FLAG = "employee_change_approved"
 
@@ -93,6 +94,8 @@ KEPT_BY_SYSTEM = (
 	"approved_bank_key",
 	"login_linked_user",
 	"login_linked_on",
+	# the copies on the Documents tab follow the documents table (hr/employee_papers.py)
+	*PAPERS,
 )
 
 # a Transfer or a Promotion moves a person to another post. What describes the person, and
@@ -146,7 +149,7 @@ def _watching() -> bool:
 	return not frappe.flags.in_test or bool(frappe.flags.get("check_employee_lock"))
 
 
-def _locked() -> bool:
+def locked() -> bool:
 	return not is_approved() and _watching()
 
 
@@ -201,15 +204,18 @@ def changed_fields(before, after) -> list:
 def guard_employee(doc, method=None):
 	"""Employee before_validate, before anything on the server works a field out: refuse a
 	save by hand that changes the record."""
-	if doc.is_new() or not _locked():
+	if doc.is_new() or not locked():
 		return
 	before = doc.get_doc_before_save()
 	if not before:
 		return
+	from indian_hrms_compliance.hr.employee_papers import may_file
+
 	changed = [
 		df
 		for df in changed_fields(before, doc)
 		if not (df.fieldname == "documents" and only_reviews_documents(before, doc))
+		and not (df.fieldname in PAPERS and may_file(before))
 		and not _fetched(df, before, doc)
 	]
 	if changed:
@@ -231,14 +237,14 @@ def guard_row(doc, method=None):
 	"""before_validate and on_trash of the tables on an Employee, for a row written on its
 	own through the API. Rows saved with their Employee do not come here."""
 	before = doc.get_doc_before_save()  # a row moved off the employee was theirs
-	if "Employee" in (doc.get("parenttype"), before and before.get("parenttype")) and _locked():
+	if "Employee" in (doc.get("parenttype"), before and before.get("parenttype")) and locked():
 		refuse(_(doc.doctype))
 
 
 def guard_rename(doc, method=None, old=None, new=None, merge=False):
 	"""Employee before_rename. Merging moves one person's payslips, salary and attendance to
 	another; a new ID alone moves nothing, and is left to whoever runs the system."""
-	if not _locked():
+	if not locked():
 		return
 	if merge:
 		frappe.throw(

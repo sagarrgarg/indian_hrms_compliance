@@ -2621,7 +2621,7 @@ def get_my_exit_clearance() -> dict:
 def get_my_exit_documents() -> dict:
 	"""Downloadable exit documents for the active Employee.
 
-	- Exit letters: finalised Appointment Letter records (Relieving / Experience
+	- Exit letters: the Appointment Letter records HR has given (Relieving / Experience
 	  / Service Certificate) for this employee, exposed via the print view URL.
 	- Form 16: only those with issue_status='Issued' that carry a signed PDF.
 	"""
@@ -2634,6 +2634,7 @@ def get_my_exit_documents() -> dict:
 		filters={
 			"employee": employee,
 			"letter_type": ["in", exit_letter_types],
+			"given_on": ["is", "set"],  # a draft HR has not checked yet is not theirs
 		},
 		fields=["name", "letter_type", "company", "appointment_date"],
 		order_by="appointment_date desc, creation desc",

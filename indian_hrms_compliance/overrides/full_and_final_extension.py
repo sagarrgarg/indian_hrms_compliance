@@ -1269,40 +1269,43 @@ def make_full_and_final(employee, exit_request=None):
 	return {"doc": doc.as_dict()}
 
 
-@frappe.whitelist()
-def generate_exit_letters_from_fnf(fnf_name):
-	"""Create three draft Appointment Letter records linked to this FnF,
-	one per exit letter type, using the seeded templates.
+def make_exit_letters_on_submit(doc, method=None):
+	"""Full and Final Statement on_submit: the letters of the exit are drafted with it. A letter
+	that cannot be made does not hold up the settlement; the daily job tries again and says why on
+	the Exit Request."""
+	types = EXIT_LETTER_TYPES
+	if doc.get("exit_request"):
+		types = frappe.get_doc("Exit Request", doc.exit_request).letter_types()
+	frappe.db.savepoint("exit_letters")
+	try:
+		make_exit_letters(doc, types)
+	except Exception:
+		frappe.db.rollback(save_point="exit_letters")
+		frappe.clear_messages()
+		frappe.log_error(title=f"Exit letters failed: {doc.name}", message=frappe.get_traceback())
 
-	Idempotent — skips letter types that already have a draft for this FnF.
-	Returns the list of letter names so the JS can offer Open links."""
-	fnf = frappe.get_doc("Full and Final Statement", fnf_name)
-	fnf.check_permission("write")
-	if not fnf.relieving_date:
-		frappe.throw(_("Set Relieving Date on the FnF before generating exit letters."))
-	if not fnf.employee:
-		frappe.throw(_("FnF has no Employee."))
 
+def make_exit_letters(fnf, letter_types=EXIT_LETTER_TYPES) -> list:
+	"""Draft the letters of a settlement that are not there yet, from their templates. An amended
+	statement takes over the letters of the one it replaces."""
+	replaced = _statements_replaced_by(fnf)
 	employee_name = frappe.db.get_value("Employee", fnf.employee, "employee_name") or fnf.employee
-	created = []
-	for letter_type in EXIT_LETTER_TYPES:
-		existing = frappe.db.exists(
+	names = []
+	for letter_type in letter_types:
+		letter = frappe.db.get_value(
 			"Appointment Letter",
-			{"full_and_final_statement": fnf.name, "letter_type": letter_type},
+			{"full_and_final_statement": ("in", [fnf.name, *replaced]), "letter_type": letter_type},
+			["name", "full_and_final_statement"],
+			as_dict=True,
 		)
-		if existing:
-			created.append(existing)
+		if letter:
+			if letter.full_and_final_statement != fnf.name:
+				frappe.db.set_value("Appointment Letter", letter.name, "full_and_final_statement", fnf.name)
+			names.append(letter.name)
 			continue
-
-		template = frappe.db.get_value(
-			"Appointment Letter Template", {"letter_type": letter_type}, "name"
-		)
+		template = frappe.db.get_value("Appointment Letter Template", {"letter_type": letter_type}, "name")
 		if not template:
-			frappe.msgprint(
-				_("No template found for {0} — skipped. Create one to enable.").format(letter_type)
-			)
-			continue
-
+			frappe.throw(_("There is no Appointment Letter Template for {0}.").format(_(letter_type)))
 		doc = frappe.get_doc(
 			{
 				"doctype": "Appointment Letter",
@@ -1315,36 +1318,14 @@ def generate_exit_letters_from_fnf(fnf_name):
 				"full_and_final_statement": fnf.name,
 			}
 		)
-		try:
-			doc.insert(ignore_permissions=True, ignore_mandatory=True)
-			created.append(doc.name)
-		except Exception:
-			frappe.log_error(
-				title=f"Exit letter generation failed: {letter_type} for {fnf.name}",
-				message=frappe.get_traceback(),
-			)
-
-	if created:
-		frappe.msgprint(
-			_("Generated {0} exit letter draft(s). Edit content + finalise from the Appointment Letter list.").format(
-				len(created)
-			)
-		)
-	return created
+		doc.insert(ignore_permissions=True, ignore_mandatory=True)
+		names.append(doc.name)
+	return names
 
 
-def auto_generate_exit_letters_on_submit(doc, method=None):
-	"""on_submit doc_event for Full and Final Statement — when the HR Setting
-	auto_generate_exit_letters_on_fnf_submit is on, create the 3 exit letter
-	drafts as a side effect of submitting the FnF."""
-	if not int(_hr_setting("auto_generate_exit_letters_on_fnf_submit", 0) or 0):
-		return
-	try:
-		generate_exit_letters_from_fnf(doc.name)
-	except Exception:
-		# Don't roll back the FnF submission for letter generation issues;
-		# HR can click the manual button to retry.
-		frappe.log_error(
-			title=f"Auto exit letter generation failed for {doc.name}",
-			message=frappe.get_traceback(),
-		)
+def _statements_replaced_by(fnf) -> list:
+	names, name = [], fnf.get("amended_from")
+	while name and name not in names:
+		names.append(name)
+		name = frappe.db.get_value("Full and Final Statement", name, "amended_from")
+	return names

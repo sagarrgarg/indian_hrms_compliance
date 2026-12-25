@@ -22,6 +22,7 @@ from frappe import _
 from frappe.permissions import AUTOMATIC_ROLES, get_valid_perms
 from frappe.utils.caching import request_cache
 
+from indian_hrms_compliance.hr.doctype.employee_document_type.employee_document_type import PAPERS
 from indian_hrms_compliance.hr.employee_records import BELOW, OWN, TEAM, WRITTEN_BY
 
 # what accounts pay, whether or not the site gives their roles read
@@ -218,6 +219,7 @@ PRIVATE_FIELDS = (
 	"health_insurance_no",
 	"differently_abled",
 	"documents",
+	*PAPERS,
 	"passport_number",
 	"valid_upto",
 	"date_of_issue",
@@ -228,6 +230,23 @@ PRIVATE_FIELDS = (
 	"leave_encashed",
 	"encashment_date",
 )
+
+
+def file_permission(doc, ptype=None, user=None, debug=False) -> bool:
+	"""has_permission of File. Frappe opens a file to whoever opens the record it hangs on, so a
+	manager could read the identity papers and the signed appointment letter, with the pay in it,
+	of the team. The files of an Employee are for who sees the private fields, and the person. The
+	photo stays with the record."""
+	user = user or frappe.session.user
+	if doc.attached_to_doctype != "Employee" or not doc.is_private or user == "Administrator":
+		return True
+	if doc.owner == user or doc.attached_to_name in own(user):
+		return True
+	if PRIVATE_LEVEL in frappe.get_meta("Employee").get_permlevel_access("read", user=user):
+		return True
+	return bool(doc.file_url) and doc.file_url == frappe.db.get_value(
+		"Employee", doc.attached_to_name, "image"
+	)
 
 
 def hide_private_fields():

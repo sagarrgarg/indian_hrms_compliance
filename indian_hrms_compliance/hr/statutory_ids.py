@@ -105,6 +105,21 @@ def _pf_on_latest_slip(employees) -> set:
 	return out
 
 
+def pf_members(employees) -> set:
+	"""Who has a PF account to close: a UAN or PF number on record, or PF on the latest slip."""
+	employees = list(employees or [])
+	if not employees:
+		return set()
+	rows = frappe.get_all(
+		"Employee",
+		filters={"name": ("in", employees)},
+		fields=["name", "uan_number", "provident_fund_account"],
+	)
+	known = {r.name for r in rows if (r.uan_number or "").strip() or (r.provident_fund_account or "").strip()}
+	others = [e for e in employees if e not in known]
+	return known | (_pf_on_latest_slip(others) if others else set())
+
+
 def _people(filters):
 	fields = ["name", "uan_number", "esic_ip_number"]
 	if frappe.get_meta("Employee").has_field("differently_abled"):

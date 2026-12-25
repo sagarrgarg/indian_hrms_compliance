@@ -232,6 +232,8 @@ has_permission = {
 	"PWA Notification": "indian_hrms_compliance.hr.employee_access.notification_permission",
 	**{doctype: "indian_hrms_compliance.hr.employee_access.has_permission" for doctype in (*_OWN, *_TEAM)},
 	"Exit Request": "indian_hrms_compliance.hr.doctype.exit_request.exit_request.has_permission",
+	# the papers on an Employee record are as private as its private fields
+	"File": "indian_hrms_compliance.hr.employee_access.file_permission",
 }
 
 extend_bootinfo = "indian_hrms_compliance.boot.extend_bootinfo"
@@ -274,7 +276,10 @@ doc_events = {
 	# already moves the file on the disk
 	"File": {
 		"before_validate": "indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request.guard_paper",
-		"on_trash": "indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request.guard_paper",
+		"on_trash": [
+			"indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request.guard_paper",
+			"indian_hrms_compliance.hr.employee_papers.guard_file",
+		],
 	},
 	"User": {
 		"validate": [
@@ -369,6 +374,8 @@ doc_events = {
 			"indian_hrms_compliance.overrides.employee_master.validate_branch_required",
 			"indian_hrms_compliance.hr.doctype.employee_family_member.employee_family_member.validate_family_members",
 			"indian_hrms_compliance.hr.doctype.employee_document.employee_document.validate_documents",
+			# the copies on the Documents tab and the table below them (hr/employee_papers.py)
+			"indian_hrms_compliance.hr.employee_papers.keep_papers",
 			"indian_hrms_compliance.overrides.employee_master.validate_approver_company",
 			"indian_hrms_compliance.overrides.accountability_lifecycle.block_status_change_if_accountability_pending",
 			"indian_hrms_compliance.overrides.employee_master.auto_set_probation_schedule",
@@ -512,7 +519,7 @@ doc_events = {
 		],
 		"on_submit": [
 			"indian_hrms_compliance.overrides.full_and_final_extension.withdraw_pending_recoveries",
-			"indian_hrms_compliance.overrides.full_and_final_extension.auto_generate_exit_letters_on_submit",
+			"indian_hrms_compliance.overrides.full_and_final_extension.make_exit_letters_on_submit",
 			"indian_hrms_compliance.hr.doctype.exit_request.exit_request.sync_settlement",
 		],
 		"on_cancel": "indian_hrms_compliance.hr.doctype.exit_request.exit_request.sync_settlement",

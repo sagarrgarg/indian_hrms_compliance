@@ -502,8 +502,10 @@ def account_and_amount(ref_doctype, ref_document, company, posting_date=None):
 
 
 def update_full_and_final_statement_status(doc, method=None):
-	"""A journal entry submitted or cancelled: the statements it settles follow. They are
-	the one the entry was made from and any its rows name."""
+	"""A journal entry submitted or cancelled: the statements it settles follow, and their
+	exits. They are the one the entry was made from and any its rows name."""
+	from indian_hrms_compliance.hr.doctype.exit_request.exit_request import sync_settlement
+
 	statements = dict.fromkeys(
 		[
 			doc.get("full_and_final_statement"),
@@ -529,3 +531,4 @@ def update_full_and_final_statement_status(doc, method=None):
 		fnf.db_set("status", "Paid" if paid else "Unpaid")
 		fnf.notify_update()
 		fnf.update_linked_payable_documents()
+		sync_settlement(fnf, "payment")

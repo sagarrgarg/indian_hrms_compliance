@@ -135,7 +135,6 @@
   "auto_create_leave_encashment_on_fnf",
   "column_break_exit_2",
   "compute_tds_on_fnf",
-  "auto_generate_exit_letters_on_fnf_submit",
   "compliance_tab",
   "grievance_sla_section",
   "grievance_sla_days_critical",
@@ -1036,13 +1035,6 @@
    "description": "FnF.validate computes projected_annual_tax via Income Tax Slab applied to (YTD gross + FnF taxable payables) − YTD TDS deducted. Adds a 'TDS on Final Settlement' line to receivables. Skipped silently when no slab applies."
   },
   {
-   "default": "0",
-   "fieldname": "auto_generate_exit_letters_on_fnf_submit",
-   "fieldtype": "Check",
-   "label": "Auto-generate Exit Letters on FnF Submit",
-   "description": "When on, submitting an FnF automatically creates Relieving / Experience / Service Certificate drafts. When off, HR clicks the 'Generate Exit Letters' button manually."
-  },
-  {
    "fieldname": "compliance_tab",
    "fieldtype": "Tab Break",
    "label": "Compliance"
@@ -1522,7 +1514,7 @@
  "idx": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-25 15:00:00.000000",
+ "modified": "2026-12-25 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HR Settings",

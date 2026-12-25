@@ -61,6 +61,7 @@ What another document works out by itself needs no second approval: an Arrear, a
 
 - Pay, tax and grievances: one's own only. A manager does not see the payslips of the team.
 - Everything else about a person: one's own and the team's. An approver sees what is shared with them. Accounts see claims and advances, which they pay.
+- The files on an Employee record are as private as those fields: a manager opens the photo, not the papers (`employee_access.file_permission`).
 - Bank, identity, home, family and health fields of the Employee are permission level 1, for HR. The app shows people their own (`api.get_my_profile_details`).
 - Whoever is limited to some companies (User Permission on Company) writes about the people of those only, also when a request leaves the company out and the server fills it in (`guard_company`).
 - A POSH complaint is open to its committee, and to read for the complainant and the linked respondent. A committee member who is a party to it does not sit on it, and is not told of it (`overrides/posh_access.py`). When no member is left, HR Managers are asked to add one, without a word about the complaint.
@@ -94,7 +95,12 @@ An **Exit Request** goes Draft → Pending Approval → Approved → Completed, 
 | One person prepares the Full and Final Statement, another HR Manager submits it. The maker is whoever saved it last by hand, and what is submitted is exactly what they saved. | `full_and_final_statement.py` |
 | The Description of the statement says in words why the person leaves. It starts from the Remarks of the Exit Request, and a termination or an absconding is not settled without it. | `validate_description` |
 | Nobody submits their own Full and Final Statement, and none is submitted while a blocking clearance is open. | `hooks.py`, `sync_settlement` |
-| After the last working day a daily job moves the reports to the next manager, marks the employee Left and drafts the settlement. | `process_exits` |
+| After the last working day a daily job moves the reports to the next manager, marks the employee Left and drafts the settlement. It marks somebody Left once: who came back stays. | `process_exits`, `mark_left` |
+| Submitting the settlement drafts the letters: Relieving Letter, Experience Letter and Service Certificate, or the Service Certificate only for Absconding and Death. An amended settlement takes them over. | `make_exit_letters` |
+| HR checks and prints the letters, then presses **Letters Given**. A letter that was given keeps its wording, and the app shows it to the person from then on. | `letters_given` |
+| For a PF member HR enters the date of exit on the EPFO portal, by the 15th of the month after the last working day, then presses **PF Exit Entered**. | `pf_exit_entered`, `pf_exit_due` |
+| The exit is Completed when the settlement is paid, the letters are given and the PF exit is entered. Cancelling the payment entry opens it again. | `open_items`, `sync_settlement` |
+| Until then the Command Centre lists it: a settlement that is approved and not paid in red, letters to give, PF exit dates to enter (red once late). HR Managers are told what is open every seventh day after the last working day. | `unfinished`, `remind` |
 
 **No other way to leave.** An Employee Profile Change Request no longer asks for the status Left, nor for a relieving date of somebody who works here. It still corrects the date of somebody who has left, and brings them back as Active. A virtual record closes by itself (Flow 1), and a transfer to another company with a new ID closes the old record on the transfer date, because the person stays.
 

@@ -1069,8 +1069,15 @@ class TestPaidOnce(unittest.TestCase):
 		fnf.status = status
 		fnf.money_moved_by.return_value = moved
 		fnf.reversed_by = lambda doc: full_and_final_statement.FullandFinalStatement.reversed_by(fnf, doc)
-		with patch.object(frappe, "get_doc", return_value=fnf) as fetched:
+		with (
+			patch.object(frappe, "get_doc", return_value=fnf) as fetched,
+			patch("indian_hrms_compliance.hr.doctype.exit_request.exit_request.sync_settlement") as told,
+		):
 			full_and_final_statement.update_full_and_final_statement_status(entry)
+		# its exit hears of it whenever the status was looked at
+		self.assertEqual(
+			told.call_args_list, [unittest.mock.call(fnf, "payment")] if fnf.db_set.called else []
+		)
 		return fnf, fetched
 
 	def test_a_second_entry_of_a_paid_statement_is_refused(self):

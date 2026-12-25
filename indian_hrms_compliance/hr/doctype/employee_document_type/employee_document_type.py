@@ -23,11 +23,38 @@ STANDARD_DOCUMENT_TYPES = (
 	{"document_type": "Relieving Letter", "description": "From the previous employer"},
 	{"document_type": "Previous Payslip", "description": "From the previous employer"},
 	{"document_type": "Signed Offer Letter"},
+	{"document_type": "Signed Appointment Letter"},
 	{"document_type": "Signed PF Form 11"},
 	{"document_type": "Signed PF Form 2"},
 	{"document_type": "Signed ESIC Form 1"},
+	{"document_type": "ESIC e-Pehchan Card"},
+	{
+		"document_type": "Earlier Job Tax Proof",
+		"description": "Form 12B, Form 16 or the last payslip of a job earlier in the tax year",
+	},
+	{"document_type": "Signed Consent Page"},
 	{"document_type": "Other"},
 )
+
+# The papers with a field of their own on the Employee (hr/employee_papers.py): the field and
+# the document type whose latest verified copy it shows.
+PAPERS = {
+	"signed_offer_letter": "Signed Offer Letter",
+	"signed_appointment_letter": "Signed Appointment Letter",
+	"signed_pf_form_11": "Signed PF Form 11",
+	"signed_pf_form_2": "Signed PF Form 2",
+	"signed_esic_form_1": "Signed ESIC Form 1",
+	"esic_card_copy": "ESIC e-Pehchan Card",
+	"pan_copy": "PAN Card",
+	"aadhaar_copy": "Aadhaar Card",
+	"bank_proof_copy": "Cancelled Cheque / Passbook",
+	"address_proof_copy": "Address Proof",
+	"education_certificate_copy": "Education Certificate",
+	"earlier_relieving_letter": "Relieving Letter",
+	"earlier_payslip": "Previous Payslip",
+	"earlier_tax_proof": "Earlier Job Tax Proof",
+	"signed_consent_page": "Signed Consent Page",
+}
 
 
 def ensure_document_type(document_type: str) -> str:

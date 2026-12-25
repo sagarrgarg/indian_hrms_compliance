@@ -4,7 +4,8 @@
 // An employee's record is changed only by a request that someone else approves
 // (hr/employee_lock.py refuses every other save). The form opens read-only. "Request Change"
 // unlocks it, "Send for Approval" sends what is different and the stored record stays as it
-// is until the request is approved. HR's review of the documents table is saved as before.
+// is until the request is approved. HR's review of the documents table is saved as before, and
+// so are the papers HR puts in the fields of the Documents tab (hr/employee_papers.py).
 
 const CHANGE_REQUEST =
 	"indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request.";
@@ -21,6 +22,7 @@ frappe.ui.form.on("Employee", {
 			lock(frm);
 		}
 		show_open_requests(frm);
+		show_papers_due(frm);
 	},
 
 	before_save(frm) {
@@ -31,10 +33,52 @@ frappe.ui.form.on("Employee", {
 	},
 });
 
+const papers_of = (frm) => (frm.doc.__onload && frm.doc.__onload.papers) || { fields: [], due: [] };
+
 function each_field(frm, change) {
+	const papers = papers_of(frm).fields;
 	frm.fields.forEach((field) => {
-		if (field.df && field.df.fieldname && field.df.fieldname !== "documents") change(field.df);
+		const name = field.df && field.df.fieldname;
+		if (name && name !== "documents" && !papers.includes(name)) change(field.df);
 	});
+}
+
+// A paper is put on the record by HR as it is, never asked for with other changes. A copy that is
+// there is replaced with a new upload: the server refuses to take one off.
+function papers_editable(frm, on) {
+	papers_of(frm).fields.forEach((name) => {
+		const field = frm.get_field(name);
+		if (field) field.df.read_only = on ? 0 : 1;
+	});
+}
+
+function show_papers_due(frm) {
+	const field = frm.get_field("papers_due");
+	if (!field) return;
+	const { due, may_file } = papers_of(frm);
+	if (!may_file || frm.doc.is_virtual_employee) return field.$wrapper.empty();
+	const label = (name) => frappe.utils.escape_html(__(frappe.meta.get_label("Employee", name)));
+	const forms = {
+		signed_pf_form_11: "PF Form 11",
+		signed_pf_form_2: "PF Form 2",
+		signed_esic_form_1: "ESIC Form 1",
+	};
+	const lines = due.map((name) => {
+		if (!forms[name]) return label(name);
+		const url = `/printview?${new URLSearchParams({
+			doctype: "Employee",
+			name: frm.doc.name,
+			format: forms[name],
+			trigger_print: 1,
+		})}`;
+		return `${label(name)} · <a href="${url}" target="_blank">${__("Print to sign")}</a>`;
+	});
+	field.$wrapper.html(
+		lines.length
+			? `<div class="alert alert-warning" style="margin:0 0 8px">
+				<b>${__("Still missing")}</b><ul class="mb-0">${lines.map((l) => `<li>${l}</li>`).join("")}</ul></div>`
+			: ""
+	);
 }
 
 function lock(frm) {
@@ -43,9 +87,10 @@ function lock(frm) {
 		if (df.ihc_was === undefined) df.ihc_was = df.read_only || 0;
 		df.read_only = 1;
 	});
+	papers_editable(frm, papers_of(frm).may_file);
 	frm.refresh_fields();
 	photo_editable(frm, false);
-	// only the documents table can be edited, so Save shows once something in it is
+	// only the documents can be edited, so Save shows once something in them is
 	frm.disable_save(true);
 	$(frm.wrapper)
 		.off("dirty.ihc_lock")
@@ -73,6 +118,7 @@ function release(frm) {
 }
 
 function unlock(frm) {
+	papers_editable(frm, false);
 	release(frm);
 	frm.trigger("setup_address_copy");
 	frm.disable_save(true);
