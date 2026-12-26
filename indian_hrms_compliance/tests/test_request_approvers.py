@@ -4,6 +4,8 @@
 """Who may be picked as the approver of leave, claims and shift requests, and that nobody
 decides about themselves (hr/request_approvers.py)."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.utils import add_days, today
 
@@ -115,6 +117,14 @@ class TestRequestApprovers(HiringFixtures):
 				self.assertRaises(frappe.PermissionError, function, self.outsider)
 
 	# --------------------------------------------------------------- the check
+	def test_ones_own_choices_need_no_right_to_the_employee_list(self):
+		"""Without them the app has nothing to offer in the field."""
+		frappe.set_user(ASKER)
+		with patch.object(frappe, "has_permission", side_effect=frappe.PermissionError):
+			shown = api.get_leave_approval_details(self.asker)["department_approvers"]
+			self.assertRaises(frappe.PermissionError, api.get_leave_approval_details, self.outsider)
+		self.assertEqual([row.name for row in shown], [MANAGER])
+
 	def test_an_employee_cannot_name_an_approver_of_their_own(self):
 		frappe.set_user(ASKER)
 		for doctype in KINDS:

@@ -22,6 +22,7 @@ import { createResource } from "frappe-ui"
 import { ref, watch, inject, nextTick } from "vue"
 
 import FormView from "@/components/FormView.vue"
+import { approverChoices } from "@/utils/approvers"
 
 const dayjs = inject("$dayjs")
 const __ = inject("$translate")
@@ -159,9 +160,10 @@ watch(
 watch(
 	() => leaveApplication.value.leave_approver,
   	(newApprover) => {
-			const approverField = formFields.data.find(f => f.fieldname === "leave_approver")
+			const approverField = formFields.data?.find(f => f.fieldname === "leave_approver")
 			const selected = approverField?.documentList?.find(opt => opt.value === newApprover)
-			leaveApplication.value.leave_approver_name = selected?.label?.split(" : ")[1] || ""
+			// not known before the choices are here: then the name on the request stays
+			if (selected || !newApprover) leaveApplication.value.leave_approver_name = selected?.label || ""
   }
 )
 
@@ -303,12 +305,11 @@ function setLeaveApprovers(data) {
 		(field) => field.fieldname === "leave_approver"
 	)
 	leave_approver.reqd = data?.is_mandatory
-	leave_approver.documentList = data?.department_approvers.map((approver) => ({
-		label: approver.full_name
-			? `${approver.name} : ${approver.full_name}`
-			: approver.name,
-		value: approver.name,
-	}))
+	leave_approver.documentList = approverChoices(
+		data?.department_approvers,
+		leaveApplication.value.leave_approver,
+		leaveApplication.value.leave_approver_name
+	)
 	if (!leaveApplication.value.leave_approver){
 		leaveApplication.value.leave_approver = data?.leave_approver
 		leaveApplication.value.leave_approver_name = data?.leave_approver_name

@@ -20,6 +20,7 @@ import { createResource } from "frappe-ui"
 import { ref, watch, inject } from "vue"
 
 import FormView from "@/components/FormView.vue"
+import { approverChoices } from "@/utils/approvers"
 
 const __ = inject("$translate")
 const employee = inject("$employee")
@@ -47,19 +48,22 @@ const formFields = createResource({
 	},
 })
 
-createResource({
+// whoever may approve it for its employee; a saved request keeps the one chosen on it
+const approvers = createResource({
 	url: "indian_hrms_compliance.api.get_shift_request_approvers",
 	params: { employee: employee.data.name },
 	auto: !props.id,
 	onSuccess(data) {
-		const approver = formFields.data?.find((field) => field.fieldname === "approver")
-		approver.documentList = data?.map((approver) => ({
-			label: approver.full_name ? `${approver.name} : ${approver.full_name}` : approver.name,
-			value: approver.name,
-		}))
-		shiftRequest.value.approver = data[0]?.name
+		if (!props.id) shiftRequest.value.approver = data[0]?.name
 	},
 })
+watch(
+	() => [formFields.data, approvers.data, shiftRequest.value.approver],
+	([fields, choices, chosen]) => {
+		const approver = fields?.find((field) => field.fieldname === "approver")
+		if (approver && choices) approver.documentList = approverChoices(choices, chosen)
+	}
+)
 
 // form scripts
 watch(
@@ -69,6 +73,7 @@ watch(
 			// if employee is not the current user, set form as read only
 			setFormReadOnly()
 		}
+		if (props.id && employee_id) approvers.fetch({ employee: employee_id })
 	}
 )
 

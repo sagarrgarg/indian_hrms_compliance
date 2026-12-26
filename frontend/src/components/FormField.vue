@@ -14,7 +14,7 @@
 
 		<!-- Select or Link field with predefined options -->
 		<Autocomplete
-			v-if="props.fieldtype === 'Select' || props.documentList"
+			v-if="props.fieldtype === 'Select' || props.documentList || isLogin"
 			:class="isReadOnly ? 'pointer-events-none' : ''"
 			:placeholder="__('Select {0}', [props.label])"
 			:options="selectionList"
@@ -204,9 +204,16 @@ const isReadOnly = computed(() => {
 	return Boolean(props.readOnly)
 })
 
+// A field for a login never opens the list of all logins: the form says who can be chosen, and
+// until it has, only who is chosen already is there
+const isLogin = computed(() => props.fieldtype === "Link" && props.options === "User")
+
 const selectionList = computed(() => {
-	if (props.fieldtype === "Link" && props.documentList) {
-		return props.documentList
+	if (props.fieldtype === "Link" && (props.documentList || isLogin.value)) {
+		const known = props.documentList || []
+		const current = isLogin.value && props.modelValue
+		if (!current || known.some((option) => option.value === current)) return known
+		return [{ label: current, value: current }, ...known]
 	} else if (props.fieldtype == "Select" && props.options) {
 		const options = props.options.split("\n")
 		return options.map((option) => ({

@@ -54,6 +54,7 @@ import { createResource } from "frappe-ui"
 import { computed, ref, watch, inject } from "vue"
 
 import FormView from "@/components/FormView.vue"
+import { approverChoices } from "@/utils/approvers"
 import ExpensesTable from "@/components/ExpensesTable.vue"
 import ExpenseTaxesTable from "@/components/ExpenseTaxesTable.vue"
 import ExpenseAdvancesTable from "@/components/ExpenseAdvancesTable.vue"
@@ -263,13 +264,10 @@ function setExpenseApprover(data) {
 		(field) => field.fieldname === "expense_approver"
 	)
 	expense_approver.reqd = data?.is_mandatory
-	expense_approver.documentList = data?.department_approvers.map(
-		(approver) => ({
-			label: approver.full_name
-				? `${approver.name} : ${approver.full_name}`
-				: approver.name,
-			value: approver.name,
-		})
+	expense_approver.documentList = approverChoices(
+		data?.department_approvers,
+		expenseClaim.value.expense_approver,
+		expenseClaim.value.expense_approver_name
 	)
 
 	// a saved claim keeps the approver chosen on it

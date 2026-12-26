@@ -712,7 +712,9 @@ def _approver_choices(doctype: str, employee: str) -> list[dict]:
 	"""Who may approve it (hr/request_approvers.py), for whoever may see the employee."""
 	from indian_hrms_compliance.hr.request_approvers import choices
 
-	frappe.has_permission("Employee", doc=employee, throw=True)
+	# their own approvers, whatever rights to the Employee list a site gives its employees
+	if frappe.db.get_value("Employee", employee, "user_id") != frappe.session.user:
+		frappe.has_permission("Employee", doc=employee, throw=True)
 	return choices(doctype, employee)
 
 
