@@ -106,7 +106,8 @@
   {
    "fieldname": "trainer_email",
    "fieldtype": "Data",
-   "label": "Trainer Email"
+   "label": "Trainer Email",
+   "options": "Email"
   },
   {
    "fieldname": "column_break_7",

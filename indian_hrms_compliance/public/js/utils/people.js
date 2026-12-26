@@ -16,7 +16,7 @@ const shows_login = (doctype, fieldname) =>
 	(doctype === "Employee" && fieldname === "user_id") ||
 	(fieldname === "user" && app_of(doctype) === "frappe");
 
-const is_ours = (doctype) => OF_ERPNEXT.includes(doctype) || app_of(doctype) === APP;
+export const is_ours = (doctype) => OF_ERPNEXT.includes(doctype) || app_of(doctype) === APP;
 
 // Whom a person field of an HR document offers: the people of the company of the document
 const people_of = (frm) => () => {
@@ -47,12 +47,25 @@ Link.set_custom_query = function (args) {
 	return set_custom_query.call(this, args);
 };
 
+// a login made from an address alone has that address for a name
+const name_or_nothing = (name) => (name?.includes?.("@") ? __("Name not available") : name);
+
+const { get_link_title } = frappe.utils;
+frappe.utils.get_link_title = (doctype, name) => {
+	const title = get_link_title(doctype, name);
+	return doctype === "User" ? name_or_nothing(title) : title;
+};
+
+const { user_info } = frappe;
+frappe.user_info = (uid) => {
+	const info = user_info(uid);
+	return { ...info, fullname: name_or_nothing(info.fullname) };
+};
+
 // a name that came after the page was drawn
 frappe.form.link_formatters["User"] = (value, doc, df) => {
 	if (!value || shows_login(df?.parent || doc?.doctype, df?.fieldname)) return value;
-	return (
-		frappe.utils.get_link_title?.("User", value) || frappe.boot.user_info?.[value]?.fullname || value
-	);
+	return frappe.utils.get_link_title("User", value) || frappe.user_info(value).fullname;
 };
 
 // A formatter on the field comes before the one for links: the login where the login is meant

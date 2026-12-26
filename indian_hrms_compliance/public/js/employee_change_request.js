@@ -176,14 +176,20 @@ function send_for_approval(frm) {
 }
 
 function changes_table(changes) {
-	const cell = (v) =>
+	const cell = (v, fieldname) =>
 		`<td style="white-space:pre-line;word-break:break-word">${
-			frappe.utils.escape_html(v || "") || `<span class="text-muted">${__("empty")}</span>`
+			indian_hrms_compliance.covered_text(v, fieldname) || `<span class="text-muted">${__("empty")}</span>`
 		}</td>`;
 	return `<table class="table table-bordered" style="font-size:12px;table-layout:fixed">
 		<thead><tr><th style="width:26%">${__("Field")}</th><th>${__("Now")}</th><th>${__("Change to")}</th></tr></thead>
 		<tbody>${changes
-			.map((c) => `<tr><td>${frappe.utils.escape_html(c.label)}</td>${cell(c.current)}${cell(c.new)}</tr>`)
+			.map(
+				(c) =>
+					`<tr><td>${frappe.utils.escape_html(c.label)}</td>${cell(c.current, c.fieldname)}${cell(
+						c.new,
+						c.fieldname
+					)}</tr>`
+			)
 			.join("")}</tbody></table>`;
 }
 

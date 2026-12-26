@@ -268,10 +268,10 @@
 <script setup lang="ts">
 import { ref, computed, watch } from "vue";
 import colors from "tailwindcss/colors";
-import { Avatar, Autocomplete, FeatherIcon, createResource, frappeRequest } from "frappe-ui";
+import { Avatar, Autocomplete, FeatherIcon, createResource } from "frappe-ui";
 import { Dayjs } from "dayjs";
 
-import { dayjs, raiseToast } from "../utils";
+import { dayjs, raiseToast, request } from "../utils";
 import { EmployeeFilters, ShiftFilters } from "../views/MonthView.vue";
 import ShiftAssignmentDialog from "./ShiftAssignmentDialog.vue";
 
@@ -394,7 +394,7 @@ const hasSameShift = (employee: string, day: string) =>
 // the others take.
 let latest: Promise<any>;
 const fetchLatest = (options: object): Promise<any> => {
-	const mine = (latest = frappeRequest(options));
+	const mine = (latest = request(options));
 	const unlessNewer = (answer: any) => (mine === latest ? answer : latest);
 	return mine.then(unlessNewer, (error: any) => {
 		if (mine !== latest) return latest;

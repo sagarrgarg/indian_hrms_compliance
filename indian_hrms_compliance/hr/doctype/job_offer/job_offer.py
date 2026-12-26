@@ -123,7 +123,7 @@ class JobOffer(Document):
 		if duplicate:
 			frappe.throw(
 				_("Job Offer {0} already exists for {1}").format(
-					get_link_to_form("Job Offer", duplicate), frappe.bold(self.applicant_email)
+					get_link_to_form("Job Offer", duplicate), frappe.bold(self.applicant_name)
 				)
 			)
 

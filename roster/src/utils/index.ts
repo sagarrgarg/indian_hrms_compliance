@@ -1,4 +1,4 @@
-import { toast } from "frappe-ui";
+import { frappeRequest, toast } from "frappe-ui";
 
 export { default as dayjs } from "./dayjs";
 
@@ -30,3 +30,8 @@ export const raiseToast = (type: "success" | "error", message: string) => {
 export const goTo = (path: string) => {
 	window.location.href = path;
 };
+
+// The resource that asks calls its onError itself; frappeRequest would call it two times more,
+// and every message would be there three times.
+export const request = ({ onError, ...options }: Record<string, any>): Promise<any> =>
+	frappeRequest(options);

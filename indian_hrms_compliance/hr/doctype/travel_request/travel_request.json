@@ -119,7 +119,9 @@
    "fetch_from": "employee.prefered_email",
    "fieldname": "prefered_email",
    "fieldtype": "Data",
-   "label": "Contact Email"
+   "label": "Contact Email",
+   "options": "Email",
+   "print_hide": 1
   },
   {
    "fieldname": "column_break_7",

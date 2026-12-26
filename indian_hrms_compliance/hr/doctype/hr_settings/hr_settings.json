@@ -322,6 +322,7 @@
    "fieldname": "sender_email",
    "fieldtype": "Data",
    "label": "Sender Email",
+   "options": "Email",
    "read_only": 1
   },
   {
@@ -502,6 +503,7 @@
    "fieldname": "hiring_sender_email",
    "fieldtype": "Data",
    "label": "Sender Email",
+   "options": "Email",
    "read_only": 1
   },
   {

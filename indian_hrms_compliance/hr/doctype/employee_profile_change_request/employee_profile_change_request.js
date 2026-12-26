@@ -23,9 +23,9 @@ frappe.ui.form.on("Employee Profile Change Request", {
 
 function show_review(frm, review) {
 	const esc = frappe.utils.escape_html;
-	const cell = (v) =>
+	const cell = (v, fieldname) =>
 		`<td style="white-space:pre-line;word-break:break-word">${
-			esc(v || "") || `<span class="text-muted">${__("empty")}</span>`
+			indian_hrms_compliance.covered_text(v, fieldname) || `<span class="text-muted">${__("empty")}</span>`
 		}</td>`;
 	const open = review.status === "Submitted";
 	const notes = [...review.warnings, ...(review.missing ? [review.missing] : [])]
@@ -36,7 +36,10 @@ function show_review(frm, review) {
 			<thead><tr><th style="width:24%">${__("Field")}</th>
 			<th>${open ? __("Now on the record") : __("Was")}</th><th>${__("Asked for")}</th></tr></thead>
 			<tbody>${review.changes
-				.map((c) => `<tr><td>${esc(c.label)}</td>${cell(c.current)}${cell(c.new)}</tr>`)
+				.map(
+					(c) =>
+						`<tr><td>${esc(c.label)}</td>${cell(c.current, c.fieldname)}${cell(c.new, c.fieldname)}</tr>`
+				)
 				.join("")}</tbody></table>`);
 	if (!open) return;
 

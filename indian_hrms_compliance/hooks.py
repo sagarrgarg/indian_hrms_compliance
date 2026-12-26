@@ -282,7 +282,12 @@ override_doctype_class = {
 # --------------
 # A list filter on an unknown dotted field crashed Frappe's list API with
 # AttributeError (500); the guard turns it into a clean 417 naming the filter.
-before_request = ["indian_hrms_compliance.overrides.reportview_guard.install"]
+before_request = [
+	"indian_hrms_compliance.overrides.reportview_guard.install",
+	"indian_hrms_compliance.hr.addresses.install",
+]
+after_request = ["indian_hrms_compliance.hr.addresses.name_people"]
+before_job = ["indian_hrms_compliance.hr.addresses.install"]
 
 # Document Events
 # ---------------
@@ -854,6 +859,8 @@ standard_queries = {"User": "indian_hrms_compliance.hr.people.user_query"}
 
 override_whitelisted_methods = {
 	"frappe.desk.search.search_link": "indian_hrms_compliance.hr.people.search_link",
+	"frappe.utils.global_search.search": "indian_hrms_compliance.hr.addresses.search",
+	"frappe.core.doctype.data_import.data_import.download_template": "indian_hrms_compliance.hr.addresses.download_template",
 	# it saves the employee, which only an approved request or a flow of its own may
 	"erpnext.setup.doctype.employee.employee.create_user": "indian_hrms_compliance.hr.employee_lock.create_user",
 }

@@ -66,7 +66,7 @@ def _by_name(rows, company=None) -> list:
 	)
 	seen = {}
 	for row, record in shown:
-		row["label"] = _name(names.get(row["value"]), record) or row["value"]
+		row["label"] = shown_name(names.get(row["value"]), record)
 		row["description"] = cstr(record.designation)
 		seen.setdefault((row["label"], row["description"]), []).append((row, record))
 	for same in seen.values():
@@ -76,9 +76,12 @@ def _by_name(rows, company=None) -> list:
 	return rows
 
 
-def _name(full_name, record) -> str | None:
-	"""A login made from an address alone has that address for a name."""
-	return record.employee_name or full_name if "@" in cstr(full_name) else full_name
+def shown_name(full_name, record) -> str:
+	"""A login made from an address alone has that address for a name: the employee's then."""
+	for name in (cstr(full_name), cstr(record.employee_name)):
+		if name and "@" not in name:
+			return name
+	return _("Name not available")
 
 
 def records(users, company=None) -> dict:
@@ -100,8 +103,7 @@ def records(users, company=None) -> dict:
 
 def name_of(user) -> str:
 	"""The name of whoever has this login, for a message; never the login."""
-	name = cstr(person(user).get("full_name"))
-	return name if name and "@" not in name else _("Name not available")
+	return person(user).get("full_name") or _("Name not available")
 
 
 def person(user) -> dict:
@@ -111,7 +113,7 @@ def person(user) -> dict:
 		return {}
 	record = records([user]).get(user) or frappe._dict()
 	return {
-		"full_name": _name(full_name, record),
+		"full_name": shown_name(full_name, record),
 		"designation": record.designation,
 		"image": record.image,
 	}

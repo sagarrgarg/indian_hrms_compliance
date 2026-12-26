@@ -490,7 +490,7 @@ function show_link_dialog(payload) {
 				})
 				.then((r) => {
 					if (!r.message) return;
-					frappe.show_alert({ message: __("Email queued to {0}.", [r.message.email]), indicator: "green" });
+					frappe.show_alert({ message: __("The link is on its way to the candidate."), indicator: "green" });
 					d.hide();
 				});
 		},

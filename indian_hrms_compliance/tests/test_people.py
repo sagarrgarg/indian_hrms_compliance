@@ -80,6 +80,10 @@ class TestPeople(WorkFixtures):
 		name = frappe.db.get_value("Employee", self.anna, "employee_name")
 		self.assertEqual(self.here()[ANNA]["label"], name)
 		self.assertEqual(api.get_person(ANNA)["full_name"], name)
+		# and if that is an address as well, there is no name to show
+		frappe.db.set_value("Employee", self.anna, "employee_name", ANNA)
+		for shown in (self.here()[ANNA]["label"], api.get_person(ANNA)["full_name"], people.name_of(ANNA)):
+			self.assertEqual(shown, "Name not available")
 
 	def test_the_user_id_of_an_employee_shows_the_login(self):
 		rows = self.search(ANNA, reference_doctype="Employee", link_fieldname="user_id")

@@ -79,7 +79,7 @@ def _notify_source_manager(doc, source_employee_name):
 					source_emp.employee_name or source_employee_name,
 					source_employee_name,
 					doc.get("job_title") or "(no opening)",
-					doc.applicant_name or doc.email_id,
+					doc.applicant_name or doc.name,
 				),
 				"reference_document_type": "Job Applicant",
 				"reference_document_name": doc.name or "",

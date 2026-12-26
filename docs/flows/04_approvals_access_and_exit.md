@@ -75,7 +75,17 @@ A login is an email address, and nobody needs it to know who is meant. `hr/peopl
 - The choices are the active people of the company of the document who can sign in, and those of a sister company who have a User Permission on it. HR of one company is offered nobody else.
 - Messages, comments, letters, reports and the app use the name (`people.name_of`). A login without a name reads "Name not available".
 
-The login itself is shown where it is the subject: **User ID** on the Employee, and Frappe's own access records (User, User Permission). Contact addresses that somebody typed in, such as those of an applicant or the company email of an employee, are contact details and stay. An export of a list to Excel is made by Frappe and holds the stored value.
+The login itself is shown where it is the subject: **User ID** on the Employee, and Frappe's own access records (User, User Permission).
+
+Contact addresses that somebody typed in, such as those of an applicant or the company email of an employee, are needed to write to the person and are covered (`hr/addresses.py`, `public/js/utils/addresses.js`):
+
+- On a form the field shows dots. It is readable while somebody types in it, and a click shows it where it is read only. Lists, reports, the history of the form, prints and the mail dialog show dots. The app shows dots with a Show button. The same goes for what a change request asks for.
+- A file made from a list or a report has the name in place of a login, and dots in place of any other address. The column User ID stays. The file for Data Import leaves these columns out when it holds records, because it is read in again.
+- The search over everything finds a document by its address and does not show it.
+- Messages of Frappe that carry a login, such as a refusal, say the name. An address that is nobody's login is what the user typed, and is repeated as typed.
+- A System Manager looks after the logins, and gets files and messages as they are.
+- Papers that need the address keep it: the consent the candidate signs, PF Form 11 and ESIC Form 1.
+- A new contact field has to be of the kind Data with the option Email; the test in `tests/test_addresses.py` names any that is not.
 
 ---
 

@@ -43,6 +43,7 @@ from frappe.utils import add_days, cint, cstr, get_datetime, getdate, now_dateti
 
 from indian_hrms_compliance.hr import approvers as approver_roles
 from indian_hrms_compliance.hr import employee_lock
+from indian_hrms_compliance.hr.addresses import cover
 from indian_hrms_compliance.hr.employee_lock import (
 	ACCOUNT,
 	BANK,
@@ -53,6 +54,7 @@ from indian_hrms_compliance.hr.employee_lock import (
 	plain,
 	table_rows,
 )
+from indian_hrms_compliance.hr.people import name_of, shows_login
 from indian_hrms_compliance.utils.jobs import on_its_own
 
 DOCTYPE = "Employee Profile Change Request"
@@ -154,6 +156,16 @@ class EmployeeProfileChangeRequest(Document):
 				_("A request does not change once it is raised. Withdraw it and raise another."),
 				title=_("Not changed by hand"),
 			)
+
+	def before_print(self, settings=None):
+		meta = frappe.get_meta("Employee")
+		for row in self.changes:
+			df = meta.get_field(row.fieldname)
+			for part in ("old_value", "new_value"):
+				if df and df.fieldtype not in TABLES:
+					row.set(part, shown(df, row.get(part)))
+				if row.fieldname != "user_id":
+					row.set(part, cover(cstr(row.get(part)), {}))
 
 	def on_trash(self):
 		if self.status in ("Submitted", "Approved") and not self.flags.with_employee:
@@ -301,6 +313,8 @@ def shown(df, value) -> str:
 	if df.fieldtype == "Link" and df.options == "Employee":
 		name = frappe.db.get_value("Employee", value, "employee_name")
 		return f"{name} ({value})" if name else cstr(value)
+	if df.fieldtype == "Link" and df.options == "User" and not shows_login(df.parent, df.fieldname):
+		return name_of(value)
 	return cstr(value)
 
 
@@ -1120,6 +1134,7 @@ def preview_change(doc: str | dict) -> list[dict]:
 				"changes": [
 					{
 						"label": row["label"],
+						"fieldname": row["fieldname"],
 						"current": _current(emp, row["fieldname"]),
 						"new": _new(emp, row),
 					}

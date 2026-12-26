@@ -13,10 +13,10 @@
 		<div v-for="c in item.changes" :key="c.fieldname" class="bg-gray-50 rounded-lg p-2 text-sm">
 			<div class="text-xs text-gray-500">{{ c.label }}</div>
 			<div class="text-xs text-gray-500 whitespace-pre-line break-words">
-				{{ __("Now:") }} {{ c.current || __("empty") }}
+				{{ __("Now:") }} <AddressText :value="c.current || __('empty')" />
 			</div>
 			<div class="font-medium text-gray-900 whitespace-pre-line break-words">
-				{{ __("Change to:") }} {{ c.new || __("empty") }}
+				{{ __("Change to:") }} <AddressText :value="c.new || __('empty')" />
 			</div>
 		</div>
 		<a
@@ -36,6 +36,8 @@
 // What an employee change request asks for: the value on record, the new one, the papers and
 // what the approver should know (approval_item in employee_profile_change_request.py).
 import { inject } from "vue"
+
+import AddressText from "@/components/AddressText.vue"
 
 const __ = inject("$translate")
 

@@ -166,13 +166,14 @@
    "fieldtype": "Column Break"
   },
   {
+   "description": "Becomes the employee's User login id and welcome-email recipient on conversion.",
    "fieldname": "personal_email",
    "fieldtype": "Data",
+   "in_list_view": 1,
    "label": "Email (login)",
    "options": "Email",
-   "reqd": 1,
-   "in_list_view": 1,
-   "description": "Becomes the employee's User login id and welcome-email recipient on conversion."
+   "print_hide": 1,
+   "reqd": 1
   },
   {
    "fieldname": "mobile_no",
@@ -618,8 +619,9 @@
    "fieldname": "invite_email",
    "fieldtype": "Data",
    "label": "Invited Email",
-   "read_only": 1,
-   "options": "Email"
+   "options": "Email",
+   "print_hide": 1,
+   "read_only": 1
   },
   {
    "fieldname": "invite_token",

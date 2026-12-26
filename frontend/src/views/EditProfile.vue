@@ -66,7 +66,7 @@
 						{{ __("On file: {0} row(s)", [f.rows.length]) }}
 					</div>
 					<div v-else-if="f.current" class="text-xs text-gray-500">
-						{{ __("On file:") }} <span class="font-mono">{{ f.current }}</span>
+						{{ __("On file:") }} <span class="font-mono"><AddressText :value="f.current" /></span>
 					</div>
 					<div v-else class="text-xs text-gray-400 italic">
 						{{ __("On file: not set") }}
@@ -169,6 +169,7 @@ import { useRouter } from "vue-router"
 import { IonPage, IonHeader, IonContent } from "@ionic/vue"
 import { Button, FeatherIcon, call, toast } from "frappe-ui"
 
+import AddressText from "@/components/AddressText.vue"
 import EmptyState from "@/components/EmptyState.vue"
 import RowsEditor from "@/components/RowsEditor.vue"
 import SelfPhotoPicker from "@/components/SelfPhotoPicker.vue"

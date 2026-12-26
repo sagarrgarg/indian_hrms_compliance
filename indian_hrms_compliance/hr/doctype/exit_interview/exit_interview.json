@@ -176,6 +176,7 @@
    "fieldtype": "Data",
    "label": "Email ID",
    "options": "Email",
+   "print_hide": 1,
    "read_only": 1
   },
   {

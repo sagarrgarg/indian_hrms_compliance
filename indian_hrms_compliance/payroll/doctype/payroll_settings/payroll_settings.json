@@ -182,6 +182,7 @@
    "fieldname": "sender_email",
    "fieldtype": "Data",
    "label": "Sender Email",
+   "options": "Email",
    "read_only": 1
   },
   {

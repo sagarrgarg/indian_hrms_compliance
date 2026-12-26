@@ -128,6 +128,7 @@
    "in_global_search": 1,
    "label": "Applicant Email Address",
    "options": "Email",
+   "print_hide": 1,
    "reqd": 1
   },
   {

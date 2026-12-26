@@ -574,14 +574,8 @@ const documentResource = createDocumentResource({
 				iconClasses: "text-green-500",
 			})
 		},
+		// no toast, as above
 		onError() {
-			toast({
-				title: __("Error"),
-				text: __("Error updating {0}", [__(props.doctype)]),
-				icon: "alert-circle",
-				position: "bottom-center",
-				iconClasses: "text-red-500",
-			})
 			console.log(`Error updating ${props.doctype}`)
 		},
 	},
@@ -683,6 +677,9 @@ function validateMandatoryFields() {
 }
 
 async function handleDocUpdate(action) {
+	// answered; if it is refused, the reason stands on the form behind the question
+	showSubmitDialog.value = showCancelDialog.value = false
+
 	if (documentResource.doc) {
 		if (action != "cancel" && !validateMandatoryFields()) return
 
@@ -697,13 +694,14 @@ async function handleDocUpdate(action) {
 				? { docstatus: 2, modified }
 				: { ...formModel.value }
 
-		await documentResource.setValue.submit(params)
+		try {
+			await documentResource.setValue.submit(params)
+		} catch {
+			return // said by the form
+		}
 		await documentResource.get.promise
 		resetForm()
 	}
-
-	if (action === "submit") showSubmitDialog.value = false
-	else if (action === "cancel") showCancelDialog.value = false
 }
 
 function saveForm() {

@@ -54,13 +54,14 @@
 		</iframe>
 	</div>
 
-	<div v-else class="text-gray-900 text-base">{{ props.value }}</div>
+	<div v-else class="text-gray-900 text-base"><AddressText :value="props.value" /></div>
 </template>
 
 <script setup>
 import { inject } from "vue"
 import { Badge, FormControl, Input } from "frappe-ui"
 
+import AddressText from "@/components/AddressText.vue"
 import EmployeeAvatar from "@/components/EmployeeAvatar.vue"
 
 const dayjs = inject("$dayjs")

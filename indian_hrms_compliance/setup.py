@@ -438,6 +438,12 @@ def apply_property_setters():
 		for_doctype=True,
 		validate_fields_for_doctype=False,
 	)
+	# Contact addresses are not for paper either (hr/addresses.py covers them elsewhere).
+	for fieldname in ("company_email", "personal_email", "prefered_email"):
+		make_property_setter(
+			"Employee", fieldname, "print_hide", 1, "Check", validate_fields_for_doctype=False
+		)
+
 	# An employee is found by name or designation, and the list shows both. A site's own choice stays.
 	if not frappe.db.exists("Property Setter", {"doc_type": "Employee", "property": "search_fields"}):
 		make_property_setter(

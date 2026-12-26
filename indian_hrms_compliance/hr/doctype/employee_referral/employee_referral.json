@@ -150,6 +150,7 @@
    "in_standard_filter": 1,
    "label": "Email",
    "options": "Email",
+   "print_hide": 1,
    "reqd": 1,
    "unique": 1
   },

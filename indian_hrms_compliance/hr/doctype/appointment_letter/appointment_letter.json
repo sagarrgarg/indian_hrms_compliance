@@ -65,7 +65,8 @@
    "fieldname": "applicant_email",
    "fieldtype": "Data",
    "label": "Applicant Email Address",
-   "options": "Email"
+   "options": "Email",
+   "print_hide": 1
   },
   {
    "fieldname": "employee",

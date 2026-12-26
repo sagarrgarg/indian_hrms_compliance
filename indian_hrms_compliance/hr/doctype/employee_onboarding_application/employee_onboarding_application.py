@@ -737,8 +737,8 @@ class EmployeeOnboardingApplication(Document):
 			)
 			if open_dup and not self.linked_employee:
 				frappe.throw(
-					_("An onboarding application from {0} is already awaiting review ({1}). Please wait for HR to revert.").format(
-						self.personal_email, open_dup
+					_("An onboarding application with this email address is already awaiting review ({0}). Please wait for HR to revert.").format(
+						open_dup
 					)
 				)
 

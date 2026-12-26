@@ -11,7 +11,9 @@ export function askAgain() {
 	running = new Map()
 }
 
-export function request(options) {
+export function request({ onError, ...options }) {
+	// The resource that asks calls its onError itself; frappeRequest would call it two times more,
+	// and every message would be there three times.
 	if (!READS.test(options.url || "")) {
 		return frappeRequest(options).finally(askAgain)
 	}

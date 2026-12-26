@@ -1,0 +1,8 @@
+// contact addresses, covered until somebody works on them (public/js/utils/addresses.js)
+.ihc-address-input:not(:focus):not(:placeholder-shown),
+.ihc-mail [data-fieldname="recipients"] input:not(:focus):not(:placeholder-shown),
+.ihc-mail [data-fieldname="cc"] input:not(:focus):not(:placeholder-shown),
+.ihc-mail [data-fieldname="bcc"] input:not(:focus):not(:placeholder-shown),
+.ihc-mail .tb-selected-value:not(:hover) {
+	-webkit-text-security: disc;
+}
