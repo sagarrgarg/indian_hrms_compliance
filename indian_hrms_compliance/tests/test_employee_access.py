@@ -3,7 +3,6 @@
 
 """What an employee, a manager and HR see of other people's records (hr/employee_access.py)."""
 
-from unittest.mock import patch
 
 import frappe
 from frappe.permissions import get_role_permissions
@@ -11,7 +10,7 @@ from frappe.utils import today
 
 from indian_hrms_compliance.api import file_grievance, get_my_profile_details
 from indian_hrms_compliance.hr import employee_access
-from indian_hrms_compliance.hr.employee_records import OWN, TEAM
+from indian_hrms_compliance.hr.employee_records import NO_COMPANY, OWN, TEAM
 from indian_hrms_compliance.overrides.employee_master import get_timeline_data
 from indian_hrms_compliance.tests.test_hiring_flow import HR_EXEC, HR_HEAD, MANAGER, HiringFixtures
 
@@ -131,6 +130,12 @@ class TestEmployeeAccess(HiringFixtures):
 		for doctype, field in {**OWN, **TEAM}.items():
 			with self.subTest(doctype):
 				self.assertTrue(field == "name" or frappe.get_meta(doctype).has_field(field))
+		for doctype, field in NO_COMPANY.items():
+			with self.subTest(doctype):
+				meta = frappe.get_meta(doctype)
+				self.assertTrue(meta.has_field(field))
+				# Frappe itself holds the limit against a Company field
+				self.assertFalse([df for df in meta.get_link_fields() if df.options == "Company"])
 
 	def test_a_login_without_a_user_permission_sees_itself_only(self):
 		self.as_user(STAFF)

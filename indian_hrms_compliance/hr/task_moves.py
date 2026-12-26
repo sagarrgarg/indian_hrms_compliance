@@ -198,12 +198,15 @@ def under(employees) -> set:
 
 def may_have(doc, user=None) -> dict:
 	"""{employee: name} the user may give the open job to. Empty when it is not theirs to give."""
-	from indian_hrms_compliance.api import _caller_is_hr
+	from indian_hrms_compliance.api import _caller_is_hr, _hr_company_scope
 
 	mine = _records_of(user or frappe.session.user)
 	team = under(mine)
 	filters = {"status": "Active", "company": doc.company, "name": ("!=", doc.employee)}
 	is_hr = _caller_is_hr() and doc.employee not in mine
+	if is_hr:
+		scope = _hr_company_scope(user or frappe.session.user)
+		is_hr = scope is None or doc.company in scope
 	if not is_hr:
 		if doc.employee not in team | set(mine) and doc.get("delegated_from") not in mine:
 			return {}

@@ -16,7 +16,6 @@ grows richer as Phases 2–3 land — no rewrite.
 
 import frappe
 from frappe import _
-from frappe.utils import getdate, today
 
 
 def _active_dri_kras(employee: str) -> list[dict]:
@@ -127,20 +126,18 @@ def get_accountability(employee: str | None = None) -> dict:
 	employee; a plain employee may only view their own (handover is HR-driven,
 	but a person seeing their own load is harmless and useful).
 	"""
-	if not employee:
-		employee = frappe.db.get_value("Employee", {"user_id": frappe.session.user}, "name")
+	from indian_hrms_compliance.api import _assert_hr_company, _is_hr_user, get_active_employee_name
+
+	own = get_active_employee_name()
+	employee = employee or own
 	if not employee:
 		frappe.throw(_("No employee record to compute accountability for."))
 
-	roles = set(frappe.get_roles())
-	is_hr = bool({"HR Manager", "HR User", "System Manager"} & roles)
-	if not is_hr:
-		own = frappe.db.get_value("Employee", {"user_id": frappe.session.user}, "name")
-		# A reporting manager may look at a direct/indirect report's load too.
-		if employee != own and not _is_in_reporting_chain(employee, own):
-			frappe.throw(
-				_("You can only view your own accountability."), frappe.PermissionError
-			)
+	# A reporting manager may look at a direct/indirect report's load too.
+	if employee != own and not _is_in_reporting_chain(employee, own):
+		if not _is_hr_user(frappe.session.user):
+			frappe.throw(_("You can only view your own accountability."), frappe.PermissionError)
+		_assert_hr_company(frappe._dict(employee=employee))
 
 	return compute_accountability(employee)
 
@@ -197,7 +194,7 @@ def _is_in_reporting_chain(employee: str, manager: str) -> bool:
 		return False
 	seen = set()
 	cur = employee
-	for _ in range(20):  # cycle/depth guard
+	for _level in range(20):  # cycle/depth guard
 		if not cur or cur in seen:
 			return False
 		seen.add(cur)

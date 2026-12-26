@@ -4,9 +4,11 @@
 import frappe
 from frappe import _
 from frappe.query_builder import DocType
-from frappe.utils import getdate
+
+from indian_hrms_compliance.hr.employee_access import within_companies
 
 
+@within_companies
 def execute(filters: dict | None = None):
 	columns = get_columns()
 	data = get_data(filters)

@@ -9,9 +9,11 @@ from frappe.query_builder.functions import Extract
 
 import erpnext
 
+from indian_hrms_compliance.hr.employee_access import within_companies
 from indian_hrms_compliance.payroll.utils import pay_to
 
 
+@within_companies
 def execute(filters=None):
 	columns = get_columns(filters)
 	data = get_data(filters)
@@ -110,13 +112,14 @@ def get_data(filters):
 			},
 		)
 
-	base_where = SalarySlip.docstatus == 1
+	base_where = (SalarySlip.docstatus == 1) & (SalarySlip.status != "Withheld")
 	for clause in filter_clauses:
 		base_where = base_where & clause
 
 	entry = (
 		frappe.qb.from_(SalarySlip)
 		.select(
+			SalarySlip.status,
 			SalarySlip.employee,
 			SalarySlip.employee_name,
 			SalarySlip.gross_pay,
@@ -130,9 +133,13 @@ def get_data(filters):
 		.run(as_dict=True)
 	)
 
+	# the salaries still to be paid; when all of them are, the whole month as a record
+	entry = [d for d in entry if d.status != "Paid"] or entry
 	data = []
 
 	for d in entry:
+		if d.employee not in employee_data_dict:
+			continue  # not among the employees this user may see
 		employee = {
 			"branch": employee_data_dict.get(d.employee).get("branch"),
 			"employee_name": d.employee_name,

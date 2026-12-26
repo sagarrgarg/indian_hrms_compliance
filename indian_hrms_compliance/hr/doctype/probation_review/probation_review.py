@@ -4,7 +4,9 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import add_days, getdate
+from frappe.utils import add_days, cstr, getdate
+
+from indian_hrms_compliance.hr.utils import hr_of_company
 
 
 class ProbationReview(Document):
@@ -57,48 +59,68 @@ class ProbationReview(Document):
 		):
 			self._create_letter()
 
+		self.close_reminders()
+
 	def on_cancel(self):
+		self.put_back()
 		# Best-effort: cancel any linked Appointment Letter draft we generated.
 		if self.confirmation_letter and frappe.db.exists("Appointment Letter", self.confirmation_letter):
 			letter = frappe.get_doc("Appointment Letter", self.confirmation_letter)
-			# If it's still draft and was auto-generated, delete it.
-			if getattr(letter, "probation_review", None) == self.name:
+			# If it's still draft and was auto-generated, delete it; one that was given stays.
+			if getattr(letter, "probation_review", None) == self.name and not letter.get("given_on"):
 				frappe.delete_doc(
 					"Appointment Letter", letter.name, force=1, ignore_permissions=True
 				)
 				self.db_set("confirmation_letter", None, update_modified=False)
 
-	def _apply_confirm(self):
-		frappe.db.set_value(
-			"Employee",
-			self.employee,
-			{
-				"confirmation_status": "Confirmed",
-				"final_confirmation_date": self.review_date,
-			},
-			update_modified=True,
+	def _apply(self, values):
+		"""Write the outcome on the Employee, and keep what was there for on_cancel."""
+		before = frappe.db.get_value("Employee", self.employee, list(values), as_dict=True)
+		frappe.db.set_value("Employee", self.employee, dict(values))  # it adds modified to what it gets
+		self.db_set(
+			"undo_details",
+			frappe.as_json(
+				{"before": {f: cstr(v) for f, v in before.items()}, "after": {f: cstr(v) for f, v in values.items()}}
+			),
+			update_modified=False,
 		)
 
+	def put_back(self):
+		"""The confirmation fields as they were; one that changed again since stays."""
+		undo = frappe.parse_json(self.get("undo_details") or "{}")
+		if not undo:
+			frappe.msgprint(
+				_("Check the Confirmation Status and dates of {0}: this review did not note what was there.").format(
+					self.employee_name or self.employee
+				),
+				indicator="orange",
+			)
+			return
+		now = frappe.db.get_value("Employee", self.employee, list(undo["after"]), as_dict=True)
+		values = {f: undo["before"][f] or None for f, v in undo["after"].items() if cstr(now[f]) == v}
+		if values:
+			frappe.db.set_value("Employee", self.employee, values)
+
+	def close_reminders(self):
+		"""The review is in: whoever was asked for it need not write it, and the next reminder,
+		before the end of an extension, is a new one."""
+		for name in _open_reminders(self.employee):
+			frappe.db.set_value("ToDo", name, "status", "Closed")
+
+	def _apply_confirm(self):
+		self._apply({"confirmation_status": "Confirmed", "final_confirmation_date": self.review_date})
+
 	def _apply_extend(self):
-		frappe.db.set_value(
-			"Employee",
-			self.employee,
+		self._apply(
 			{
 				"confirmation_status": "Extended",
 				"scheduled_confirmation_date": self.new_scheduled_confirmation_date,
-			},
-			update_modified=True,
+			}
 		)
 
 	def _apply_release(self):
 		# Mark the Employee. The exit itself is HR's: they raise an Exit Request.
-		frappe.db.set_value(
-			"Employee",
-			self.employee,
-			"confirmation_status",
-			"Released",
-			update_modified=True,
-		)
+		self._apply({"confirmation_status": "Released"})
 
 	def _create_letter(self):
 		"""Create a Draft Appointment Letter typed to the recommendation.
@@ -130,11 +152,25 @@ class ProbationReview(Document):
 		)
 
 
+def _open_reminders(employee):
+	return frappe.get_all(
+		"ToDo",
+		filters={
+			"reference_type": "Employee",
+			"reference_name": employee,
+			"status": "Open",
+			"description": ("like", "%Probation review%"),
+		},
+		pluck="name",
+	)
+
+
 def create_probation_review_reminders():
-	"""Scheduler (daily): for Employees in Probation whose
+	"""Scheduler (daily): for Employees in Probation, extended or not, whose
 	scheduled_confirmation_date falls within the lookahead window from today,
-	create a ToDo for the reports_to manager + HR users, unless a submitted
-	Probation Review already exists or a reminder ToDo is already open.
+	create a ToDo for the reports_to manager + the company's HR Managers, unless a
+	reminder ToDo is already open. A submitted review closes them and moves the
+	employee out of probation, or its date out of the window.
 
 	The lookahead window is HR Settings.probation_review_reminder_window_days
 	(default 30)."""
@@ -152,26 +188,14 @@ def create_probation_review_reminders():
 		"Employee",
 		filters={
 			"status": "Active",
-			"confirmation_status": "Probation",
+			"confirmation_status": ("in", ("Probation", "Extended")),
 			"scheduled_confirmation_date": ("between", [today_d, cutoff]),
 		},
-		fields=["name", "employee_name", "scheduled_confirmation_date", "reports_to"],
+		fields=["name", "employee_name", "company", "scheduled_confirmation_date", "reports_to"],
 	)
 
 	for emp in employees:
-		if frappe.db.exists("Probation Review", {"employee": emp.name, "docstatus": 1}):
-			continue
-		# Skip if an open reminder ToDo already exists for this employee.
-		existing = frappe.db.exists(
-			"ToDo",
-			{
-				"reference_type": "Employee",
-				"reference_name": emp.name,
-				"status": "Open",
-				"description": ("like", "%Probation review%"),
-			},
-		)
-		if existing:
+		if _open_reminders(emp.name):
 			continue
 
 		recipients = set()
@@ -179,9 +203,7 @@ def create_probation_review_reminders():
 			manager_user = frappe.db.get_value("Employee", emp.reports_to, "user_id")
 			if manager_user:
 				recipients.add(manager_user)
-		from indian_hrms_compliance.hr.utils import get_users_with_roles
-
-		recipients.update(get_users_with_roles("HR Manager"))
+		recipients.update(hr_of_company(emp.company))
 
 		description = _(
 			"Probation review due for <a href='/app/employee/{0}'>{1}</a> by {2}. "

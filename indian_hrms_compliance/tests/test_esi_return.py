@@ -257,7 +257,7 @@ class TestWhoIsToldAsHavingLeft(unittest.TestCase):
 					else records
 				),
 			),
-			patch.object(esi, "_load_slip", side_effect=lambda name: name),
+			patch.object(esi, "slips_with_rows", side_effect=list),
 			patch.object(esi, "_slip_esi", side_effect=on_slip),
 			patch.object(esi, "covered_earlier_in_period", return_value=set(covered)) as self.covered_asked,
 			patch.object(esi, "_ips_in_service", return_value=in_service or {}),

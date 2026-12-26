@@ -144,7 +144,7 @@
 </template>
 
 <script setup>
-import { computed, inject, markRaw, ref, watch, onMounted, onBeforeUnmount } from "vue"
+import { computed, inject, markRaw, ref, watch } from "vue"
 import { useRouter } from "vue-router"
 import { IonContent, IonModal, IonPage } from "@ionic/vue"
 import { FeatherIcon, createResource, toast } from "frappe-ui"
@@ -153,6 +153,7 @@ import { showErrorAlert } from "@/utils/dialogs"
 import { formatCurrency } from "@/utils/formatters"
 
 import ProfileInfoModal from "@/components/ProfileInfoModal.vue"
+import { useListUpdate } from "@/composables/realtime"
 import QuickLinks from "@/components/QuickLinks.vue"
 import LeaveIcon from "@/components/icons/LeaveIcon.vue"
 import EmployeeAdvanceIcon from "@/components/icons/EmployeeAdvanceIcon.vue"
@@ -221,7 +222,7 @@ const profileLinks = [
 			"cell_number",
 			"personal_email",
 			"company_email",
-			"preferred_email",
+			"prefered_email",
 		],
 	},
 	{
@@ -321,17 +322,10 @@ const logout = async () => {
 
 
 
-function onListUpdate(data) {
-	if (data.doctype === DOCTYPE && data.name === employee.data.name) employeeDoc.reload()
-}
-
-onMounted(() => {
-	socket.emit("doctype_subscribe", DOCTYPE)
-	socket.on("list_update", onListUpdate)
-})
-
-onBeforeUnmount(() => {
-	socket.emit("doctype_unsubscribe", DOCTYPE)
-	socket.off("list_update", onListUpdate) // only ours: other screens listen too
-})
+useListUpdate(
+	socket,
+	DOCTYPE,
+	() => employeeDoc.reload(),
+	(data) => data.name === employee.data.name
+)
 </script>

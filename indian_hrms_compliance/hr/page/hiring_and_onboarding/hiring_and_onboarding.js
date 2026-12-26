@@ -297,6 +297,13 @@ class HiringAndOnboardingPage {
 		});
 	}
 
+	failed_html(p) {
+		if (!(p.failed || []).length) return "";
+		return `<div class="hob-failed">${__("Could not be worked out: {0}. The reason is in the Error Log.", [
+			frappe.utils.escape_html(p.failed.join(", ")),
+		])}</div>`;
+	}
+
 	waiting_html(p) {
 		const e = frappe.utils.escape_html;
 		const rows = p.actions
@@ -311,11 +318,13 @@ class HiringAndOnboardingPage {
 				</div>`
 			)
 			.join("");
+		const none = p.failed.length ? "" : __("Nothing is waiting on anyone.");
 		return `
+			${this.failed_html(p)}
 			<div class="hob-card">
 				<h3>${__("Waiting on someone")} <span class="hob-count">${p.actions.length || ""}</span></h3>
 				<div class="hob-actions">${
-					rows || `<div class="hob-empty">${__("Nothing is waiting on anyone.")}</div>`
+					rows || `<div class="hob-empty">${none}</div>`
 				}</div>
 			</div>`;
 	}
@@ -437,6 +446,7 @@ class HiringAndOnboardingPage {
 			.hob-action,.hob-row{display:flex;align-items:center;gap:10px;padding:7px 6px;border-bottom:1px solid var(--border-color);cursor:pointer;font-size:13px;border-radius:4px}
 			.hob-action:last-child,.hob-row:last-child{border-bottom:0}
 			.hob-row{padding:4px 6px;font-size:12px}
+			.hob-failed{margin-bottom:16px;color:var(--red-600);font-weight:500}
 			.hob-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));column-gap:24px}
 			.hob-dot{height:8px;width:8px;border-radius:50%;background:var(--hob-tone,var(--gray-400));flex-shrink:0}
 			.hob-what{flex:1;min-width:0}

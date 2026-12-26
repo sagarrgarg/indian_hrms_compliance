@@ -150,7 +150,9 @@
 						variant="solid"
 						class="w-full py-5 text-base"
 						:loading="submitProfileChange.loading"
-						:disabled="changedCount === 0 || !consent || (needsProof && !proof)"
+						:disabled="
+							changedCount === 0 || !consent || photoUploading || proofUploading || (needsProof && !proof)
+						"
 						@click="onSubmit"
 					>
 						{{ __("Submit {0} change(s) for approval", [changedCount]) }}
@@ -162,7 +164,7 @@
 </template>
 
 <script setup>
-import { computed, inject, reactive, ref, onMounted, onBeforeUnmount } from "vue"
+import { computed, inject, reactive, ref, onMounted } from "vue"
 import { useRouter } from "vue-router"
 import { IonPage, IonHeader, IonContent } from "@ionic/vue"
 import { Button, FeatherIcon, call, toast } from "frappe-ui"
@@ -171,12 +173,14 @@ import EmptyState from "@/components/EmptyState.vue"
 import RowsEditor from "@/components/RowsEditor.vue"
 import SelfPhotoPicker from "@/components/SelfPhotoPicker.vue"
 import { FileAttachment } from "@/composables"
+import { useListUpdate } from "@/composables/realtime"
 import { editableProfileFields, submitProfileChange } from "@/data/profileChange"
 import { blobToBase64 } from "@/utils/faceCheck"
 
 const __ = inject("$translate")
 const router = useRouter()
 const socket = inject("$socket")
+const employee = inject("$employee")
 
 // Reactive map of fieldname → new value the user has typed.
 const proposed = reactive({})
@@ -226,10 +230,13 @@ async function uploadPhoto(photo) {
 	}
 }
 
-function onEmployeeUpdate(d) {
-	// HR may have just approved a request; reload to refresh "On file" values.
-	if (d?.doctype === "Employee") editableProfileFields.reload()
-}
+// HR may have just approved a request; reload to refresh "On file" values.
+useListUpdate(
+	socket,
+	"Employee",
+	() => editableProfileFields.reload(),
+	(data) => data.name === employee.data?.name
+)
 
 const errorMessage = computed(() => {
 	const e = editableProfileFields.error
@@ -252,13 +259,6 @@ onMounted(() => {
 		.catch(() => {
 			// error is surfaced via editableProfileFields.error in the template
 		})
-	socket.emit("doctype_subscribe", "Employee")
-	socket.on("list_update", onEmployeeUpdate)
-})
-
-onBeforeUnmount(() => {
-	socket.emit("doctype_unsubscribe", "Employee")
-	socket.off("list_update", onEmployeeUpdate)
 })
 
 const filled = (v) => v !== null && v !== undefined && String(v).trim() !== ""

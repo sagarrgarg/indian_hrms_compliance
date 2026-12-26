@@ -1,7 +1,6 @@
 from datetime import datetime, timedelta
 
 import frappe
-from frappe.query_builder.functions import Count
 from frappe.utils import add_days, cint, get_datetime, getdate, to_timedelta, today
 
 from indian_hrms_compliance.hr import approvers
@@ -134,54 +133,6 @@ def get_org_chart(company: str | None = None) -> dict:
 		"can_ask": can_ask,
 		"me": own_employees(user),
 	}
-
-
-@frappe.whitelist()
-def get_children(parent=None, company=None, exclude_node=None):
-	"""Kept for the mobile hierarchy chart and old links."""
-	filters = [["status", "=", "Active"]]
-	if company and company != "All Companies":
-		filters.append(["company", "=", company])
-
-	if parent and company and parent != company:
-		filters.append(["reports_to", "=", parent])
-	else:
-		filters.append(["reports_to", "=", ""])
-
-	if exclude_node:
-		filters.append(["name", "!=", exclude_node])
-
-	employees = frappe.get_all(
-		"Employee",
-		fields=[
-			"employee_name as name",
-			"name as id",
-			"lft",
-			"rgt",
-			"reports_to",
-			"image",
-			"designation as title",
-		],
-		filters=filters,
-		order_by="name",
-	)
-
-	for employee in employees:
-		employee.connections = get_connections(employee.id, employee.lft, employee.rgt)
-		employee.expandable = bool(employee.connections)
-
-	return employees
-
-
-def get_connections(employee: str, lft: int, rgt: int) -> int:
-	Employee = frappe.qb.DocType("Employee")
-	query = (
-		frappe.qb.from_(Employee)
-		.select(Count(Employee.name))
-		.where((Employee.lft > lft) & (Employee.rgt < rgt) & (Employee.status == "Active"))
-	).run()
-
-	return query[0][0]
 
 
 # ---------------------------------------------------------------------------- attendance
@@ -416,8 +367,9 @@ def get_my_team(employee: str | None = None) -> dict:
 	"""The app's My Team screen, around one person: the managers above them, the people who share
 	their manager, and the people who report to them, with photos (people_photos.circle).
 
-	Anyone opens their own place and the place of anyone below them; HR opens anyone's. Today's
-	attendance shows as on the chart: HR sees everyone's, anyone else their own team's.
+	Anyone opens their own place and the place of anyone below them; HR that of anyone in the
+	companies open to them. Today's attendance shows as on the chart: HR sees everyone's, anyone
+	else their own team's.
 	"""
 	from indian_hrms_compliance.api import get_current_employee
 
@@ -461,8 +413,11 @@ def get_my_team(employee: str | None = None) -> dict:
 		return out
 
 	# the places I may open: mine and everyone's below me, on the same tree as drawn here
-	openable = None if hr else {me, *below(me)}
-	if openable is not None and center not in openable:
+	openable = {me, *below(me)}
+	if hr:
+		companies = set(frappe.get_list("Company", pluck="name"))
+		openable |= {name for name, row in people.items() if row.company in companies}
+	if center not in openable and (center in people or not hr):
 		frappe.throw(frappe._("You can open only your own team."), frappe.PermissionError)
 	if center not in people:
 		frappe.throw(frappe._("This person is not working here now."), frappe.DoesNotExistError)
@@ -511,7 +466,7 @@ def get_my_team(employee: str | None = None) -> dict:
 			"day": states.get(x),
 			"here": here(below(x)),
 			"contact": contact,
-			"open": x != center and bool(kids.get(x)) and (openable is None or x in openable),
+			"open": x != center and bool(kids.get(x)) and x in openable,
 		}
 
 	return {

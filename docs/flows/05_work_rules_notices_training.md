@@ -27,6 +27,12 @@ When overtime starts, how much of it a quarter may hold, what work on a weekly o
 
 A System Manager switches it on when the company is ready to pay from the register.
 
+### Weeks and late punches
+
+- A week that lies in two months is counted in both registers, and its overtime is booked once.
+- Punches that reach the server after the day was closed complete the attendance of that day, unless it was marked by hand.
+- A shift every second week stays every second week, however the schedule is extended.
+
 ### What is filled in
 
 The patch `state_work_rules_of_2026` fills only fields that are empty, so a figure HR changed stays.

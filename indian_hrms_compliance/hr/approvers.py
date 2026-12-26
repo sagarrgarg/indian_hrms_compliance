@@ -71,12 +71,7 @@ def roles(approval: str) -> tuple:
 	"""The roles that may give this approval."""
 	if not frappe.get_meta(SETTINGS).has_field(approval):
 		return DEFAULTS[approval]  # the code is ahead of the site's migrate
-	chosen = frappe.get_all(
-		"HR Approver Role",
-		filters={"parenttype": SETTINGS, "parentfield": approval},
-		pluck="role",
-		order_by="idx",
-	)
+	chosen = [row.role for row in frappe.get_cached_doc(SETTINGS).get(approval)]
 	# the form refuses them; a row written past it would make everybody an approver
 	return tuple(role for role in chosen if role not in NOT_APPROVERS) or DEFAULTS[approval]
 

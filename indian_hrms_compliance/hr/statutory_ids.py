@@ -18,6 +18,8 @@ way the structure checks do, so a joiner shows on the joining day, before any sl
 Virtual records draw no pay and are never listed.
 """
 
+from functools import cache
+
 import frappe
 from frappe.utils import flt, getdate, today
 
@@ -55,12 +57,22 @@ def monthly_basic(employees, on=None) -> dict:
 	if not employees:
 		return {}
 	out = {}
-	for employee, row in _current_rows(employees, getdate(on or today())).items():
-		# an old assignment with no structure, or one since deleted: basic not known
-		if not (row.salary_structure and frappe.db.exists("Salary Structure", row.salary_structure)):
+	rows = _current_rows(employees, getdate(on or today()))
+	# an old assignment with no structure, or one since deleted: basic not known
+	structures = {
+		name: frappe.get_cached_doc("Salary Structure", name)
+		for name in frappe.get_all(
+			"Salary Structure",
+			filters={"name": ("in", list({r.salary_structure for r in rows.values() if r.salary_structure}))},
+			pluck="name",
+		)
+	}
+	mapping_of = cache(get_mapping_for_company)
+	for employee, row in rows.items():
+		structure = structures.get(row.salary_structure)
+		if not structure:
 			continue
-		structure = frappe.get_cached_doc("Salary Structure", row.salary_structure)
-		mapping = get_mapping_for_company(row.company or structure.company)
+		mapping = mapping_of(row.company or structure.company)
 		wage_rows = [
 			r for r in structure.earnings or [] if not r.statistical_component and _is_pf_wage_row(r, mapping)
 		]
@@ -88,6 +100,7 @@ def _pf_on_latest_slip(employees) -> set:
 	)
 
 	by_slip = {s.name: s for s in latest.values()}
+	mapping_of = cache(get_mapping_for_company)
 	out = set()
 	for row in frappe.get_all(
 		"Salary Detail",
@@ -100,7 +113,7 @@ def _pf_on_latest_slip(employees) -> set:
 		fields=["parent", "salary_component"],
 	):
 		slip = by_slip[row.parent]
-		if _is_employee_pf_row(row, get_mapping_for_company(slip.company)):
+		if _is_employee_pf_row(row, mapping_of(slip.company)):
 			out.add(slip.employee)
 	return out
 

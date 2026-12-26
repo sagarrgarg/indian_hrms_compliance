@@ -8,6 +8,8 @@ sibling breadth index, and the KRA / Task (SOP) items that hang off it on the
 Z axis. HR-only; company-scoped to the caller's company by default.
 """
 
+from collections import Counter
+
 import frappe
 
 COCKPIT_ROLES = ("HR Manager", "HR User", "System Manager")
@@ -41,17 +43,19 @@ def get_org_graph(company: str | None = None) -> dict:
 
 	# Open/overdue task counts per employee (Z-axis health).
 	today = frappe.utils.nowdate()
-	open_tasks = {}
-	overdue_tasks = {}
-	kra_titles = {}
-	for e in employees:
-		open_tasks[e.name] = frappe.db.count(
-			"Goal", {"goal_type": "Task Instance", "employee": e.name, "status": ("in", ("Pending", "In Progress"))}
-		)
-		overdue_tasks[e.name] = frappe.db.count(
-			"Goal",
-			{"goal_type": "Task Instance", "employee": e.name, "status": ("in", ("Pending", "In Progress")), "due_date": ("<", today)},
-		)
+	open_tasks, overdue_tasks = Counter(), Counter()
+	for goal in frappe.get_all(
+		"Goal",
+		filters={
+			"goal_type": "Task Instance",
+			"employee": ("in", list(emp_set)),
+			"status": ("in", ("Pending", "In Progress")),
+		},
+		fields=["employee", "due_date"],
+	):
+		open_tasks[goal.employee] += 1
+		if goal.due_date and str(goal.due_date) < today:
+			overdue_tasks[goal.employee] += 1
 
 	# KRAs and jobs of each employee: by their KRA Assignment, designation or all-active.
 	tasks = frappe.get_all(

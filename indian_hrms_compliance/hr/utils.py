@@ -9,7 +9,7 @@ from frappe import _, qb
 from frappe.model.document import Document
 from frappe.query_builder import Criterion
 from frappe.query_builder.custom import ConstantColumn
-from frappe.query_builder.functions import Count, Sum
+from frappe.query_builder.functions import Count
 from frappe.utils import (
 	add_days,
 	add_months,
@@ -139,7 +139,7 @@ def delete_employee_work_history(details, employee, date):
 			if date and date == history.from_date:
 				filters["from_date"] = date
 	if filters:
-		frappe.db.delete("Employee Internal Work History", filters)
+		frappe.db.delete("Employee Internal Work History", {"parent": employee.name, **filters})
 		employee.save()
 
 
@@ -374,6 +374,7 @@ def generate_leave_encashment():
 			filters=[
 				["to_date", "=", add_days(getdate(), -1)],
 				["leave_type", "in", leave_type],
+				["docstatus", "=", 1],
 			],
 			fields=[
 				"employee",
@@ -776,7 +777,10 @@ def share_doc_with_approver(doc, user):
 		)
 
 		frappe.msgprint(
-			_("Shared document with the user {0} with 'Submit' permission").format(user), alert=True
+			_("Shared document with the user {0} with 'Submit' permission").format(
+				frappe.utils.get_fullname(user)
+			),
+			alert=True,
 		)
 
 	# remove shared doc if approver changes
@@ -1127,3 +1131,45 @@ def get_users_with_roles(*roles: str) -> list[str]:
 		users.update(get_users_with_role(role))
 	users.difference_update({"Administrator", "Guest"})
 	return sorted(users)
+
+
+def change_managers(moves: dict[str, str | None]):
+	"""{employee: manager}. Only the reporting line moves: stale data elsewhere on somebody's
+	record must not hold up the exit or the transfer of their manager."""
+	from indian_hrms_compliance.hr.employee_lock import approved_change
+
+	for name, manager in moves.items():
+		employee = frappe.get_doc("Employee", name)
+		employee.reports_to = manager
+		employee.flags.ignore_validate = True
+		employee.flags.ignore_mandatory = True
+		employee.flags.ignore_links = True
+		with approved_change():
+			employee.save(ignore_permissions=True)
+
+
+def hr_of_company(company: str, *roles: str) -> list[str]:
+	"""The users with the roles (the HR Managers) who look after the company: HR limited to
+	other companies by User Permissions hears nothing of it."""
+	return [users[0] for users, _rows in _by_scope([{"company": company}], roles or ("HR Manager",), each=True)]
+
+
+def rows_for_hr(rows: list, *roles: str) -> list[tuple[list[str], list]]:
+	"""(users, rows) for a digest: HR limited to some companies gets the rows of those only."""
+	return _by_scope(rows, roles)
+
+
+def _by_scope(rows, roles, each=False):
+	from indian_hrms_compliance.api import _hr_company_scope
+
+	groups = {}
+	for user in get_users_with_roles(*roles):
+		scope = _hr_company_scope(user)
+		key = user if each else scope and tuple(sorted(scope))
+		groups.setdefault(key, (scope, []))[1].append(user)
+	found = []
+	for scope, users in groups.values():
+		seen = rows if scope is None else [row for row in rows if row.get("company") in scope]
+		if seen:
+			found.append((users, seen))
+	return found

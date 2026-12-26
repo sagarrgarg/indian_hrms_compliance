@@ -240,8 +240,9 @@ watch(
 
 watch(
 	() => expenseTax.value.rate,
-	(newVal, oldVal) => {
-		if (editingIdx.value && newVal && !oldVal) return
+	(newVal) => {
+		// without a rate the amount is typed
+		if (!parseFloat(newVal)) return
 
 		expenseTax.value.tax_amount =
 			parseFloat(props.expenseClaim.total_sanctioned_amount) *

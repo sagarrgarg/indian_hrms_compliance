@@ -3,7 +3,7 @@
 
 """Employees on Probation — HR tracker.
 
-Lists every Active employee whose confirmation_status is 'Probation' (the state
+Lists every Active employee whose confirmation_status is 'Probation', or 'Extended' by a Probation Review (the state
 Create Employee on the onboarding application and the probation-schedule hook set), and works out
 how far through probation each one is. The probation window runs from
 date_of_joining to scheduled_confirmation_date (the app's probation-end field),
@@ -57,7 +57,7 @@ def _get_columns():
 
 
 def _get_data(filters):
-	conditions = {"status": "Active", "confirmation_status": "Probation"}
+	conditions = {"status": "Active", "confirmation_status": ("in", ("Probation", "Extended"))}
 	for f in ("company", "department"):
 		if filters.get(f):
 			conditions[f] = filters[f]

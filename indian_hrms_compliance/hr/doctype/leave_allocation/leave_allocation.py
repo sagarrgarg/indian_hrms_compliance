@@ -364,7 +364,9 @@ class LeaveAllocation(Document):
 			create_additional_leave_ledger_entry(self, new_leaves, date)
 
 			text = _("{0} leaves were manually allocated by {1} on {2}").format(
-				frappe.bold(new_leaves), frappe.session.user, frappe.bold(formatdate(date))
+				frappe.bold(new_leaves),
+				frappe.utils.get_fullname(frappe.session.user),
+				frappe.bold(formatdate(date)),
 			)
 			self.add_comment(comment_type="Info", text=text)
 			frappe.msgprint(

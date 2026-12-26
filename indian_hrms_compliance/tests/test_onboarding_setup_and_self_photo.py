@@ -205,8 +205,11 @@ class TestOnboardingSetupAndSelfPhoto(HRMSTestSuite):
 
 	def test_an_aadhaar_already_used_by_an_employee_is_refused(self):
 		frappe.db.set_value("Employee", self.manager, "aadhaar_number", AADHAAR)
-		with self.assertRaisesRegex(frappe.ValidationError, "already used by Employee"):
+		# the candidate is not told whose number it is, HR is
+		with self.assertRaisesRegex(frappe.ValidationError, "ask HR about your form"):
 			self.application()
+		with self.assertRaisesRegex(frappe.ValidationError, "already used by Employee"):
+			self.application(status="Draft")
 
 	def test_converted_is_set_only_by_create_employee(self):
 		app = self.application()

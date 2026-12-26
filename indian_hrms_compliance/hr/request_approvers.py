@@ -15,7 +15,7 @@ import frappe
 from frappe import _
 from frappe.utils import get_fullname
 
-from indian_hrms_compliance.hr import approvers
+from indian_hrms_compliance.hr import approvers, people
 
 # document: its approver field, the field on the Employee, the table on the Department
 KINDS = {
@@ -32,7 +32,8 @@ HR_ROLES = {"HR Manager", "HR User"}
 
 
 def choices(doctype: str, employee: str) -> list:
-	"""[{name, full_name}] of the users who may approve it, the usual one first."""
+	"""[{name, full_name, designation, employee}] of the users who may approve it, the usual one
+	first. The name is the login: a screen shows the other three."""
 	from indian_hrms_compliance.overrides.employee_master import resolve_employee_approver
 
 	_approver, own_field, table = KINDS[doctype]
@@ -78,7 +79,17 @@ def _usable(users, doctype, person) -> list:
 			"User", filters={"name": ("in", users or [""]), "enabled": 1}, fields=["name", "full_name"], as_list=True
 		)
 	)
-	return [frappe._dict(name=u, full_name=names[u]) for u in users if u in names]
+	records = people.records(names)
+	return [
+		frappe._dict(
+			name=u,
+			full_name=names[u],
+			designation=records[u].designation if u in records else None,
+			employee=records[u].name if u in records else None,
+		)
+		for u in users
+		if u in names
+	]
 
 
 def self_approval_barred(doctype) -> bool:
@@ -122,6 +133,17 @@ def is_about(doc, user=None) -> bool:
 		people
 		and frappe.db.exists("Employee", {"name": ("in", people), "user_id": user or frappe.session.user})
 	)
+
+
+def forbid_own_record(doc, method=None):
+	"""validate and on_trash of what HR writes about somebody, a disciplinary action or a letter:
+	nobody in HR writes, changes or deletes their own."""
+	if not doc.flags.ignore_permissions and is_about(doc):
+		frappe.throw(
+			_("This {0} is about yourself, so someone else in HR looks after it.").format(_(doc.doctype)),
+			frappe.PermissionError,
+			title=_("Not Permitted"),
+		)
 
 
 def forbid_own_decision(doc, method=None):

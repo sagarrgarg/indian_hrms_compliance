@@ -56,7 +56,7 @@ export default function useWorkflow(doctype) {
 		const state_fieldname = workflowDoc.data?.workflow_state_field
 		if (!state_fieldname) return false
 
-		const state = doc[state_fieldname] || getDefaultState(doc.docstatus)
+		const state = doc[state_fieldname] || getDefaultState(doc.docstatus)?.state
 
 		const roles = getDocumentStateRoles(state)
 		return !roles.some((role) => userResource.data.roles.includes(role))

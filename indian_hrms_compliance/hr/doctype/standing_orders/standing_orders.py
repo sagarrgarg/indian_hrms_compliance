@@ -19,6 +19,11 @@ class StandingOrders(Document):
 		if self.status == "Active":
 			self._supersede_older_versions()
 
+	def on_update_after_submit(self):
+		"""Supersede, on orders that are in force: no field but the state changes by itself."""
+		if self.get("workflow_state") == "Superseded" and self.status != "Superseded":
+			self.db_set({"status": "Superseded", "effective_to": self.effective_to or today()})
+
 	def _validate_version(self):
 		if not self.version:
 			return
@@ -73,10 +78,11 @@ class StandingOrders(Document):
 			},
 			pluck="name",
 		)
+		ended = {"status": "Superseded", "superseded_by": self.name, "effective_to": today()}
+		if self.meta.has_field("workflow_state"):
+			ended["workflow_state"] = "Superseded"
 		for n in older:
-			frappe.db.set_value("Standing Orders", n, "status", "Superseded")
-			frappe.db.set_value("Standing Orders", n, "superseded_by", self.name)
-			frappe.db.set_value("Standing Orders", n, "effective_to", today())
+			frappe.db.set_value("Standing Orders", n, dict(ended))
 		if older and not self.supersedes:
 			# pick most-recent previous as the "supersedes" reference
 			most_recent = older[0]

@@ -26,6 +26,8 @@ export const getLeaveStatus = (leave) => {
 	return leave.status
 }
 
+let leavesShown = false
+
 export const myLeaves = createResource({
 	url: "indian_hrms_compliance.api.get_leave_applications",
 	params: {
@@ -38,7 +40,9 @@ export const myLeaves = createResource({
 		return transformLeaveData(data)
 	},
 	onSuccess() {
-		leaveBalance.reload()
+		// the leaves have changed: so has the balance, where it is on the screen
+		if (leavesShown && leaveBalance.fetched) leaveBalance.reload()
+		leavesShown = true
 	},
 })
 
@@ -57,9 +61,9 @@ export const teamLeaves = createResource({
 	},
 })
 
+// loaded by the card that shows it, not on every page
 export const leaveBalance = createResource({
 	url: "indian_hrms_compliance.api.get_leave_balance_map",
-	auto: true,
 	cache: "indian_hrms_compliance:leave_balance",
 	transform: (data) => {
 		// Calculate balance percentage for each leave type

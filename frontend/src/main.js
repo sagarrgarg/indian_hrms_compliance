@@ -11,7 +11,8 @@ import {
 	resourcesPlugin,
 	FormControl,
 } from "frappe-ui"
-import { translationsPlugin } from "./plugins/translationsPlugin.js"
+import { __ as translate, translationsPlugin } from "./plugins/translationsPlugin.js"
+import { showError } from "@/utils/toasts"
 import EmptyState from "@/components/EmptyState.vue"
 
 import { IonicVue } from "@ionic/vue"
@@ -21,6 +22,7 @@ import { userResource } from "@/data/user"
 import { employeeResource } from "@/data/employee"
 
 import dayjs from "@/utils/dayjs"
+import { request } from "@/utils/request"
 import getIonicConfig from "@/utils/ionicConfig"
 
 import FrappePushNotification from "../public/frappe-push-notification"
@@ -36,7 +38,7 @@ import "./main.css"
 const app = createApp(App)
 const socket = initSocket()
 
-setConfig("resourceFetcher", frappeRequest)
+setConfig("resourceFetcher", request)
 app.use(resourcesPlugin)
 app.use(translationsPlugin)
 
@@ -118,14 +120,32 @@ router.isReady().then(async () => {
 	app.mount("#app")
 })
 
+/** The employee of the session; what the phone keeps when the server cannot be reached. */
+async function currentEmployee() {
+	try {
+		// a request that failed is made again by the next page
+		await (employeeResource.error ? employeeResource.reload() : employeeResource.promise)
+	} catch (error) {
+		if (!employeeResource.data && !isLoggedOutError(error)) throw error
+	}
+	return employeeResource.data
+}
+
 const isLoggedOutError = (error) =>
 	["AuthenticationError", "SessionExpired", "PermissionError", "CSRFTokenError"].includes(error?.exc_type)
+
+// whether the session still stands is asked once a minute, not before every page
+const SESSION_CHECK = 60 * 1000
+let checkedOn = 0
 
 router.beforeEach(async (to, _, next) => {
 	let isLoggedIn = session.isLoggedIn
 
 	try {
-		if (isLoggedIn) await userResource.reload()
+		if (isLoggedIn && Date.now() - checkedOn > SESSION_CHECK) {
+			await userResource.reload()
+			checkedOn = Date.now()
+		}
 	} catch (error) {
 		// Only the server ends a session. Without a network the person stays logged in and
 		// sees what the phone keeps.
@@ -142,13 +162,16 @@ router.beforeEach(async (to, _, next) => {
 	}
 
 	if (isLoggedIn && to.name !== "InvalidEmployee") {
-		await employeeResource.promise
+		let employee
+		try {
+			employee = await currentEmployee()
+		} catch (error) {
+			showError(translate("The server cannot be reached. Try again."))
+			return next(false)
+		}
 		// user should be an employee to access the app
 		// since all views are employee specific
-		if (
-			!employeeResource?.data ||
-			employeeResource?.data?.user_id !== userResource.data.name
-		) {
+		if (!employee || employee.user_id !== userResource.data?.name) {
 			next({ name: "InvalidEmployee" })
 		} else if (["Login", "ForgotPassword"].includes(to.name)) {
 			next({ name: "Home" })

@@ -4,7 +4,6 @@
 
 import frappe
 from frappe import _, bold
-from frappe.model.document import Document
 from frappe.utils import flt, format_date, get_link_to_form, getdate
 
 from erpnext.accounts.general_ledger import make_gl_entries
@@ -150,8 +149,27 @@ class LeaveEncashment(AccountsController):
 			+ get_leaves_for_period(
 				self.employee, self.leave_type, allocation.from_date, self.encashment_date
 			)
+			+ self.get_leaves_adjusted(allocation)
 		)
 		self.leave_allocation = allocation.name
+
+	def get_leaves_adjusted(self, allocation) -> float:
+		"""What a Leave Adjustment added to the allocation or took away (negative)."""
+		return sum(
+			flt(leaves)
+			for leaves in frappe.get_all(
+				"Leave Ledger Entry",
+				filters={
+					"employee": self.employee,
+					"leave_type": self.leave_type,
+					"transaction_type": "Leave Adjustment",
+					"docstatus": 1,
+					"from_date": (">=", allocation.from_date),
+					"to_date": ("<=", allocation.to_date),
+				},
+				pluck="leaves",
+			)
+		)
 
 	def create_additional_salary(self):
 		additional_salary = frappe.new_doc("Additional Salary")
@@ -323,17 +341,27 @@ class LeaveEncashment(AccountsController):
 
 
 def create_leave_encashment(leave_allocation):
-	"""Creates leave encashment for the given allocations"""
+	"""Creates leave encashment for the given allocations. One that fails is logged: the others
+	are made all the same."""
+	from indian_hrms_compliance.hr.utils import get_leave_period
+
 	for allocation in leave_allocation:
 		if not get_assigned_salary_structure(allocation.employee, allocation.to_date):
 			continue
-		leave_encashment = frappe.get_doc(
-			dict(
-				doctype="Leave Encashment",
-				leave_period=allocation.leave_period,
-				employee=allocation.employee,
-				leave_type=allocation.leave_type,
-				encashment_date=allocation.to_date,
-			)
-		)
-		leave_encashment.insert(ignore_permissions=True)
+		# an allocation counted from the joining date names no Leave Period
+		periods = [] if allocation.leave_period else get_leave_period(allocation.to_date, allocation.to_date)
+		savepoint = "leave_encashment"
+		try:
+			frappe.db.savepoint(savepoint)
+			frappe.get_doc(
+				dict(
+					doctype="Leave Encashment",
+					leave_period=allocation.leave_period or (periods[0].name if periods else None),
+					employee=allocation.employee,
+					leave_type=allocation.leave_type,
+					encashment_date=allocation.to_date,
+				)
+			).insert(ignore_permissions=True)
+		except Exception:
+			frappe.db.rollback(save_point=savepoint)
+			frappe.log_error(title=f"Automatic leave encashment failed for {allocation.employee}")

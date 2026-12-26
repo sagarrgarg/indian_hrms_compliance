@@ -124,7 +124,7 @@ def _build_coverage(ctx):
 		"HRMS Task",
 		filters=task_filters,
 		fields=[
-			"name", "task_name", "kra", "company", "applicable_to_all_active",
+			"name", "task_name", "kra", "company", "done_by", "assign_to_head", "applicable_to_all_active",
 			"assigned_to_department", "assigned_to_designation", "assigned_to_branch",
 			"assigned_to_grade", "assigned_to_employment_type", "assigned_to_employee_group",
 		],
@@ -138,8 +138,9 @@ def _build_coverage(ctx):
 	]
 
 	unassigned = []
+	known = {}  # one look at the holders of a KRA and at the people of a company, not one a task
 	for t in tasks:
-		if not resolve_assigned_employees(frappe._dict(t)):
+		if not resolve_assigned_employees(t, known=known):
 			unassigned.append({"name": t.name, "task_name": t.task_name, "kra": t.kra or ""})
 
 	return {
@@ -201,10 +202,7 @@ def _build_kpis(ctx):
 	)
 	present_today = _count("Attendance", _co(ctx, {"attendance_date": today, "status": "Present", "docstatus": 1}))
 
-	try:
-		pending_approvals = len(frappe.call("indian_hrms_compliance.api.get_pending_approvals"))
-	except Exception:
-		pending_approvals = 0
+	pending_approvals = _approvals_waiting(ctx)
 
 	joiners = _count("Employee", _emp_co(ctx, {"date_of_joining": ("between", [ctx["start"], ctx["end"]])}))
 
@@ -252,13 +250,18 @@ def _build_compliance(ctx):
 
 
 # ------------------------------------------------------------------------- Actions
+def _approvals_waiting(ctx) -> int:
+	"""How many requests wait for this user; two parts of the page show it."""
+	if "approvals" not in ctx:
+		from indian_hrms_compliance.api import get_pending_approvals
+
+		ctx["approvals"] = sum(1 for item in get_pending_approvals() if not item.get("failed"))
+	return ctx["approvals"]
+
+
 def _build_actions(ctx):
 	today = ctx["today"]
-	try:
-		approvals = len(frappe.call("indian_hrms_compliance.api.get_pending_approvals"))
-	except Exception:
-		approvals = 0
-
+	approvals = _approvals_waiting(ctx)
 	ack_filter = {"status": "Pending"}
 	if ctx["emps"]:
 		ack_filter["employee"] = ("in", ctx["emps"])

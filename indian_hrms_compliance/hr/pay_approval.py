@@ -131,7 +131,9 @@ def why_not(doc, user=None) -> str | None:
 	if user == doc.get("sent_by"):
 		return _("You sent this for approval, so someone else approves it.")
 	if doc.get("approver"):
-		return None if user == doc.approver else _("Only {0} can decide this.").format(doc.approver)
+		return None if user == doc.approver else _("Only {0} can decide this.").format(
+			frappe.utils.get_fullname(doc.approver)
+		)
 	if not approvers.holds(approvers.PAY, user):
 		return _("Only somebody with the role {0} can decide this.").format(approvers.named(approvers.PAY))
 	return None

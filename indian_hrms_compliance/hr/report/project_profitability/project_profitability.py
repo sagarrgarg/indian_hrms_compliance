@@ -1,15 +1,30 @@
 # Copyright (c) 2013, Frappe Technologies Pvt. Ltd. and contributors
 # For license information, please see license.txt
 
+from functools import partial
+
 import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
+from indian_hrms_compliance.hr.employee_access import as_employee_only, own_team_only, within_companies
 
+
+# what tells somebody's pay, by itself or worked back from the others
+PAY = ("base_gross_pay", "fractional_cost", "profit")
+
+
+@within_companies
+@partial(own_team_only, doctype="Timesheet")
 def execute(filters=None):
 	data = get_data(filters)
 	columns = get_columns()
 	charts = get_chart_data(data)
+	if as_employee_only("Salary Slip", frappe.session.user):
+		columns = [column for column in columns if column["fieldname"] not in PAY]
+		for row in data:
+			for field in PAY:
+				row.pop(field, None)
 	return columns, data, None, charts
 
 

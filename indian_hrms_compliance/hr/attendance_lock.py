@@ -81,6 +81,12 @@ def guard_attendance_request(doc, method=None):
 
 
 def guard_leave_application(doc, method=None):
-	# a rejected application changes no day; an approved one turns days into leave
-	if doc.status == "Approved":
+	# a rejected application changes no day; an approved one turns days into leave. On cancelling,
+	# the document says Cancelled already (LeaveApplication.before_cancel runs first)
+	status = (
+		frappe.db.get_value("Leave Application", doc.name, "status")
+		if method == "before_cancel"
+		else doc.status
+	)
+	if status == "Approved":
 		check_not_paid(doc.employee, doc.from_date, doc.to_date, _("leave"))

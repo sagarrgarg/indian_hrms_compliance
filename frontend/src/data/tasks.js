@@ -1,14 +1,10 @@
 import { createResource } from "frappe-ui"
 
-export const myTaskSummary = createResource({
-	url: "indian_hrms_compliance.api.get_my_task_summary",
-	auto: true,
-	cache: "indian_hrms_compliance:my_task_summary",
-})
+// Loaded by the pages that show them, not all at once by the first page of the app.
 
+// the open ones and those of the last months, for Home
 export const myTasks = createResource({
 	url: "indian_hrms_compliance.api.get_my_task_instances",
-	auto: true,
 	cache: "indian_hrms_compliance:my_tasks",
 })
 
@@ -16,14 +12,12 @@ export const myTasks = createResource({
 // score of the month, and the notes a manager still has to write.
 export const myWork = createResource({
 	url: "indian_hrms_compliance.api.my_work.get_my_work",
-	auto: true,
 	cache: "indian_hrms_compliance:my_work",
 })
 
 // Its jobs, in 5 buckets: { summary, today, adhoc, upcoming, overdue, completed_week }.
 export const myTasksDashboard = createResource({
 	url: "indian_hrms_compliance.api.get_my_tasks_dashboard",
-	auto: true,
 	cache: "indian_hrms_compliance:my_tasks_dashboard",
 })
 
@@ -37,7 +31,6 @@ export const reopenTask = createResource({
 
 export const myTeam = createResource({
 	url: "indian_hrms_compliance.api.get_my_team",
-	auto: true,
 	cache: "indian_hrms_compliance:my_team",
 })
 

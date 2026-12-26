@@ -48,6 +48,7 @@ from frappe.utils import (
 	now,
 	today,
 )
+from indian_hrms_compliance.utils.jobs import on_its_own
 from indian_hrms_compliance.utils.settings import hr_alerts_role
 from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
@@ -398,71 +399,91 @@ def _detect_existing_filing_for(return_type, company, state, period_start, perio
 	return (None, None)
 
 
-def _filing_status_for_underlying(dt, name):
-	"""Map underlying doctype's filing status to Compliance Filing status."""
-	if not (dt and name):
-		return "Pending"
-	# Most Phase 6B doctypes have a 'filing_status' field with Draft /
-	# Generated / Filed / Cancelled.
-	meta = frappe.get_meta(dt)
-	if meta.get_field("filing_status"):
-		val = frappe.db.get_value(dt, name, "filing_status")
-		if val == "Filed":
-			return "Filed"
-		if val in ("Draft", "Generated"):
-			return "In Progress"
-		if val == "Cancelled":
-			return "Pending"
+def _status_in_calendar(dt, doc):
+	"""The calendar's word for the status a return, a challan or a report has itself."""
 	if dt == "TDS Challan":
-		return "Filed" if frappe.db.get_value(dt, name, "status") == "Deposited" else "In Progress"
-	# Form 16 uses docstatus.
-	if dt == "Form 16":
-		docstatus = frappe.db.get_value(dt, name, "docstatus")
-		if docstatus == 1:
-			return "Filed"
-		return "In Progress"
+		return "Filed" if doc.get("status") == "Deposited" else "In Progress"
 	# The POSH report is never submitted: its own status says when it has reached
 	# the District Officer.
 	if dt == "POSH Annual Report":
-		status = frappe.db.get_value(dt, name, "status")
-		return "Filed" if status == "Filed with District Officer" else "In Progress"
-	return "In Progress"
+		return "Filed" if doc.get("status") == "Filed with District Officer" else "In Progress"
+	if dt == "Form 16":
+		return "Filed" if doc.get("issue_status") == "Issued" else "In Progress"
+	return {"Filed": "Filed", "Cancelled": "Pending"}.get(doc.get("filing_status"), "In Progress")
 
 
-def _filed_on_for_underlying(dt, name):
-	if not (dt and name):
-		return None
-	meta = frappe.get_meta(dt)
-	if meta.get_field("filed_on"):
-		return frappe.db.get_value(dt, name, "filed_on")
-	if dt == "TDS Challan":
-		return frappe.db.get_value(dt, name, "challan_date")
-	if dt == "POSH Annual Report":
-		return frappe.db.get_value(dt, name, "filed_with_district_officer_on")
-	# Form 16 — use modified date.
-	return None
+def _state_of(dt, name):
+	"""(status in the calendar, day it was filed) of the document a row is done by."""
+	if dt == "Form 16":
+		return _state_of_form_16s(*frappe.db.get_value(dt, name, ["company", "fiscal_year"]))
+	status, filed_on = {
+		"TDS Challan": ("status", "challan_date"),
+		"POSH Annual Report": ("status", "filed_with_district_officer_on"),
+	}.get(dt, ("filing_status", "filed_on"))
+	doc = frappe.db.get_value(dt, name, [status, filed_on], as_dict=True) or {}
+	return _status_in_calendar(dt, doc), doc.get(filed_on)
+
+
+def _state_of_form_16s(company, fiscal_year):
+	"""One row stands for the Form 16 of everybody. It is done when each person tax was
+	deducted from in the year has theirs, all of them issued: on the day the last one was."""
+	from indian_hrms_compliance.overrides.statutory_dues import tax_components
+
+	forms = frappe.get_all(
+		"Form 16",
+		filters={"company": company, "fiscal_year": fiscal_year},
+		fields=["employee", "issue_status", "issued_on"],
+	)
+	if not forms or any(_status_in_calendar("Form 16", form) != "Filed" for form in forms):
+		return "In Progress", None
+	year = frappe.db.get_value("Fiscal Year", fiscal_year, ["year_start_date", "year_end_date"])
+	slip, row = frappe.qb.DocType("Salary Slip"), frappe.qb.DocType("Salary Detail")
+	taxed = (
+		frappe.qb.from_(slip)
+		.join(row)
+		.on((row.parent == slip.name) & (row.parenttype == "Salary Slip"))
+		.select(slip.employee)
+		.distinct()
+		.where(
+			(slip.company == company)
+			& (slip.docstatus == 1)
+			& (slip.start_date[year[0] : year[1]])
+			& (row.amount > 0)
+			& row.salary_component.isin(list(tax_components(company)) or [""])
+		)
+	).run(pluck=True)
+	if set(taxed) - {form.employee for form in forms}:
+		return "In Progress", None
+	return "Filed", max((getdate(form.issued_on) for form in forms if form.issued_on), default=None)
 
 
 @frappe.whitelist()
 def populate_compliance_filings_for_period(company, from_date, to_date, due_on_or_after=None, kinds=None):
+	"""HR's button for ``fill_calendar``, in the companies they look after."""
+	from indian_hrms_compliance.api.governance import _assert_company_in_scope
+
+	frappe.has_permission("Compliance Filing", "create", throw=True)
+	_assert_company_in_scope(company)
+	return fill_calendar(company, from_date, to_date, due_on_or_after, kinds)
+
+
+def fill_calendar(company, from_date, to_date, due_on_or_after=None, kinds=None):
 	"""Generate Compliance Filing rows for every Compliance Return Definition
 	belonging to `company` that's active in [from_date, to_date].
 
 	Idempotent: skips periods that already have a row. Returns counts.
 	``due_on_or_after`` leaves out periods that fell due before that date; ``kinds`` takes
 	these Compliance Types only. Who looks after a row is worked out by compliance_owner."""
-	frappe.has_permission("Compliance Filing", "create", throw=True)
 	from_d = getdate(from_date)
 	to_d = getdate(to_date)
 	if to_d < from_d:
 		frappe.throw(_("to_date must be >= from_date."))
 
 	created = []
-	updated = []
 	skipped_existing = 0
 
 	# Build list of FY starts that overlap [from_d, to_d]; usually 1 or 2.
-	fy_starts = set()
+	fy_starts = {_get_fy_start_for(to_d)}
 	cursor = from_d
 	while cursor <= to_d:
 		fy_starts.add(_get_fy_start_for(cursor))
@@ -495,22 +516,9 @@ def populate_compliance_filings_for_period(company, from_date, to_date, due_on_o
 		ef = getdate(d.effective_from) if d.effective_from else None
 		et = getdate(d.effective_to) if d.effective_to else None
 
-		# Wrap dict as a simple namespace for _spec_for_definition.
-		def _attr(k):
-			return d.get(k)
-
-		class _Def:
-			pass
-
-		ddef = _Def()
-		ddef.frequency = d.frequency
-		ddef.return_type = d.return_type
-		ddef.due_offset_days = d.due_offset_days
-		ddef.due_offset_from = d.due_offset_from
-		ddef.use_cadence_schedule = d.get("use_cadence_schedule")
 		# Child rows aren't returned by get_all — fetch the explicit schedule
 		# (if any) so _spec_for_definition can resolve exact dates.
-		ddef.cadence_schedule = (
+		d.cadence_schedule = (
 			frappe.get_all(
 				"Cadence Schedule",
 				filters={"parent": d.name, "parenttype": "Compliance Return Definition"},
@@ -532,7 +540,7 @@ def populate_compliance_filings_for_period(company, from_date, to_date, due_on_o
 		)
 
 		for fy_start in sorted(fy_starts):
-			for label, ps, pe, due in _spec_for_definition(ddef, fy_start):
+			for label, ps, pe, due in _spec_for_definition(d, fy_start):
 				# Clip to (from_d, to_d) window: include if period overlaps.
 				if pe < from_d or ps > to_d:
 					continue
@@ -557,32 +565,24 @@ def populate_compliance_filings_for_period(company, from_date, to_date, due_on_o
 
 				# Create.
 				dt, dname = _detect_existing_filing_for(d.return_type, d.company, d.state, ps, pe)
-				doc_dict = {
-					"doctype": "Compliance Filing",
-					"company": d.company,
-					"return_type": d.return_type,
-					"state": d.state or None,
-					"period_label": label,
-					"period_start": ps,
-					"period_end": pe,
-					"due_date": due,
-					"filing_status": _filing_status_for_underlying(dt, dname) if dt else "Pending",
-					"linked_filing_doctype": dt,
-					"linked_filing_name": dname,
-					"filed_on": _filed_on_for_underlying(dt, dname),
-				}
 				try:
-					cf = frappe.get_doc(doc_dict).insert(ignore_permissions=True)
+					cf = frappe.get_doc(
+						{
+							"doctype": "Compliance Filing",
+							"company": d.company,
+							"return_type": d.return_type,
+							"state": d.state or None,
+							"period_label": label,
+							"period_start": ps,
+							"period_end": pe,
+							"due_date": due,
+							"filing_status": "Pending",
+						}
+					).insert(ignore_permissions=True)
 					created.append(cf.name)
-					# If linked and Filed and past due, compute penalty.
-					if dt and cf.filing_status == "Filed" and cf.filed_on and cf.due_date:
-						if getdate(cf.filed_on) > getdate(cf.due_date):
-							cf.filing_status = "Late Filed"
-							cf.days_late = (getdate(cf.filed_on) - getdate(cf.due_date)).days
-							amount, basis = _compute_penalty(cf, definition=d)
-							cf.penalty_amount = amount
-							cf.penalty_basis = basis
-							cf.save(ignore_permissions=True)
+					if dt:
+						_follow(cf, dt, dname)
+						cf.save(ignore_permissions=True)
 				except frappe.DuplicateEntryError:
 					skipped_existing += 1
 				except Exception:
@@ -593,38 +593,25 @@ def populate_compliance_filings_for_period(company, from_date, to_date, due_on_o
 
 	return {
 		"created_count": len(created),
-		"updated_count": len(updated),
 		"skipped_existing": skipped_existing,
 		"created": created[:50],
 	}
 
 
 def _maybe_relink(compliance_filing_name, definition, period_start, period_end):
-	"""If a Compliance Filing exists but has no linked filing, try to
-	back-link if we now detect an underlying doc."""
-	cf = frappe.db.get_value(
-		"Compliance Filing",
-		compliance_filing_name,
-		["linked_filing_doctype", "linked_filing_name", "filing_status"],
-		as_dict=True,
+	"""An open row nothing is linked to: link the return made for it meanwhile."""
+	row = frappe.db.get_value(
+		"Compliance Filing", compliance_filing_name, ["linked_filing_name", "filing_status"], as_dict=True
 	)
-	if cf and cf.linked_filing_doctype and cf.linked_filing_name:
+	if not row or row.linked_filing_name or row.filing_status not in OPEN_STATUSES:
 		return
 	dt, dname = _detect_existing_filing_for(
 		definition.return_type, definition.company, definition.state, period_start, period_end
 	)
 	if dt and dname:
-		frappe.db.set_value(
-			"Compliance Filing",
-			compliance_filing_name,
-			{
-				"linked_filing_doctype": dt,
-				"linked_filing_name": dname,
-				"filing_status": _filing_status_for_underlying(dt, dname),
-				"filed_on": _filed_on_for_underlying(dt, dname),
-			},
-			update_modified=False,
-		)
+		cf = frappe.get_doc("Compliance Filing", compliance_filing_name)
+		_follow(cf, dt, dname)
+		cf.save(ignore_permissions=True)
 
 
 @frappe.whitelist()
@@ -764,47 +751,14 @@ def auto_link_filing_on_save(doc, method=None):
 	if not cf_name:
 		return
 
+	before = doc.get_doc_before_save()
+	reopened = bool(
+		before
+		and _status_in_calendar(doc.doctype, before) == "Filed"
+		and _status_in_calendar(doc.doctype, doc) != "Filed"
+	)
 	cf = frappe.get_doc("Compliance Filing", cf_name)
-	cf.linked_filing_doctype = doc.doctype
-	cf.linked_filing_name = doc.name
-
-	new_status = _filing_status_for_underlying(doc.doctype, doc.name)
-	if doc.doctype == "TDS Challan" and cf.filing_status in FILED_STATUSES and new_status != "Filed":
-		# a further challan being prepared does not reopen a month already deposited
-		new_status = "Filed"
-	amt_field = FILING_AMOUNT_FIELD.get(doc.doctype)
-	if cf.filing_status == "Not Applicable" and amt_field and flt(doc.get(amt_field)):
-		# closed because payroll showed nothing to pay, yet here is a payment for it
-		cf.filing_status = "Pending"
-	# Don't clobber Waived / Not Applicable.
-	if cf.filing_status not in ("Waived", "Not Applicable"):
-		filed_on = _filed_on_for_underlying(doc.doctype, doc.name)
-		if filed_on:
-			cf.filed_on = filed_on
-		# Capture amount_filed FIRST so penalty calc has the correct base.
-		if amt_field:
-			amt = doc.get(amt_field)
-			if doc.doctype == "TDS Challan" and not cf.get("supplementary"):
-				# a month can be deposited in more than one challan
-				amt = _tds_deposited(cf)
-			if amt:
-				cf.amount_filed = amt
-		if new_status == "Filed":
-			# Check if late.
-			if cf.filed_on and cf.due_date and getdate(cf.filed_on) > getdate(cf.due_date):
-				cf.filing_status = "Late Filed"
-				cf.days_late = (getdate(cf.filed_on) - getdate(cf.due_date)).days
-				amount, basis = _compute_penalty(cf)
-				cf.penalty_amount = amount
-				cf.penalty_basis = basis
-			else:
-				cf.filing_status = "Filed"
-				cf.days_late = 0
-				cf.penalty_amount = 0
-				cf.penalty_basis = ""
-		else:
-			cf.filing_status = new_status
-
+	_follow(cf, doc.doctype, doc.name, reopened)
 	try:
 		cf.save(ignore_permissions=True)
 	except Exception:
@@ -812,6 +766,53 @@ def auto_link_filing_on_save(doc, method=None):
 			title=f"auto_link_filing_on_save failed for {doc.doctype}/{doc.name}",
 			message=frappe.get_traceback(),
 		)
+
+
+def _follow(cf, doctype, name, reopened=False):
+	"""Bring a calendar row in line with the document it is done by: its status, the day, the
+	amount, and what being late costs. A row that is filed stays so while another return of the
+	period is prepared, unless a document it was filed by was ``reopened``: the linked one, or
+	any Form 16, as the row is that of all."""
+	status, filed_on = _state_of(doctype, name)
+	filed_before = cf.filing_status in FILED_STATUSES
+	filed_by_it = doctype == "Form 16" or cf.linked_filing_name == name
+	if filed_before and status != "Filed" and not (reopened and filed_by_it):
+		if not cf.linked_filing_name:
+			cf.update({"linked_filing_doctype": doctype, "linked_filing_name": name})
+		elif reopened and doctype == "TDS Challan" and not cf.get("supplementary"):
+			# one of the challans of the month is not deposited after all
+			cf.amount_filed = _tds_deposited(cf)
+		return
+	cf.update({"linked_filing_doctype": doctype, "linked_filing_name": name})
+
+	field = FILING_AMOUNT_FIELD.get(doctype)
+	amount = flt(frappe.db.get_value(doctype, name, field)) if field else 0
+	if cf.filing_status == "Not Applicable" and amount:
+		# closed because payroll showed nothing to pay, yet here is a payment for it
+		cf.filing_status = "Pending"
+	# Don't clobber Waived / Not Applicable.
+	if cf.filing_status in ("Waived", "Not Applicable"):
+		return
+	if doctype == "TDS Challan" and not cf.get("supplementary"):
+		# a month can be deposited in more than one challan
+		amount = _tds_deposited(cf)
+	if amount:
+		cf.amount_filed = amount  # first: what being late costs is worked out on it
+
+	on_time = {"days_late": 0, "penalty_amount": 0, "penalty_basis": ""}
+	if status != "Filed":
+		cf.filing_status = status
+		if filed_before:
+			cf.update({"filed_on": None, **on_time})
+		return
+	if filed_on:
+		cf.filed_on = filed_on
+	if cf.filed_on and cf.due_date and getdate(cf.filed_on) > getdate(cf.due_date):
+		cf.filing_status = "Late Filed"
+		cf.days_late = (getdate(cf.filed_on) - getdate(cf.due_date)).days
+		cf.penalty_amount, cf.penalty_basis = _compute_penalty(cf)
+	else:
+		cf.update({"filing_status": "Filed", **on_time})
 
 
 def _calendar_row_for(doc, filters):
@@ -1285,7 +1286,7 @@ def start_returns(company, kinds):
 	td = getdate(today())
 	kinds = [kind for kind in kinds if _definitions_of(company, kind) or _define_as_usual(company, kind)]
 	if kinds:
-		populate_compliance_filings_for_period(
+		fill_calendar(
 			company, _get_fy_start_for(add_months(td, -12)), td, due_on_or_after=td, kinds=kinds
 		)
 
@@ -1343,7 +1344,7 @@ def ensure_compliance_calendar():
 				seed_compliance_return_definitions(company_name=company)
 				_seed_missing_definitions(company, td)
 			# a year back: an annual return can fall due that long after its period
-			populate_compliance_filings_for_period(
+			fill_calendar(
 				company,
 				_get_fy_start_for(add_months(td, -12)),
 				td,
@@ -1379,7 +1380,7 @@ def _seed_missing_definitions(company, td):
 	"""Definitions added after a company was first seeded: the monthly TDS deposit,
 	and Professional Tax / Labour Welfare Fund for each state the company pays
 	people in (the state must levy it, per the Indian State master)."""
-	from indian_hrms_compliance.overrides.statutory_dues import employees_by_state
+	from indian_hrms_compliance.overrides.statutory_dues import slips_by_state
 
 	fy_anchor = _get_fy_start_for(td)
 
@@ -1403,7 +1404,7 @@ def _seed_missing_definitions(company, td):
 	if missing("TDS Deposit"):
 		add(next(d for d in SEED_DEFINITIONS if d["return_type"] == "TDS Deposit"))
 
-	for state in employees_by_state(company, add_months(td, -3), td):
+	for state in slips_by_state(company, add_months(td, -3), td):
 		if not state or not frappe.db.exists("Indian State", state):
 			continue
 		levies = frappe.db.get_value(
@@ -1649,7 +1650,7 @@ def send_compliance_calendar_reminders():
 		order_by="due_date asc",
 	)
 
-	digest_per_company = defaultdict(list)
+	for_digest = []
 	reminded = 0
 	for r in rows:
 		due = getdate(r.due_date)
@@ -1661,7 +1662,7 @@ def send_compliance_calendar_reminders():
 			reminder_type = "Upcoming"
 		renewal = r.linked_filing_doctype == COMPANY_DOCUMENT
 		if (due - td).days <= upcoming_days:
-			digest_per_company[r.company].append({**dict(r), "reminder_type": reminder_type})
+			for_digest.append({**dict(r), "reminder_type": reminder_type})
 
 		stage = _reminder_stage((due - td).days, upcoming_days, renewal)
 		if r.last_reminder_sent_on:
@@ -1671,32 +1672,30 @@ def send_compliance_calendar_reminders():
 			if last_stage >= stage:
 				continue
 
-		_notify_compliance_filing(r, reminder_type, email_unassigned=not digest)
-		reminded += 1
-
 		# Escalation: past due + escalation_days, not yet escalated. A document must not
 		# lapse at all: HR hears of it in the last week.
 		late_enough = -upcoming_days if renewal else max(escalation_days, 1)
-		if (td - due).days >= late_enough and not int(r.escalated or 0):
-			_escalate_compliance_filing(r)
+		with on_its_own(f"Reminder of {r.name}"):
+			_notify_compliance_filing(r, reminder_type, email_unassigned=not digest)
+			reminded += 1
+			if (td - due).days >= late_enough and not int(r.escalated or 0):
+				_escalate_compliance_filing(r)
+			frappe.db.set_value(
+				"Compliance Filing",
+				r.name,
+				"last_reminder_sent_on",
+				td,
+				update_modified=False,
+			)
 
-		frappe.db.set_value(
-			"Compliance Filing",
-			r.name,
-			"last_reminder_sent_on",
-			td,
-			update_modified=False,
-		)
-
-	if reminded and digest and digest_per_company:
-		_send_hr_compliance_digest(digest_per_company, td)
+	if reminded and digest and for_digest:
+		_send_hr_compliance_digest(for_digest, td)
 
 
-def _hr_role_users():
-	role = hr_alerts_role()
-	users = frappe.get_all("Has Role", filters={"role": role, "parenttype": "User"}, pluck="parent", distinct=True)
-	enabled = set(frappe.get_all("User", filters={"enabled": 1, "name": ("in", users or [""])}, pluck="name"))
-	return [u for u in users if u in enabled and u not in ("Administrator", "Guest")]
+def _hr_role_users(company):
+	from indian_hrms_compliance.hr.utils import hr_of_company
+
+	return hr_of_company(company, hr_alerts_role())
 
 
 def _money(value):
@@ -1763,7 +1762,7 @@ def _notify_compliance_filing(row, reminder_type, email_unassigned=False):
 	is named, the HR role gets the notification; their email is the daily digest,
 	unless the digest is switched off (``email_unassigned``)."""
 	named = bool(row.responsible_person and row.responsible_person not in ("Administrator", "Guest"))
-	users = [row.responsible_person] if named else _hr_role_users()
+	users = [row.responsible_person] if named else _hr_role_users(row.company)
 	text = _reminder_text(row, reminder_type)
 	channels_attempted = []
 	for user in users:
@@ -1837,7 +1836,7 @@ def _upsert_compliance_todo(row, user):
 def _escalate_compliance_filing(row):
 	"""Escalation -> notify the HR role + flag escalated=1. When nobody is named on
 	the filing the HR role already had every reminder, so only the flag is set."""
-	hr_users = _hr_role_users() if row.responsible_person else []
+	hr_users = _hr_role_users(row.company) if row.responsible_person else []
 	for u in hr_users:
 		_safe_pwa_notification(
 			to_user=u,
@@ -1854,11 +1853,17 @@ def _escalate_compliance_filing(row):
 	frappe.db.set_value("Compliance Filing", row.name, "escalated", 1, update_modified=False)
 
 
-def _send_hr_compliance_digest(per_company, today_d):
-	hr_users = _hr_role_users()
-	if not hr_users:
-		return
+def _send_hr_compliance_digest(filings, today_d):
+	from indian_hrms_compliance.hr.utils import rows_for_hr
 
+	for users, rows in rows_for_hr(filings, hr_alerts_role()):
+		per_company = defaultdict(list)
+		for row in rows:
+			per_company[row["company"]].append(row)
+		_mail_hr_compliance_digest(users, per_company, today_d)
+
+
+def _mail_hr_compliance_digest(hr_users, per_company, today_d):
 	sections = []
 	for company, items in per_company.items():
 		sections.append(

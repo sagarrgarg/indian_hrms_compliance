@@ -30,6 +30,7 @@ from frappe.utils import (
 	getdate,
 	now_datetime,
 )
+from frappe.utils.data import sha256_hash
 
 from indian_hrms_compliance.compat import agg
 from indian_hrms_compliance.hr import approvers, employee_papers, work
@@ -64,15 +65,15 @@ def get_command_centre(
 	frappe.only_for(ROLES)
 	scope = get_scope(company, branch, month)
 
-	key = frappe.as_json(
-		[scope.companies, scope.branch, str(scope.month_start), scope.show_pay, str(scope.today)]
-	)
-	cached = None if cint(refresh) else frappe.cache.hget(CACHE_KEY, key)
+	asked = [scope.companies, scope.branch, str(scope.month_start), scope.show_pay, str(scope.today)]
+	key = f"{CACHE_KEY}:{sha256_hash(frappe.as_json(asked))}"
+	cached = None if cint(refresh) else frappe.cache.get_value(key)
 	if cached and (now_datetime() - get_datetime(cached["as_of"])).total_seconds() < CACHE_SECONDS:
 		return cached
 
 	payload = build(scope)
-	frappe.cache.hset(CACHE_KEY, key, payload)
+	if not payload["failed"]:
+		frappe.cache.set_value(key, payload, expires_in_sec=CACHE_SECONDS)
 	return payload
 
 
@@ -89,6 +90,7 @@ def build(scope):
 		"show_pay": scope.show_pay,
 		"actions": _guarded(_actions, scope) or [],
 		"sections": [],
+		"failed": scope.failed,
 	}
 	in_use = {}
 	for builder in (_plan, _hire, _people, _today, _expenses, _payroll, _exit, _statutory):
@@ -124,10 +126,12 @@ def _in_use(doctype, seen):
 
 
 def _guarded(builder, scope):
-	"""One failing section must not blank the page."""
+	"""One failing section must not blank the page. The page says which one is missing: an empty
+	list would read as "nothing to do"."""
 	try:
 		return builder(scope)
 	except Exception:
+		scope.failed.append(_(builder.__name__.strip("_").replace("_", " ").title()))
 		frappe.log_error(
 			title=f"HR Command Centre: {getattr(builder, '__name__', 'section')} failed",
 			message=frappe.get_traceback(),
@@ -164,6 +168,8 @@ def get_scope(company=None, branch=None, month=None):
 		month_end=get_last_day(month_start),
 		month_label=month_start.strftime("%b %Y"),
 		show_pay=bool(set(PAY_ROLES) & set(frappe.get_roles())),
+		# the parts of the page that could not be worked out, by name
+		failed=[],
 	)
 	if scope.branch or company_filter is not None:
 		scope.employees = frappe.get_all("Employee", filters=_employees(scope), pluck="name") or NOBODY
@@ -196,6 +202,16 @@ def _where(scope, base=None, company="company", employee="employee", branch=None
 	elif employee and scope.employees is not None and (scope.branch or not company):
 		filters[employee] = ("in", scope.employees)
 	return filters
+
+
+def _applicants(scope, base):
+	"""An applicant carries neither company nor branch: the job opening they applied for does."""
+	if scope.company_filter is None and not scope.branch:
+		return base
+	openings = frappe.get_all(
+		"Job Opening", filters=_where(scope, employee=None, branch="location"), pluck="name"
+	)
+	return {**base, "job_title": ("in", openings or NOBODY)}
 
 
 def _employees(scope, base=None):
@@ -1308,7 +1324,7 @@ def _hire(scope):
 			_tile(
 				_("Applicants in the pipeline"),
 				"Job Applicant",
-				{"status": ("in", ("Open", "Replied", "Shortlisted", "Hold"))},
+				_applicants(scope, {"status": ("in", ("Open", "Replied", "Shortlisted", "Hold"))}),
 				tone="blue",
 			),
 			_tile(

@@ -2,9 +2,9 @@ import { createResource } from "frappe-ui"
 import { employeeResource } from "./employee"
 import { reactive } from "vue"
 
+// loaded by the card that shows it, not on every page
 export const expenseClaimSummary = createResource({
 	url: "indian_hrms_compliance.api.get_expense_claim_summary",
-	auto: true,
 	cache: "indian_hrms_compliance:expense_claim_summary",
 })
 
@@ -14,6 +14,8 @@ const transformClaimData = (data) => {
 		return claim
 	})
 }
+
+let claimsShown = false
 
 export const myClaims = createResource({
 	url: "indian_hrms_compliance.api.get_expense_claims",
@@ -27,7 +29,8 @@ export const myClaims = createResource({
 		return transformClaimData(data)
 	},
 	onSuccess() {
-		expenseClaimSummary.reload()
+		if (claimsShown && expenseClaimSummary.fetched) expenseClaimSummary.reload()
+		claimsShown = true
 	},
 })
 

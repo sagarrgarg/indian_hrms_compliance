@@ -22,7 +22,6 @@ from indian_hrms_compliance.hr.kpi import LOWER_IS_BETTER
 from indian_hrms_compliance.hr.report.task_compliance.task_compliance import execute as task_compliance
 from indian_hrms_compliance.overrides.appraisal import kra_compliance
 from indian_hrms_compliance.tests.test_compliance_owner import (
-	FILING,
 	LICENCE,
 	RETURN_KIND,
 	ComplianceFixtures,
@@ -569,6 +568,33 @@ class TestYear(ScoreFixtures):
 		doc.append("self_ratings", {"criteria": "ZZ Care", "per_weightage": 100, "rating": 1})
 		doc.save()
 		self.assertEqual((doc.appraisal_kra[0].goal_score, doc.self_ratings, doc.final_score), (80, [], 4))
+
+	def test_an_appraisal_is_done_again_with_its_feedback(self):
+		self.fixed(score=80)
+		doc = self.appraisal(self.cycle())
+		feedback = frappe.new_doc("Employee Performance Feedback")
+		feedback.update(
+			{
+				"employee": self.anna,
+				"reviewer": self.manager,
+				"appraisal": doc.name,
+				"appraisal_cycle": doc.appraisal_cycle,
+				"company": self.company,
+				"total_score": 2,
+				"docstatus": 1,
+			}
+		)
+		feedback.name = "ZZ Feedback"
+		feedback.db_insert()
+		doc.save()
+		doc.submit()
+		self.refused(feedback.before_cancel, says="is submitted")
+		doc.cancel()
+		again = frappe.copy_doc(doc)
+		again.amended_from = doc.name
+		again.insert()
+		self.assertEqual(frappe.db.get_value(feedback.doctype, feedback.name, "appraisal"), again.name)
+		self.assertEqual((again.avg_feedback_score, again.final_score), (2, 3))
 
 	def test_feedback_counts_where_there_is_some(self):
 		self.fixed(score=80)

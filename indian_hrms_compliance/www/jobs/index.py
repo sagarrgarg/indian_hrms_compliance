@@ -126,6 +126,6 @@ def get_filters_txt_sort_offset(page_len=20):
 			if args["sort"][0]:
 				sort = args["sort"][0]
 		elif d == "page":
-			offset = (int(args["page"][0]) - 1) * page_len
+			offset = (max(frappe.utils.cint(args["page"][0]), 1) - 1) * page_len
 
 	return filters, txt, sort, offset

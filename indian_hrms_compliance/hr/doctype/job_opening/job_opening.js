@@ -51,11 +51,10 @@ frappe.ui.form.on("Job Opening", {
 		}
 		if (frm.doc.designation && frm.doc.company) {
 			frappe.call({
-				method: "indian_hrms_compliance.hr.doctype.staffing_plan.staffing_plan.get_active_staffing_plan_details",
+				method: "indian_hrms_compliance.hr.doctype.staffing_plan.staffing_plan.plan_for_opening",
 				args: {
 					company: frm.doc.company,
 					designation: frm.doc.designation,
-					date: frappe.datetime.now_date(), // ToDo - Date in Job Opening?
 				},
 				callback: function (data) {
 					if (data.message) {

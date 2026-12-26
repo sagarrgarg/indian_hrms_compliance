@@ -387,7 +387,7 @@ def unapproved_accounts(filters=None) -> list:
 		return []
 	rows = frappe.get_all(
 		"Employee",
-		filters={"bank_ac_no": ("not in", ("", "[Anonymized]")), **(filters or {})},
+		filters={"bank_ac_no": ("is", "set"), **(filters or {})},
 		fields=["name", "approved_bank_key", *ACCOUNT],
 	)
 	return [r.name for r in rows if cstr(r.approved_bank_key) != bank_key(r)]

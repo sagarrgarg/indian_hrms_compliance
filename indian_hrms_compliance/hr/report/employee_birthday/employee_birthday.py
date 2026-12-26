@@ -63,9 +63,7 @@ def get_employees(filters):
 
 
 def get_filtered_month(filters):
-	if not filters.get("month"):
-		return getdate().month
-	return [
+	months = [
 		"Jan",
 		"Feb",
 		"Mar",
@@ -78,4 +76,6 @@ def get_filtered_month(filters):
 		"Oct",
 		"Nov",
 		"Dec",
-	].index(filters["month"]) + 1
+	]
+	month = filters.get("month")
+	return months.index(month) + 1 if month in months else getdate().month

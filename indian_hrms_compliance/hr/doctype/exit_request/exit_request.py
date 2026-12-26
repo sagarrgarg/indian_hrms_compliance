@@ -41,6 +41,8 @@ from frappe.utils import (
 from indian_hrms_compliance.hr import approvers, employee_access
 from indian_hrms_compliance.hr.employee_lock import approved_change
 from indian_hrms_compliance.hr.kept_fields import keep
+from indian_hrms_compliance.hr.utils import change_managers
+from indian_hrms_compliance.hr.virtual_employee import virtual_records_of
 
 OPEN_STATUSES = ("Draft", "Pending Approval", "Approved")
 CLOSED_STATUSES = ("Completed", "Rejected", "Withdrawn")
@@ -221,7 +223,10 @@ class ExitRequest(Document):
 			)
 
 	def validate_reassignment(self):
-		if not self.reassign_reportees_to:
+		"""When it is chosen; mark_left looks again, as the new manager may leave in between."""
+		if not self.reassign_reportees_to or not (
+			self.is_new() or self.has_value_changed("reassign_reportees_to")
+		):
 			return
 		if self.reassign_reportees_to == self.employee:
 			frappe.throw(_("Reportees cannot be reassigned to the employee who is leaving."))
@@ -292,7 +297,7 @@ class ExitRequest(Document):
 		self.approver = manager if manager and not why_not(self, manager) else None
 		deciders = [self.approver] if self.approver else self.deciders()
 		if not deciders and raised_by_leaver(self):
-			deciders = hr_managers()  # a resignation is taken all the same: HR finds who decides it
+			deciders = hr_managers(self.company)  # a resignation is taken all the same: HR finds who decides it
 		elif not deciders:
 			frappe.throw(
 				_("Nobody can approve this exit: it takes somebody other than you with the role {0}.").format(
@@ -326,7 +331,7 @@ class ExitRequest(Document):
 		self.fill_clearance()
 		self.transition("Approved", comment)
 		self.notify(
-			[self.employee_details().user_id, manager_user(self.employee), *hr_managers()],
+			[self.employee_details().user_id, manager_user(self.employee), *hr_managers(self.company)],
 			_("{0} of {1} is approved. Last working day: {2}.").format(
 				_(self.request_type), self.employee_name, short_date(self.intended_last_working_date)
 			),
@@ -373,7 +378,7 @@ class ExitRequest(Document):
 			frappe.throw(_("You cannot withdraw this exit request."), frappe.PermissionError)
 		self.transition("Withdrawn", comment)
 		self.notify(
-			{leaver, self.approver, *hr_managers()} - ({leaver} if unseen else set()),
+			{leaver, self.approver, *hr_managers(self.company)} - ({leaver} if unseen else set()),
 			_("The {0} request of {1} was withdrawn.").format(_(self.request_type), self.employee_name),
 		)
 
@@ -551,7 +556,7 @@ class ExitRequest(Document):
 		values = {"exit_blocker": "\n".join(blockers) or None}
 		if blockers and values["exit_blocker"] != self.exit_blocker:
 			self.notify(
-				hr_managers(),
+				hr_managers(self.company),
 				_("The exit of {0} needs attention: {1}").format(self.employee_name, blockers[0]),
 			)
 		self.db_set(values)
@@ -564,7 +569,11 @@ class ExitRequest(Document):
 		if emp.status == "Left":
 			self.db_set("left_on", today())
 			return
-		self.reassign_reportees(emp)
+		self.reassign_reportees(emp, self.reassign_reportees_to or emp.reports_to)
+		for name in virtual_records_of(emp.name):
+			# they close with the person (hr/virtual_employee.py)
+			record = frappe.get_doc("Employee", name)
+			self.reassign_reportees(record, record.reports_to)
 		emp.status = "Left"
 		emp.relieving_date = self.intended_last_working_date
 		if emp.meta.has_field("reason_for_leaving") and not emp.reason_for_leaving:
@@ -573,40 +582,39 @@ class ExitRequest(Document):
 			emp.save(ignore_permissions=True)
 		self.db_set("left_on", today())
 
-	def reassign_reportees(self, emp):
+	def reassign_reportees(self, emp, new_manager):
 		"""ERPNext refuses to relieve a manager who still has active reportees."""
 		reportees = frappe.get_all(
 			"Employee", filters={"reports_to": emp.name, "status": "Active"}, pluck="name"
 		)
 		if not reportees:
 			return
-		new_manager = self.reassign_reportees_to or emp.reports_to
-		if not new_manager or new_manager == emp.name:
+		if (
+			not new_manager
+			or new_manager == emp.name
+			or frappe.db.get_value("Employee", new_manager, "status") != "Active"
+		):
 			frappe.throw(
-				_("{0} employees still report to {1}. Set 'Reassign Reportees To'.").format(
-					len(reportees), emp.employee_name
+				_("{0} employees still report to {1} ({2}). Set 'Reassign Reportees To'.").format(
+					len(reportees), emp.employee_name, emp.name
+				)
+				if emp.name == self.employee
+				else _("{0} employees still report to {1} ({2}). Give them another manager.").format(
+					len(reportees), emp.employee_name, emp.name
 				)
 			)
-		for name in reportees:
-			reportee = frappe.get_doc("Employee", name)
-			reportee.reports_to = new_manager
-			# Only the reporting line moves: stale data elsewhere on a reportee's
-			# record must not hold up someone else's exit.
-			reportee.flags.ignore_validate = True
-			reportee.flags.ignore_mandatory = True
-			reportee.flags.ignore_links = True
-			with approved_change():
-				reportee.save(ignore_permissions=True)
+		moves = dict.fromkeys(reportees, new_manager)
+		if below(new_manager, emp.name):
+			# one of the team takes over: first out of it, into the place of the leaver
+			moves = {new_manager: emp.reports_to, **{n: m for n, m in moves.items() if n != new_manager}}
+		change_managers(moves)
 
 	def start_full_and_final(self):
 		if self.full_and_final():
 			return
-		name = frappe.db.get_value(
-			"Full and Final Statement", {"employee": self.employee, "docstatus": ("!=", 2)}, "name"
-		)
-		if not name and frappe.db.exists(
-			"Full and Final Statement", {"employee": self.employee, "docstatus": 2}
-		):
+		statements = self.statements_of_this_exit()
+		name = next((s.name for s in statements if s.docstatus != 2), None)
+		if not name and statements:
 			frappe.throw(_("The Full and Final Statement was cancelled. Amend it to settle again."))
 		if not name:
 			fnf = frappe.new_doc("Full and Final Statement")
@@ -622,6 +630,26 @@ class ExitRequest(Document):
 			fnf.insert(ignore_permissions=True)
 			name = fnf.name
 		self.db_set("linked_full_and_final", name)
+
+	def statements_of_this_exit(self) -> list:
+		"""Those linked to it, and one made by hand before it was approved; not the settlement of
+		an earlier exit of somebody who came back."""
+		since = min(getdate(self.submission_date), getdate(self.intended_last_working_date))
+		return [
+			statement
+			for statement in frappe.get_all(
+				"Full and Final Statement",
+				filters={"employee": self.employee},
+				fields=["name", "docstatus", "exit_request", "relieving_date"],
+				order_by="creation desc",
+			)
+			if statement.exit_request == self.name
+			or (
+				not statement.exit_request
+				and statement.relieving_date
+				and getdate(statement.relieving_date) >= since
+			)
+		]
 
 	def full_and_final(self):
 		if not self.linked_full_and_final:
@@ -700,7 +728,7 @@ class ExitRequest(Document):
 		if self.status != "Approved" or days <= 0 or days % 7:
 			return
 		self.notify(
-			hr_managers(),
+			hr_managers(self.company),
 			_("{0} left on {1}. Still open: {2}.").format(
 				self.employee_name, short_date(self.intended_last_working_date), ", ".join(self.open_items())
 			),
@@ -908,10 +936,21 @@ def has_permission(doc, ptype=None, user=None, debug=False) -> bool:
 	)
 
 
-def hr_managers():
-	from indian_hrms_compliance.hr.utils import get_users_with_roles
+def below(employee, manager) -> bool:
+	"""Whether the reporting line of the employee runs through the manager."""
+	seen = set()
+	while employee and employee not in seen:
+		seen.add(employee)
+		employee = frappe.db.get_value("Employee", employee, "reports_to")
+		if employee == manager:
+			return True
+	return False
 
-	return get_users_with_roles("HR Manager")
+
+def hr_managers(company):
+	from indian_hrms_compliance.hr.utils import hr_of_company
+
+	return hr_of_company(company)
 
 
 def manager_user(employee):
@@ -922,7 +961,9 @@ def manager_user(employee):
 
 
 def full_name(user):
-	return (frappe.db.get_value("User", user, "full_name", cache=True) or user) if user else ""
+	from indian_hrms_compliance.hr.people import name_of
+
+	return name_of(user) if user else ""
 
 
 def is_pf_member(employee) -> bool:

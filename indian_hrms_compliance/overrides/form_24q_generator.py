@@ -29,8 +29,10 @@ the reason_for_lower_no_deduction code in a future iteration).
 
 Tax computation for Annexure II:
   We pull each employee's Salary Slips for the *full FY* and aggregate:
-    gross_salary = sum of all earnings amounts
-    section_10_exemptions = HRA + LTA + conveyance (heuristic; OLD regime only)
+    gross_salary = gross pay of the slips
+    section_10_exemptions = the HRA exemption of the employee's proofs, or of the
+                            declaration (OLD regime only)
+    chapter_via_deductions = the rest of what they declared (OLD regime only)
     section_16_deductions = regime-aware standard deduction (₹50k old / ₹75k
                             new, from the assigned Income Tax Slab) + PT (Sec
                             16(iii), OLD regime only)
@@ -53,6 +55,7 @@ from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_com
 	get_mapping_for_company,
 )
 from indian_hrms_compliance.overrides.filed_returns import save_step
+from indian_hrms_compliance.overrides.salary_slips import slips_with_rows
 from indian_hrms_compliance.payroll.doctype.tds_return_form_24q.tds_return_form_24q import (
 	get_quarter_dates,
 )
@@ -86,35 +89,21 @@ def _get_submitted_slips_for_period(company, period_start, period_end):
 def _income_tax_component_amount(slip, mapping):
 	"""Pull the TDS / Income Tax deduction amount from the slip. Mapping-
 	first, then substring fallback ('Income Tax' / 'TDS')."""
-	comp = mapping.income_tax_component if mapping else None
-	if comp:
-		for r in slip.get("deductions") or []:
-			if r.salary_component == comp:
-				return flt(r.amount)
-		return 0
-	for r in slip.get("deductions") or []:
-		lower = (r.salary_component or "").lower()
-		if "income tax" in lower or "tds" in lower:
-			return flt(r.amount)
-	return 0
+	return _deducted(slip, mapping and mapping.income_tax_component, lambda c: "income tax" in c or "tds" in c)
+
+
+def _deducted(slip, component, by_name):
+	"""Every row of the component on the slip (the structure's, and an Additional Salary next
+	to it); without a mapped component, the rows whose name says so."""
+	return sum(
+		flt(r.amount)
+		for r in slip.get("deductions") or []
+		if (r.salary_component == component if component else by_name((r.salary_component or "").lower()))
+	)
 
 
 def _pt_component_amount(slip, mapping):
-	comp = mapping.pt_component if mapping else None
-	if comp:
-		for r in slip.get("deductions") or []:
-			if r.salary_component == comp:
-				return flt(r.amount)
-		return 0
-	for r in slip.get("deductions") or []:
-		lower = (r.salary_component or "").lower()
-		if "professional tax" in lower or lower == "pt":
-			return flt(r.amount)
-	return 0
-
-
-def _slip_gross_earnings(slip):
-	return sum(flt(r.amount) for r in (slip.get("earnings") or []))
+	return _deducted(slip, mapping and mapping.pt_component, lambda c: "professional tax" in c or c == "pt")
 
 
 # ---------------------------------------------------------------------------
@@ -134,8 +123,7 @@ def _build_annexure_i_rows(doc, mapping, slips_meta):
 	# manually in the grid post-generation.
 	default_challan_serial = doc.challans[0].challan_serial_no if doc.challans else ""
 
-	for slip_meta in slips_meta:
-		slip = frappe.get_doc("Salary Slip", slip_meta.name)
+	for slip in slips_with_rows(row.name for row in slips_meta):
 		tds = _income_tax_component_amount(slip, mapping)
 		if not tds:
 			skipped_zero_tds += 1
@@ -153,10 +141,10 @@ def _build_annexure_i_rows(doc, mapping, slips_meta):
 				"employee_pan": pan.upper(),
 				"employee_name": slip.employee_name,
 				"payment_date": slip.end_date or slip.start_date,
-				"amount_paid": _slip_gross_earnings(slip),
+				"amount_paid": flt(slip.gross_pay),
 				"tds_amount": tds,
 				"challan_serial_no": default_challan_serial,
-				"section_code": "192A",
+				"section_code": salary_section_code(doc),
 				"reason_for_lower_no_deduction": "",
 				"salary_slip": slip.name,
 			}
@@ -183,22 +171,34 @@ def _employee_fy_slips(company, employee, fy_start, fy_end):
 	)
 
 
-def _estimate_section_10_exemptions(slip):
-	"""Heuristic — sum of HRA / LTA / Conveyance earnings. The real Form
-	24Q Annexure II uses the year-end declared exemption; we approximate
-	from slips. HR can override values in the grid post-generation."""
-	total = 0
-	for r in slip.get("earnings") or []:
-		lower = (r.salary_component or "").lower()
-		if "hra" in lower or "house rent" in lower:
-			# Not all HRA paid is exempt — RoT is 40-50% depending on city +
-			# rent receipt. We estimate 40% as a starting point; HR overrides.
-			total += flt(r.amount) * 0.40
-		elif "lta" in lower or "leave travel" in lower:
-			total += flt(r.amount)
-		elif "conveyance" in lower or "transport allowance" in lower:
-			total += flt(r.amount)
-	return total
+def salary_section_code(doc):
+	"""Section of the deductee rows of a private employer: 92B in Form 24Q (92A and 92C are
+	for government employees; 192A is a withdrawal from the provident fund, not salary).
+	Form 138 has the codes of the Income Tax Act 2025: 1002 for salary from an employer other
+	than the government."""
+	return "1002" if doc.form_name == "Form 138" else "92B"
+
+
+def declared_exemptions(employee, company, fy_start, fy_end):
+	"""(section 10, chapter VI-A and the rest) of an employee under the old regime, as the
+	salary slips count them: from the proofs submitted, else from the declaration."""
+	periods = frappe.get_all(
+		"Payroll Period",
+		filters={"start_date": ("<=", fy_end), "end_date": (">=", fy_start)},
+		pluck="name",
+	)
+	filters = {"employee": employee, "company": company, "docstatus": 1, "payroll_period": ("in", periods)}
+	for doctype, total, hra in (
+		("Employee Tax Exemption Proof Submission", "exemption_amount", "total_eligible_hra_exemption"),
+		("Employee Tax Exemption Declaration", "total_exemption_amount", "annual_hra_exemption"),
+	):
+		# the HRA fields are only there for Indian companies
+		fields = [total] + ([hra] if frappe.get_meta(doctype).has_field(hra) else [])
+		found = periods and frappe.db.get_value(doctype, filters, fields, as_dict=True, order_by="modified desc")
+		if found:
+			section_10 = flt(found.get(hra))
+			return section_10, max(flt(found[total]) - section_10, 0)
+	return 0.0, 0.0
 
 
 def _employee_regime(company, employee, on_date):
@@ -270,16 +270,15 @@ def _build_annexure_ii_rows(doc, mapping, fy_start, fy_end):
 		# Aggregate slips for the FY.
 		slips = _employee_fy_slips(doc.company, emp, fy_start, fy_end)
 		std_ded, old_regime = _employee_regime(doc.company, emp, fy_end)
+		# Sec 10 and Chapter VI-A apply only under the old regime.
+		section_10, chapter_via = (
+			declared_exemptions(emp, doc.company, fy_start, fy_end) if old_regime else (0, 0)
+		)
 		gross_salary = 0
-		section_10 = 0
 		pt_paid = 0
 		tds = 0
-		for s_meta in slips:
-			slip = frappe.get_doc("Salary Slip", s_meta.name)
-			gross_salary += _slip_gross_earnings(slip)
-			# Sec 10 (HRA/LTA/conveyance) exemptions apply only under the old regime.
-			if old_regime:
-				section_10 += _estimate_section_10_exemptions(slip)
+		for slip in slips_with_rows(row.name for row in slips):
+			gross_salary += flt(slip.gross_pay)
 			pt_paid += _pt_component_amount(slip, mapping)
 			tds += _income_tax_component_amount(slip, mapping)
 
@@ -289,7 +288,7 @@ def _build_annexure_ii_rows(doc, mapping, fy_start, fy_end):
 		section_16 = std_ded + (pt_paid if old_regime else 0)
 		income_under_salaries = max(gross_salary - section_10 - section_16, 0)
 		gross_total_income = income_under_salaries  # other_income unknown at HR end
-		taxable_income = gross_total_income  # Chapter VI-A unknown; HR overrides
+		taxable_income = max(gross_total_income - chapter_via, 0)
 		# Tax computation: leave to HR — set tax_payable = tds (so liability ≈
 		# deducted and tds_balance = 0). HR can refine via the grid.
 		rows.append(
@@ -303,7 +302,7 @@ def _build_annexure_ii_rows(doc, mapping, fy_start, fy_end):
 				"income_under_salaries": income_under_salaries,
 				"other_income": 0,
 				"gross_total_income": gross_total_income,
-				"chapter_via_deductions": 0,
+				"chapter_via_deductions": chapter_via,
 				"taxable_income": taxable_income,
 				"tax_payable": tds,
 				"surcharge": 0,
@@ -403,7 +402,7 @@ def _build_rpu_txt(doc):
 			(dd.payment_date.strftime("%d%m%Y") if dd.payment_date else ""),
 			_rpu_int(dd.amount_paid),
 			_rpu_int(dd.tds_amount),
-			(dd.section_code or "192A").strip(),
+			(dd.section_code or salary_section_code(doc)).strip(),
 			(dd.reason_for_lower_no_deduction or "").strip(),
 			(dd.employee or "").strip(),
 		]

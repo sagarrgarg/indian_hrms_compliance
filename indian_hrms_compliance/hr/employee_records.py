@@ -14,6 +14,7 @@ OWN = {
 	"Employee Other Income": "employee",
 	"Employee Tax Exemption Declaration": "employee",
 	"Employee Tax Exemption Proof Submission": "employee",
+	"Data Erasure Request": "employee",
 	"Leave Encashment": "employee",
 	"Payroll Correction": "employee",
 	"Salary Withholding": "employee",
@@ -43,6 +44,16 @@ TEAM = {
 	"Timesheet": "employee",
 	"Training Feedback": "employee",
 	"Travel Request": "employee",
+}
+# no Company on the record: a User Permission on companies counts for the company of the employee
+NO_COMPANY = {
+	"Compensatory Leave Request": "employee",
+	"Data Access Log": "subject_employee",
+	"Data Erasure Request": "employee",
+	"Employee Benefit Ledger": "employee",
+	"Employee Checkin": "employee",
+	"Employee Skill Map": "employee",
+	"Training Feedback": "employee",
 }
 # about a place in the chart, below this employee
 BELOW = {"Job Requisition": "reports_to"}

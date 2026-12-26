@@ -43,6 +43,7 @@ from frappe.utils import (
 )
 
 from indian_hrms_compliance.hr import approvers, onboarding_hub
+from indian_hrms_compliance.utils.jobs import on_its_own
 
 HR_ROLES = ("HR Manager", "HR User", "System Manager")
 # sent, or about to be, and not answered
@@ -93,9 +94,8 @@ def requisition_of(job_applicant: str | None):
 
 def apply_requisition(offer):
 	"""Job Offer validate: the offer is for the requisition behind the applicant, and takes
-	its place in the organisation from it."""
-	if offer.docstatus != 0:
-		return
+	its place in the organisation from it. On sending too: what was typed after the last save
+	of the draft counts then."""
 	req = requisition_of(offer.job_applicant)
 	if offer.is_new():
 		if not offer.job_applicant:
@@ -118,6 +118,14 @@ def apply_requisition(offer):
 		check_requisition_open(req)
 		check_applicant(offer)
 	if not req:
+		before = offer.get_doc_before_save()
+		if before and before.job_requisition:
+			frappe.throw(
+				_("This offer is for Job Requisition {0}: choose an applicant of its job opening.").format(
+					before.job_requisition
+				),
+				title=_("No approved requisition"),
+			)
 		offer.job_requisition = None
 		return
 	offer.job_requisition = req.name
@@ -304,9 +312,7 @@ BAND_APPROVALS = ("band_approved_by", "band_approved_on", "band_md_approved_by",
 
 def mark_band(offer):
 	"""Job Offer validate: flag pay above the band; a change of pay takes back the
-	approvals."""
-	if offer.docstatus != 0:
-		return
+	approvals. On sending too, or pay raised together with it would pass."""
 	ceiling = band_ceiling(offer)
 	offer.band_ceiling = ceiling
 	offer.above_band = 1 if ceiling and flt(offer.gross) > ceiling else 0
@@ -868,7 +874,8 @@ def lapse_offers():
 		filters={"docstatus": 1, "status": ("in", AWAITING), "offer_valid_till": ("<", today())},
 		pluck="name",
 	):
-		lapse_if_ran_out(frappe.get_doc("Job Offer", name))
+		with on_its_own(f"Lapse of {name}"):
+			lapse_if_ran_out(frappe.get_doc("Job Offer", name))
 
 
 @frappe.whitelist(allow_guest=True)

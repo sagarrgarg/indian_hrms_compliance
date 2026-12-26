@@ -15,7 +15,8 @@ This module:
 """
 
 import frappe
-from frappe.utils import add_days, date_diff, getdate, today
+from frappe.utils import date_diff, getdate, today
+from indian_hrms_compliance.hr.people import name_of
 from indian_hrms_compliance.utils.settings import hr_setting
 
 
@@ -59,6 +60,11 @@ def get_sdf_readiness_report():
 	When is_designated_sdf=0, the score is still reported but the
 	relevant items are presented as 'Recommended' rather than 'Required'.
 	"""
+	frappe.has_permission("DPDP Compliance Profile", "read", throw=True)
+	return _readiness()
+
+
+def _readiness():
 	prof = _profile()
 	if prof is None:
 		return {
@@ -120,7 +126,7 @@ def get_sdf_readiness_report():
 	return {
 		"is_designated_sdf": is_sdf,
 		"dpo_designated": dpo_designated,
-		"dpo_user": prof.data_protection_officer or None,
+		"dpo_user": name_of(prof.data_protection_officer) if dpo_designated else None,
 		"dpia_current": dpia_current,
 		"dpia_months_since": dpia_months,
 		"audit_current": audit_current,
@@ -149,7 +155,7 @@ def send_sdf_readiness_reminder():
 		if not dpo:
 			return
 
-		report = get_sdf_readiness_report()
+		report = _readiness()
 		messages = []
 		if not report["dpia_current"]:
 			months = report.get("dpia_months_since")

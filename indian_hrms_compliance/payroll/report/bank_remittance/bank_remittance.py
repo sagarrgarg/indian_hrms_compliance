@@ -5,9 +5,11 @@
 import frappe
 from frappe import _, get_all
 
+from indian_hrms_compliance.hr.employee_access import within_companies
 from indian_hrms_compliance.payroll.utils import pay_to
 
 
+@within_companies
 def execute(filters=None):
 	columns = [
 		{
@@ -19,7 +21,7 @@ def execute(filters=None):
 		},
 		{
 			"label": _("Debit A/C Number"),
-			"fieldtype": "Int",
+			"fieldtype": "Data",
 			"fieldname": "debit_account",
 			"hidden": 1,
 			"width": 200,
@@ -40,7 +42,7 @@ def execute(filters=None):
 		{"label": _("Bank Name"), "fieldtype": "Data", "fieldname": "bank_name", "width": 50},
 		{
 			"label": _("Employee A/C Number"),
-			"fieldtype": "Int",
+			"fieldtype": "Data",
 			"fieldname": "employee_account_no",
 			"width": 50,
 		},
@@ -103,10 +105,10 @@ def get_payroll_entries(accounts, filters):
 		("Company", "=", filters.company),
 	]
 	if filters.to_date:
-		payroll_filter.append(("posting_date", "<", filters.to_date))
+		payroll_filter.append(("posting_date", "<=", filters.to_date))
 
 	if filters.from_date:
-		payroll_filter.append(("posting_date", ">", filters.from_date))
+		payroll_filter.append(("posting_date", ">=", filters.from_date))
 
 	entries = get_all("Payroll Entry", payroll_filter, ["name", "payment_account"])
 

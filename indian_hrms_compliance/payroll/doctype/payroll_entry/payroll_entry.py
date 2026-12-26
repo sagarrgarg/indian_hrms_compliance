@@ -16,11 +16,13 @@ from frappe.utils import (
 	add_to_date,
 	cint,
 	comma_and,
+	cstr,
 	date_diff,
 	flt,
 	get_first_day,
 	get_link_to_form,
 	getdate,
+	strip_html,
 )
 
 import erpnext
@@ -67,13 +69,13 @@ class PayrollEntry(Document):
 			self.name = make_autoname(f"PE-{abbr}-.FY.-.####.", doc=self)
 
 	def onload(self):
-		if not self.docstatus == 1 or self.salary_slips_submitted:
+		if self.docstatus != 1:
 			return
 
-		# check if salary slips were manually submitted
-		entries = frappe.db.count("Salary Slip", {"payroll_entry": self.name, "docstatus": 1}, ["name"])
-		if cint(entries) == len(self.employees):
-			self.set_onload("submitted_ss", True)
+		# what the buttons go by: a run may have both, when a slip could not be submitted
+		slips = {"payroll_entry": self.name}
+		self.set_onload("submitted_ss", bool(frappe.db.exists("Salary Slip", {**slips, "docstatus": 1})))
+		self.set_onload("draft_ss", bool(frappe.db.exists("Salary Slip", {**slips, "docstatus": 0})))
 
 	def validate(self):
 		self.number_of_employees = len(self.employees)
@@ -102,16 +104,18 @@ class PayrollEntry(Document):
 		if not self.employees:
 			return
 
-		existing_salary_slips = []
 		SalarySlip = frappe.qb.DocType("Salary Slip")
-
 		existing_salary_slips = (
 			frappe.qb.from_(SalarySlip)
 			.select(SalarySlip.employee, SalarySlip.name)
 			.where(
 				(SalarySlip.employee.isin([emp.employee for emp in self.employees]))
-				& (SalarySlip.start_date == self.start_date)
-				& (SalarySlip.end_date == self.end_date)
+				& same_pay_period(
+					SalarySlip,
+					self.start_date,
+					self.end_date,
+					None if self.salary_slip_based_on_timesheet else self.payroll_frequency,
+				)
 				& (SalarySlip.docstatus != 2)
 			)
 		).run(as_dict=True)
@@ -277,7 +281,6 @@ class PayrollEntry(Document):
 			if employee.employee in withheld_salaries:
 				employee.is_salary_withheld = 1
 
-	@frappe.whitelist()
 	def validate_employees_still_active(self, employees):
 		"""An employee made Inactive after being added to this entry fails slip
 		creation for the whole batch, and the error names only the first one. Name
@@ -296,11 +299,14 @@ class PayrollEntry(Document):
 				title=_("Inactive Employees"),
 			)
 
+	@frappe.whitelist()
 	def create_salary_slips(self):
 		"""
 		Creates salary slip for selected employees if already not created
 		"""
 		self.check_permission("write")
+		if self.docstatus != 1:
+			frappe.throw(_("Salary slips are made when the Payroll Entry is submitted."))
 		employees = [emp.employee for emp in self.employees]
 		self.validate_employees_still_active(employees)
 
@@ -1173,9 +1179,43 @@ class PayrollEntry(Document):
 			),
 		}
 
+	def unsubmitted_payment(self, for_withheld_salaries=False):
+		"""A payment of this run that is still a draft. Its slips are not Paid yet, so a
+		second entry made now would pay the same people again."""
+		JournalEntry = frappe.qb.DocType("Journal Entry")
+		Row = frappe.qb.DocType("Journal Entry Account")
+		Cycle = frappe.qb.DocType("Salary Withholding Cycle")
+		drafts = (
+			frappe.qb.from_(Row)
+			.join(JournalEntry)
+			.on(Row.parent == JournalEntry.name)
+			.select(JournalEntry.name)
+			.distinct()
+			.where(
+				(Row.reference_type == self.doctype)
+				& (Row.reference_name == self.name)
+				& (JournalEntry.docstatus == 0)
+				& (JournalEntry.voucher_type.isin(["Bank Entry", "Cash Entry"]))
+			)
+		).run(pluck=True)
+		if not drafts:
+			return None
+		releases = set(
+			frappe.qb.from_(Cycle).select(Cycle.journal_entry).where(Cycle.journal_entry.isin(drafts)).run(pluck=True)
+		)
+		return next((name for name in drafts if (name in releases) == bool(cint(for_withheld_salaries))), None)
+
 	@frappe.whitelist()
 	def make_bank_entry(self, for_withheld_salaries=False):
 		self.check_permission("write")
+		draft = self.unsubmitted_payment(for_withheld_salaries)
+		if draft:
+			frappe.throw(
+				_(
+					"{0} already pays this run and is still a draft. Submit it, or delete it, before the next one is made."
+				).format(get_link_to_form("Journal Entry", draft)),
+				title=_("Payment Not Submitted"),
+			)
 		self.employee_based_payroll_payable_entries = {}
 		employee_wise_accounting_enabled = frappe.db.get_single_value(
 			"Payroll Settings", "process_payroll_accounting_entry_based_on_employee"
@@ -1621,7 +1661,21 @@ def set_match_conditions(query, qb_object):
 	return query
 
 
-def remove_payrolled_employees(emp_list, start_date, end_date):
+def same_pay_period(SalarySlip, start_date, end_date, payroll_frequency=None):
+	"""The slips that pay for the same days: the very same dates or, among slips of the same
+	frequency, any day in common (the 1st to the 31st, and the 1st to the 30th)."""
+	same = (SalarySlip.start_date == start_date) & (SalarySlip.end_date == end_date)
+	if not payroll_frequency:
+		return same
+	return same | (
+		(SalarySlip.payroll_frequency == payroll_frequency)
+		& (SalarySlip.salary_slip_based_on_timesheet == 0)
+		& (SalarySlip.start_date <= end_date)
+		& (SalarySlip.end_date >= start_date)
+	)
+
+
+def remove_payrolled_employees(emp_list, start_date, end_date, payroll_frequency=None):
 	SalarySlip = frappe.qb.DocType("Salary Slip")
 
 	employees_with_payroll = (
@@ -1629,8 +1683,7 @@ def remove_payrolled_employees(emp_list, start_date, end_date):
 		.select(SalarySlip.employee)
 		.where(
 			(SalarySlip.docstatus == 1)
-			& (SalarySlip.start_date == start_date)
-			& (SalarySlip.end_date == end_date)
+			& same_pay_period(SalarySlip, start_date, end_date, payroll_frequency)
 		)
 	).run(pluck=True)
 
@@ -1827,7 +1880,7 @@ def get_existing_salary_slips(employees, args):
 def submit_salary_slips_for_employees(payroll_entry, salary_slips, publish_progress=True):
 	try:
 		submitted = []
-		unsubmitted = []
+		unsubmitted = {}
 		frappe.flags.via_payroll_entry = True
 		count = 0
 		# a slip that fails half way (say in its own GL posting) must leave nothing behind:
@@ -1837,15 +1890,15 @@ def submit_salary_slips_for_employees(payroll_entry, salary_slips, publish_progr
 		for entry in salary_slips:
 			salary_slip = frappe.get_doc("Salary Slip", entry[0])
 			if salary_slip.net_pay < 0:
-				unsubmitted.append(entry[0])
+				unsubmitted[entry[0]] = _("Net Pay cannot be less than 0")
 			else:
 				try:
 					frappe.db.savepoint(savepoint)
 					salary_slip.submit()
 					submitted.append(salary_slip)
-				except frappe.ValidationError:
+				except frappe.ValidationError as e:
 					frappe.db.rollback(save_point=savepoint)
-					unsubmitted.append(entry[0])
+					unsubmitted[entry[0]] = strip_html(cstr(e))
 
 			count += 1
 			if publish_progress:
@@ -1856,7 +1909,19 @@ def submit_salary_slips_for_employees(payroll_entry, salary_slips, publish_progr
 		if submitted:
 			# Each slip posts its own GL directly on submit — no run-level accrual JE.
 			payroll_entry.email_salary_slip(submitted)
-			payroll_entry.db_set({"salary_slips_submitted": 1, "status": "Submitted", "error_message": ""})
+
+		# A slip that could not be submitted keeps the run open, and says why on the run
+		# itself: a queued job has nobody to show a message to.
+		left = frappe.db.exists("Salary Slip", {"payroll_entry": payroll_entry.name, "docstatus": 0})
+		payroll_entry.db_set(
+			{
+				"salary_slips_submitted": 0 if left else 1,
+				"status": "Failed" if unsubmitted else "Submitted",
+				"error_message": "\n".join(
+					f"{get_link_to_form('Salary Slip', name)}: {reason}" for name, reason in unsubmitted.items()
+				),
+			}
+		)
 
 		show_payroll_submission_status(submitted, unsubmitted, payroll_entry)
 
@@ -1971,7 +2036,12 @@ def get_employee_list(
 	else:
 		employees_to_check = {emp[0]: emp for emp in emp_list}
 
-	return remove_payrolled_employees(employees_to_check, filters.start_date, filters.end_date)
+	return remove_payrolled_employees(
+		employees_to_check,
+		filters.start_date,
+		filters.end_date,
+		None if cint(filters.salary_slip_based_on_timesheet) else filters.payroll_frequency,
+	)
 
 
 @frappe.whitelist()
@@ -2013,8 +2083,10 @@ def get_salary_withholdings(
 			WithholdingCycle.name.as_("salary_withholding_cycle"),
 		)
 		.where(
-			(WithholdingCycle.from_date == start_date)
-			& (WithholdingCycle.to_date == end_date)
+			# the pay that falls due in the cycle: one cycle for every run, whatever day the
+			# withholding begins on
+			(WithholdingCycle.from_date <= end_date)
+			& (WithholdingCycle.to_date >= end_date)
 			& (WithholdingCycle.docstatus == 1)
 			& (WithholdingCycle.is_salary_released != 1)
 		)

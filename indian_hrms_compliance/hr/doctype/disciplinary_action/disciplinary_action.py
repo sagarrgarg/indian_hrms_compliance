@@ -37,6 +37,15 @@ STATE_DATE_FIELD_MAP = {
 }
 
 
+# the reason a warning letter gives; the others are not put in a letter
+LETTER_CATEGORY = {
+	"Performance": "Performance",
+	"Misconduct": "Misconduct",
+	"Attendance": "Attendance",
+	"Policy Breach": "Policy",
+}
+
+
 class DisciplinaryAction(Document):
 	def before_insert(self):
 		if not self.workflow_state:
@@ -94,6 +103,21 @@ class DisciplinaryAction(Document):
 		from indian_hrms_compliance.hr.doctype.exit_request.exit_request import open_exit_request
 
 		name = open_exit_request(self.employee)
+		other = name and frappe.db.get_value("Exit Request", name, "request_type")
+		if other and other != "Termination":
+			frappe.msgprint(
+				_(
+					"{0} already has an open Exit Request {1} ({2}), so none was made for the termination. "
+					"Call that one off and save this record again."
+				).format(
+					self.employee_name or self.employee,
+					frappe.utils.get_link_to_form("Exit Request", name),
+					_(other),
+				),
+				title=_("Another exit is open"),
+				indicator="orange",
+			)
+			return
 		if not name:
 			decided_on = self.outcome_decided_on or today()
 			exit_request = frappe.get_doc(
@@ -135,7 +159,7 @@ class DisciplinaryAction(Document):
 				self.employee,
 				letter_date=self.outcome_decided_on or today(),
 				warning_level="Final Warning" if self.outcome == "Final Warning" else None,
-				warning_category=self.nature_of_misconduct,
+				warning_category=LETTER_CATEGORY.get(self.nature_of_misconduct),
 				incident_date=self.incident_date,
 				incident_details=self.incident_description,
 				ignore_permissions=True,
@@ -150,6 +174,10 @@ class DisciplinaryAction(Document):
 			frappe.log_error(
 				title=f"Warning Letter auto-create failed: {self.name}",
 				message=frappe.get_traceback(),
+			)
+			frappe.msgprint(
+				_("The warning letter was not made. Issue it from the Warnings tab of the employee."),
+				indicator="red",
 			)
 
 	def _trigger_salary_withholding(self):
@@ -196,6 +224,10 @@ class DisciplinaryAction(Document):
 			frappe.log_error(
 				title=f"Salary Withholding auto-create failed: {self.name}",
 				message=frappe.get_traceback(),
+			)
+			frappe.msgprint(
+				_("The salary was not held back for the suspension. Make a Salary Withholding by hand."),
+				indicator="red",
 			)
 
 	def _back_link_source(self):

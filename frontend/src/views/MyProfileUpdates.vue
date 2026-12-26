@@ -85,12 +85,13 @@
 </template>
 
 <script setup>
-import { computed, inject, onBeforeUnmount, onMounted, ref } from "vue"
+import { computed, inject, onMounted, ref } from "vue"
 import { Button, FeatherIcon, toast } from "frappe-ui"
 
 import ApprovalCard from "@/components/ApprovalCard.vue"
 import BaseLayout from "@/components/BaseLayout.vue"
 import EmptyState from "@/components/EmptyState.vue"
+import { useListUpdate } from "@/composables/realtime"
 
 import { myProfileChangeRequests, withdrawProfileChange } from "@/data/profileChange"
 
@@ -137,10 +138,12 @@ function onWithdraw(name) {
 		{ name },
 		{
 			onSuccess() {
+				withdrawingId.value = ""
 				toast({ title: __("Withdrawn"), icon: "check-circle", position: "bottom-center" })
 				myProfileChangeRequests.reload()
 			},
 			onError(error) {
+				withdrawingId.value = ""
 				toast({
 					title: __("Error"),
 					text: error?.messages?.[0] || error.message,
@@ -149,24 +152,11 @@ function onWithdraw(name) {
 					iconClasses: "text-red-500",
 				})
 			},
-			onComplete() {
-				withdrawingId.value = ""
-			},
 		}
 	)
 }
 
-// Layer-2 live refresh: HR approve/reject lands as a list_update on this doctype.
-function onListUpdate(d) {
-	if (d?.doctype === "Employee Profile Change Request") myProfileChangeRequests.reload()
-}
-onMounted(() => {
-	myProfileChangeRequests.reload() // the page is opened right after a request is sent
-	socket.emit("doctype_subscribe", "Employee Profile Change Request")
-	socket.on("list_update", onListUpdate)
-})
-onBeforeUnmount(() => {
-	socket.emit("doctype_unsubscribe", "Employee Profile Change Request")
-	socket.off("list_update", onListUpdate)
-})
+// HR approves or rejects on the desk
+useListUpdate(socket, "Employee Profile Change Request", () => myProfileChangeRequests.reload())
+onMounted(() => myProfileChangeRequests.reload()) // the page is opened right after a request is sent
 </script>

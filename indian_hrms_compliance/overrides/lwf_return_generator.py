@@ -31,8 +31,9 @@ from frappe.utils import (
 from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
 	get_mapping_for_company,
 )
-from indian_hrms_compliance.overrides._state_resolver import resolve_employee_state
+from indian_hrms_compliance.overrides._state_resolver import resolve_slip_state
 from indian_hrms_compliance.overrides.filed_returns import save_step
+from indian_hrms_compliance.overrides.salary_slips import slips_with_rows
 
 
 # ---------------------------------------------------------------------------
@@ -48,7 +49,7 @@ def _slips_in_period(company, period_start, period_end):
 			"docstatus": 1,
 			"start_date": ("between", [period_start, period_end]),
 		},
-		fields=["name", "employee", "employee_name", "start_date", "end_date"],
+		fields=["name", "employee", "employee_name", "start_date", "end_date", "branch"],
 		order_by="employee, start_date",
 	)
 
@@ -56,10 +57,7 @@ def _slips_in_period(company, period_start, period_end):
 def _component_amount(slip, component_name, parentfield):
 	if not component_name:
 		return 0
-	for r in slip.get(parentfield) or []:
-		if r.salary_component == component_name:
-			return flt(r.amount)
-	return 0
+	return sum(flt(r.amount) for r in slip.get(parentfield) or [] if r.salary_component == component_name)
 
 
 def _slip_employee_lwf(slip, mapping):
@@ -199,9 +197,10 @@ def generate_lwf_return(lwf_return_name):
 	exceptions = []
 	skipped_other_state = 0
 	skipped_no_state = 0
+	of_state = []
 
 	for slip_meta in slips:
-		emp_state = resolve_employee_state(slip_meta.employee)
+		emp_state = resolve_slip_state(slip_meta)
 		if not emp_state:
 			exceptions.append(
 				f"- {slip_meta.employee} ({slip_meta.employee_name}): no resolvable state."
@@ -211,8 +210,9 @@ def generate_lwf_return(lwf_return_name):
 		if emp_state != doc.state:
 			skipped_other_state += 1
 			continue
+		of_state.append(slip_meta.name)
 
-		slip = frappe.get_doc("Salary Slip", slip_meta.name)
+	for slip in slips_with_rows(of_state):
 		emp_lwf = _slip_employee_lwf(slip, mapping)
 		er_lwf = _slip_employer_lwf(slip, mapping)
 		gross = _slip_gross_earnings(slip)

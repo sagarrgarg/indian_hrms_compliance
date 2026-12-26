@@ -81,7 +81,11 @@
 					</div>
 				</div>
 
-				<EmptyState v-else :message="__('Policy not found')" />
+				<div v-else-if="found.error" class="flex flex-col items-center gap-2 pt-4">
+					<EmptyState :message="__('This could not be loaded.')" />
+					<Button :loading="found.loading" @click="found.reload().catch(() => {})">{{ __("Try Again") }}</Button>
+				</div>
+				<EmptyState v-else-if="!found.loading" :message="__('Policy not found')" />
 			</div>
 		</ion-content>
 
@@ -104,18 +108,14 @@
 </template>
 
 <script setup>
-import { inject, computed } from "vue"
+import { inject, computed, watch } from "vue"
 import { useRouter } from "vue-router"
 import { IonPage, IonHeader, IonContent, IonFooter, IonBadge } from "@ionic/vue"
-import { Button, FeatherIcon, toast } from "frappe-ui"
+import { Button, FeatherIcon, createResource, toast } from "frappe-ui"
 
 import EmptyState from "@/components/EmptyState.vue"
 
-import {
-	pendingPolicies,
-	acknowledgedPolicies,
-	acknowledgePolicy,
-} from "@/data/policies"
+import { pendingPolicies, acknowledgePolicy } from "@/data/policies"
 
 const props = defineProps({
 	id: {
@@ -128,11 +128,12 @@ const __ = inject("$translate")
 const dayjs = inject("$dayjs")
 const router = useRouter()
 
-const policy = computed(() => {
-	const pending = pendingPolicies.data?.find((p) => p.name === props.id)
-	if (pending) return pending
-	return acknowledgedPolicies.data?.find((p) => p.name === props.id)
+const found = createResource({
+	url: "indian_hrms_compliance.api.get_policy_acknowledgement",
+	makeParams: () => ({ name: props.id }),
 })
+watch(() => props.id, () => found.fetch().catch(() => {}), { immediate: true })
+const policy = computed(() => (found.data?.name === props.id ? found.data : null))
 
 function onAcknowledge() {
 	acknowledgePolicy.submit(
@@ -147,7 +148,6 @@ function onAcknowledge() {
 					iconClasses: "text-green-500",
 				})
 				pendingPolicies.reload()
-				acknowledgedPolicies.reload()
 				router.back()
 			},
 			onError(error) {

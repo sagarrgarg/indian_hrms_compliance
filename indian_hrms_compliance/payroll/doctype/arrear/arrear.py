@@ -5,7 +5,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.query_builder.functions import Sum
-from frappe.utils import flt, formatdate, get_link_to_form, getdate
+from frappe.utils import flt, fmt_money, formatdate, get_link_to_form, getdate
 
 from indian_hrms_compliance.payroll.doctype.employee_benefit_ledger.employee_benefit_ledger import (
 	delete_employee_benefit_ledger_entry,
@@ -468,37 +468,31 @@ class Arrear(Document):
 		if not new_components:
 			new_components = {"earnings": {}, "deductions": {}, "accruals": {}}
 
-		earnings_diff = {}
-		deductions_diff = {}
-		accruals_diff = {}
-		employer_diff = {}
+		def compare(table):
+			"""(what the new structure gives more, what it gives less) by component"""
+			new, old = new_components.get(table) or {}, existing_components.get(table) or {}
+			more, less = {}, {}
+			for comp in list(new) + [comp for comp in old if comp not in new]:
+				diff = flt(flt(new.get(comp)) - flt(old.get(comp)), 2)
+				if diff > 0:
+					more[comp] = diff
+				elif diff < 0:
+					less[comp] = -diff
+			return more, less
 
 		# employer contributions on the same wages (never paid out, only booked)
-		for comp, amount in new_components.get("employer", {}).items():
-			diff = flt(amount - existing_components.get("employer", {}).get(comp, 0.0), 2)
-			if diff > 0:
-				employer_diff[comp] = diff
-
-		# earnings
-		for comp, amount in new_components.get("earnings", {}).items():
-			existing_amount = existing_components.get("earnings", {}).get(comp, 0.0)
-			diff = amount - existing_amount
-			if diff > 0:
-				earnings_diff[comp] = diff
-
-		# deductions
-		for comp, amount in new_components.get("deductions", {}).items():
-			existing_amount = existing_components.get("deductions", {}).get(comp, 0.0)
-			diff = amount - existing_amount
-			if diff > 0:
-				deductions_diff[comp] = diff
-
-		# accruals
-		for comp, amount in new_components.get("accruals", {}).items():
-			existing_amount = existing_components.get("accruals", {}).get(comp, 0.0)
-			diff = amount - existing_amount
-			if diff > 0:
-				accruals_diff[comp] = diff
+		employer_diff, _less = compare("employer")
+		earnings_diff, lower_earnings = compare("earnings")
+		deductions_diff, lower_deductions = compare("deductions")
+		accruals_diff, _less = compare("accruals")
+		self.set_off_lower_earnings(earnings_diff, lower_earnings)
+		if lower_deductions:
+			frappe.msgprint(
+				_(
+					"The new structure deducts less of {0}. An arrear does not pay a deduction back: do it with an Additional Salary if it is due to the employee."
+				).format(self.named_amounts(lower_deductions)),
+				indicator="orange",
+			)
 
 		result = {}
 		if earnings_diff or deductions_diff or accruals_diff:
@@ -515,6 +509,45 @@ class Arrear(Document):
 			)
 
 		return result
+
+	def set_off_lower_earnings(self, higher: dict, lower: dict):
+		"""A new structure that moves pay from one component to another pays only what is
+		left over: the lower components are taken off the higher ones, the largest first.
+		The deductions and the employer's shares are worked out from the wages of each
+		month, so they do not change with it."""
+		if not lower:
+			return
+		short = flt(sum(lower.values()) - sum(higher.values()), 2)
+		if short > 0:
+			frappe.throw(
+				_(
+					"The new structure pays {0} less for these months ({1}). An arrear can only pay more: take the difference back with an Additional Salary of a deduction."
+				).format(
+					frappe.bold(fmt_money(short, currency=self.currency)), self.named_amounts(lower)
+				),
+				title=_("Lower Pay"),
+			)
+		left = flt(sum(lower.values()), 2)
+		for comp in sorted(higher, key=higher.get, reverse=True):
+			taken = min(left, higher[comp])
+			higher[comp] = flt(higher[comp] - taken, 2)
+			left = flt(left - taken, 2)
+			if not higher[comp]:
+				del higher[comp]
+			if left <= 0:
+				break
+		frappe.msgprint(
+			_("The new structure pays less of {0}. That was taken off the arrear.").format(
+				self.named_amounts(lower)
+			),
+			indicator="blue",
+		)
+
+	def named_amounts(self, amounts: dict) -> str:
+		return ", ".join(
+			f"{frappe.bold(comp)} ({fmt_money(amount, currency=self.currency)})"
+			for comp, amount in amounts.items()
+		)
 
 	def populate_arrear_tables(self, component_differences: dict):
 		# populate arrear amounts into child tables on this doc

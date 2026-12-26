@@ -8,9 +8,12 @@ from frappe.query_builder.functions import Extract
 
 import erpnext
 
+from indian_hrms_compliance.hr.employee_access import within_companies
+
 Filters = frappe._dict
 
 
+@within_companies
 def execute(filters: Filters = None) -> tuple:
 	is_indian_company = erpnext.get_region(filters.get("company")) == "India"
 	columns = get_columns(is_indian_company)

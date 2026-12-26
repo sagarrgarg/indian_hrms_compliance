@@ -3,14 +3,16 @@
 
 """What an employee sees of the records of others.
 
-Frappe keeps a person to their own records through User Permissions. Two gaps are closed here:
+Frappe keeps a person to their own records through User Permissions. Three gaps are closed here:
 
 - a User Permission on an employee takes in everybody below them in the reporting lines, so a
   manager could open the payslips, tax papers and grievances of the team (OWN);
-- a login without a User Permission saw everybody's records of every kind (TEAM).
+- a login without a User Permission saw everybody's records of every kind (TEAM);
+- HR of one company saw the punches and the erasure requests of all: a User Permission on a company
+  is held against the Company field, and those records have none (NO_COMPANY).
 
-It applies to whoever may read the document only because they are an employee, or a leave or
-expense approver. HR, accounts and any other role a site gives read to are kept to their User
+The first two apply to whoever may read the document only because they are an employee, or a leave
+or expense approver. HR, accounts and any other role a site gives read to are kept to their User
 Permissions, as before. A document shared with somebody, as a request is with its approver,
 stays open to them: Frappe adds shares on its own.
 """
@@ -23,7 +25,7 @@ from frappe.permissions import AUTOMATIC_ROLES, get_valid_perms
 from frappe.utils.caching import request_cache
 
 from indian_hrms_compliance.hr.doctype.employee_document_type.employee_document_type import PAPERS
-from indian_hrms_compliance.hr.employee_records import BELOW, OWN, TEAM, WRITTEN_BY
+from indian_hrms_compliance.hr.employee_records import BELOW, NO_COMPANY, OWN, TEAM, WRITTEN_BY
 
 # what accounts pay, whether or not the site gives their roles read
 PAID_BY_ACCOUNTS = {"Expense Claim", "Employee Advance"}
@@ -71,9 +73,27 @@ def seen(doctype: str, user: str) -> frozenset:
 	return team(user) | named
 
 
+def companies_of(user: str, doctype: str) -> set:
+	"""The companies User Permissions limit the user to in this doctype; empty without a limit."""
+	from frappe.core.doctype.user_permission.user_permission import get_user_permissions
+
+	return {
+		row.get("doc")
+		for row in get_user_permissions(user).get("Company") or []
+		if row.get("applicable_for") in (None, "", doctype)
+	}
+
+
 def query_conditions(user=None, doctype=None) -> str:
 	user = user or frappe.session.user
 	if not as_employee_only(doctype, user):
+		companies = doctype in NO_COMPANY and companies_of(user, doctype)
+		if not companies:
+			return ""
+		companies = ", ".join(frappe.db.escape(company) for company in sorted(companies))
+		return f"""`tab{doctype}`.`{NO_COMPANY[doctype]}` in (
+			select name from `tabEmployee` where company in ({companies}) or user_id = {frappe.db.escape(user)})"""
+	if doctype not in OWN and doctype not in TEAM:
 		return ""
 	rules = []
 	names = seen(doctype, user)
@@ -88,6 +108,14 @@ def query_conditions(user=None, doctype=None) -> str:
 def has_permission(doc, ptype=None, user=None, debug=False) -> bool:
 	user = user or frappe.session.user
 	if not as_employee_only(doc.doctype, user):
+		employee = doc.get(NO_COMPANY.get(doc.doctype, ""))
+		companies = employee and companies_of(user, doc.doctype)
+		return (
+			not companies
+			or frappe.db.get_value("Employee", employee, "company", cache=True) in companies
+			or employee in own(user)
+		)
+	if doc.doctype not in OWN and doc.doctype not in TEAM:
 		return True
 	employee = doc.get(OWN.get(doc.doctype) or TEAM[doc.doctype])
 	if not employee:
@@ -110,13 +138,7 @@ def guard_company(doc, method=None):
 	if not employee or not (doc.is_new() or doc.has_value_changed(fieldname)) or employee in own(user):
 		return
 
-	from frappe.core.doctype.user_permission.user_permission import get_user_permissions
-
-	limits = {
-		row.get("doc")
-		for row in get_user_permissions(user).get("Company") or []
-		if row.get("applicable_for") in (None, "", doc.doctype)
-	}
+	limits = companies_of(user, doc.doctype)
 	company = limits and frappe.db.get_value("Employee", employee, "company")
 	if company and company not in limits:
 		frappe.throw(_("You do not look after {0}.").format(company), frappe.PermissionError)
@@ -142,6 +164,31 @@ def own_team_only(execute, doctype="Employee"):
 			if employee in names:
 				rows.append(row)
 		return columns, rows
+
+	return limited
+
+
+def within_companies(execute):
+	"""Around the execute of a report without a Company column. By that column Frappe drops the
+	rows of other companies for whoever is limited to some by User Permissions; without it the
+	limit is on the Company filter: one of theirs, and theirs without asking if it is only one."""
+
+	@wraps(execute)
+	def limited(filters=None):
+		from indian_hrms_compliance.api import _hr_company_scope
+
+		scope = _hr_company_scope(frappe.session.user)
+		if scope is None:
+			return execute(filters)
+		filters = frappe._dict(filters or {})
+		if not filters.company and len(scope) > 1:
+			frappe.throw(_("Choose the Company first."))
+		filters.company = filters.company or scope[0]
+		if filters.company not in scope:
+			frappe.throw(
+				_("You do not have access to company {0}.").format(filters.company), frappe.PermissionError
+			)
+		return execute(filters)
 
 	return limited
 

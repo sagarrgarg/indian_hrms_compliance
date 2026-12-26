@@ -79,8 +79,7 @@ function managerOptions(d, member) {
 	const opts = [{ label: __("— no manager —"), value: "" }]
 	// Only offer "Me (head)" when the caller actually heads this department — an
 	// HR viewer isn't the head, so labelling them so would be misleading.
-	if (d.is_head && myDepartment.data?.caller && myDepartment.data.caller !== member.name)
-		opts.push({ label: __("Me (head)"), value: myDepartment.data.caller })
+	if (d.is_head && d.head !== member.name) opts.push({ label: __("Me (head)"), value: d.head })
 	for (const other of d.members) {
 		if (other.name !== member.name)
 			opts.push({ label: other.employee_name, value: other.name })

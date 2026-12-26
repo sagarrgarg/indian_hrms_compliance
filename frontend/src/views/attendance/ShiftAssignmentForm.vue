@@ -80,7 +80,8 @@ function validateDates(start_date, end_date) {
 }
 
 function validateForm() {
-	shiftAssignment.value.employee = employee.data.name
+	// a saved one stays with whoever it is for: the approver saves it too
+	if (!props.id) shiftAssignment.value.employee = employee.data.name
 }
 </script>
 

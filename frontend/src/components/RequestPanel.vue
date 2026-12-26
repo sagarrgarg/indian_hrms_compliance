@@ -14,7 +14,7 @@
 </template>
 
 <script setup>
-import { ref, inject, onMounted, computed, markRaw } from "vue"
+import { ref, inject, computed, markRaw } from "vue"
 
 import TabButtons from "@/components/TabButtons.vue"
 import RequestList from "@/components/RequestList.vue"
@@ -71,10 +71,8 @@ function getSortedRequests(list) {
 		.splice(0, 10)
 }
 
-onMounted(() => {
-	useListUpdate(socket, "Leave Application", () => teamLeaves.reload())
-	useListUpdate(socket, "Expense Claim", () => teamClaims.reload())
-	useListUpdate(socket, "Shift Request", () => teamShiftRequests.reload())
-	useListUpdate(socket, "Attendance Request", () => teamAttendanceRequests.reload())
-})
+useListUpdate(socket, "Leave Application", () => teamLeaves.reload())
+useListUpdate(socket, "Expense Claim", () => teamClaims.reload())
+useListUpdate(socket, "Shift Request", () => teamShiftRequests.reload())
+useListUpdate(socket, "Attendance Request", () => teamAttendanceRequests.reload())
 </script>

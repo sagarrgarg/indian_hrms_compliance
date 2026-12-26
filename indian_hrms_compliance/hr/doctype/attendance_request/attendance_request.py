@@ -128,8 +128,8 @@ class AttendanceRequest(Document):
 				"status": "Active",
 				"employee": self.employee,
 				"start_date": ("<=", self.from_date),
-				"end_date": (">=", self.to_date),
 			},
+			or_filters=[["end_date", ">=", self.to_date], ["end_date", "is", "not set"]],
 			pluck="shift_type",
 			order_by="start_date desc, creation desc",
 		)

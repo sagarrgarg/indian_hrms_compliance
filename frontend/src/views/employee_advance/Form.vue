@@ -54,6 +54,8 @@ const formFields = createResource({
 		return applyFilters(fields)
 	},
 	onSuccess(_) {
+		showExchangeRate()
+		if (props.id) return // a saved one has them, and may be somebody else's
 		employeeCurrency.reload().catch(() => {}) // handled in its onError
 		advanceAccount.reload()
 	},
@@ -93,13 +95,18 @@ const advanceAccount = createResource({
 // form scripts
 watch(
 	() => employeeAdvance.value.currency,
-	() => setExchangeRate()
+	(_currency, before) => {
+		// the one a saved advance comes with has its rate already
+		if (!props.id || before) setExchangeRate()
+		else showExchangeRate()
+	}
 )
 
 watch(companyCurrency, (currency) => {
 	if (!employeeAdvance.value.currency && employeeCurrency.error)
 		employeeAdvance.value.currency = currency
-	setExchangeRate()
+	if (!props.id) setExchangeRate()
+	else showExchangeRate()
 })
 
 // helper functions
@@ -145,20 +152,24 @@ function setExchangeRate() {
 	// company currencies load asynchronously: without one the server call fails
 	// (get_exchange_rate needs to_currency); the watcher below retries once loaded
 	if (!employeeAdvance.value.currency || !companyCurrency.value) return
-	const exchange_rate_field = formFields.data?.find(
-		(field) => field.fieldname === "exchange_rate"
-	)
+	showExchangeRate()
 
 	if (employeeAdvance.value.currency === companyCurrency.value) {
 		employeeAdvance.value.exchange_rate = 1
-		exchange_rate_field.hidden = 1
 	} else {
 		exchangeRate.fetch({
 			from_currency: employeeAdvance.value.currency,
 			to_currency: companyCurrency.value,
 		})
-		exchange_rate_field.hidden = 0
 	}
+}
+
+// only an advance in another currency has a rate to show
+function showExchangeRate() {
+	const { currency } = employeeAdvance.value
+	const field = formFields.data?.find((field) => field.fieldname === "exchange_rate")
+	if (field && currency && companyCurrency.value)
+		field.hidden = currency === companyCurrency.value ? 1 : 0
 }
 
 function validateForm() {}

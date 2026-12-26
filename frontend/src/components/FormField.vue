@@ -155,6 +155,7 @@ import { Autocomplete, DateTimePicker, ErrorMessage, Input, TextEditor } from "f
 import { computed, onMounted, inject } from "vue"
 
 import Link from "@/components/Link.vue"
+import { personOf } from "@/data/people"
 
 const __ = inject("$translate")
 
@@ -205,7 +206,7 @@ const isReadOnly = computed(() => {
 })
 
 // A field for a login never opens the list of all logins: the form says who can be chosen, and
-// until it has, only who is chosen already is there
+// until it has, only who is chosen already is there, by name
 const isLogin = computed(() => props.fieldtype === "Link" && props.options === "User")
 
 const selectionList = computed(() => {
@@ -213,7 +214,9 @@ const selectionList = computed(() => {
 		const known = props.documentList || []
 		const current = isLogin.value && props.modelValue
 		if (!current || known.some((option) => option.value === current)) return known
-		return [{ label: current, value: current }, ...known]
+		const person = personOf(current)
+		const label = person ? person.full_name || __("Name not available") : "…"
+		return [{ label, value: current, description: person?.designation || "" }, ...known]
 	} else if (props.fieldtype == "Select" && props.options) {
 		const options = props.options.split("\n")
 		return options.map((option) => ({

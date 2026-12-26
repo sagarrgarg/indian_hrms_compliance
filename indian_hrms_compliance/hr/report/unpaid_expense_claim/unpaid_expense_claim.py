@@ -18,6 +18,8 @@ def get_columns():
 	return [
 		_("Employee") + ":Link/Employee:120",
 		_("Employee Name") + "::120",
+		# by this column Frappe leaves out what somebody limited to some companies may not see
+		_("Company") + ":Link/Company:150",
 		_("Expense Claim") + ":Link/Expense Claim:120",
 		_("Sanctioned Amount") + ":Currency:120",
 		_("Paid Amount") + ":Currency:120",
@@ -36,6 +38,7 @@ def get_unclaimed_expese_claims(filters):
 		.select(
 			ec.employee,
 			ec.employee_name,
+			ec.company,
 			ec.name,
 			ec.total_sanctioned_amount,
 			ec.total_amount_reimbursed,

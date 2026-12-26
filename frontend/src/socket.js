@@ -3,6 +3,8 @@ import { io } from "socket.io-client"
 import { getCachedListResource } from "frappe-ui/src/resources/listResource"
 import { getCachedResource } from "frappe-ui/src/resources/resources"
 
+import { askAgain } from "@/utils/request"
+
 // Lightweight diagnostics — `localStorage.setItem("ihc-socket-debug", "1")`
 // in the browser console flips this on without a rebuild.
 const DEBUG = typeof window !== "undefined" && window.localStorage?.getItem("ihc-socket-debug") === "1"
@@ -37,12 +39,19 @@ export function initSocket() {
 	socket.on("reconnect_attempt", (n) => log("reconnect_attempt", n))
 	socket.on("connect_error", (e) => log("connect_error", e?.message || e))
 
+	// before the pages listen to it: what they ask then is asked of the server
+	socket.on("list_update", askAgain)
+
 	socket.on("indian_hrms_compliance:refetch_resource", (data) => {
 		log("refetch_resource", data?.cache_key)
 		if (!data?.cache_key) return
 		const resource =
 			getCachedResource(data.cache_key) || getCachedListResource(data.cache_key)
-		if (resource) {
+		const list = resource?.list || resource
+		if (resource && !list.fetched && !list.loading) {
+			log("  …not opened yet: the page asks when it is")
+		} else if (resource) {
+			askAgain()
 			resource.reload()
 		} else {
 			log("  …no cached resource registered under this key (no-op)")

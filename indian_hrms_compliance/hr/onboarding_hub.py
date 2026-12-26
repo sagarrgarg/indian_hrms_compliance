@@ -21,6 +21,8 @@ import frappe
 from frappe import _
 from frappe.utils import get_link_to_form, getdate, now_datetime, strip_html, today
 
+from indian_hrms_compliance.utils.jobs import on_its_own
+
 HR_HEAD = "HR Manager"
 HR_ROLES = ("HR Manager", "HR User", "System Manager")
 TASK_CLOSED = ("Completed", "Cancelled")
@@ -502,7 +504,15 @@ def reassign_from(user) -> int:
 def on_employee_update(doc, method=None):
 	"""Employee on_update: someone who stops being active hands their tasks on. ERPNext 16
 	also disables their login (on_user_update then does it first); ERPNext 15 does not."""
-	if doc.user_id and doc.status != "Active" and doc.has_value_changed("status"):
+	if (
+		doc.user_id
+		and doc.status != "Active"
+		and doc.has_value_changed("status")
+		# not when a virtual record is closed, or one of two jobs of the same person
+		and not frappe.db.exists(
+			"Employee", {"user_id": doc.user_id, "status": "Active", "name": ("!=", doc.name)}
+		)
+	):
 		reassign_from(doc.user_id)
 
 
@@ -523,7 +533,8 @@ def reassign_orphaned():
 	)
 	for user in holders:
 		if user and not usable(user):
-			reassign_from(user)
+			with on_its_own(f"Onboarding tasks of {user}"):
+				reassign_from(user)
 
 
 # ---------------------------------------------------------------- the assignee's app
@@ -659,4 +670,6 @@ def hand_to_hr(task: str, comment: str):
 
 
 def _full_name(user):
-	return frappe.db.get_value("User", user, "full_name", cache=True) or user
+	from indian_hrms_compliance.hr.people import name_of
+
+	return name_of(user)

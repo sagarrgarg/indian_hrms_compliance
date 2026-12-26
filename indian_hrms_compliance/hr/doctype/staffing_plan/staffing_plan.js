@@ -96,7 +96,7 @@ var set_number_of_positions = function (frm, cdt, cdn) {
 	let child = locals[cdt][cdn];
 	if (!child.designation) frappe.throw(__("Please enter the designation"));
 	frappe.call({
-		method: "indian_hrms_compliance.hr.doctype.staffing_plan.staffing_plan.get_designation_counts",
+		method: "indian_hrms_compliance.hr.doctype.staffing_plan.staffing_plan.counts_for_plan",
 		args: {
 			designation: child.designation,
 			company: frm.doc.company,

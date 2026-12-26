@@ -6,7 +6,10 @@ import frappe
 from frappe import _
 from frappe.utils import flt, getdate
 
+from indian_hrms_compliance.hr.employee_access import within_companies
 
+
+@within_companies
 def execute(filters=None):
 	return EmployeeHoursReport(filters).run()
 
@@ -24,7 +27,8 @@ class EmployeeHoursReport:
 		self.validate_standard_working_hours()
 
 	def validate_dates(self):
-		self.day_span = (self.to_date - self.from_date).days
+		# both days count
+		self.day_span = (self.to_date - self.from_date).days + 1
 
 		if self.day_span <= 0:
 			frappe.throw(_("From Date must come before To Date"))
@@ -127,30 +131,24 @@ class EmployeeHoursReport:
 		self.stats_by_employee = filtered_data
 
 	def generate_filtered_time_logs(self):
-		additional_filters = ""
-
-		filter_fields = ["employee", "project", "company"]
-
-		for field in filter_fields:
-			if self.filters.get(field):
-				if field == "project":
-					additional_filters += f" AND ttd.{field} = {self.filters.get(field)!r}"
-				else:
-					additional_filters += f" AND tt.{field} = {self.filters.get(field)!r}"
-
-		# nosemgrep: frappe-semgrep-rules.rules.frappe-using-db-sql
-		self.filtered_time_logs = frappe.db.sql(
-			f"""
-			SELECT tt.employee AS employee, ttd.hours AS hours, ttd.is_billable AS is_billable, ttd.project AS project
-			FROM `tabTimesheet Detail` AS ttd
-			JOIN `tabTimesheet` AS tt
-				ON ttd.parent = tt.name
-			WHERE tt.employee IS NOT NULL
-			AND tt.start_date BETWEEN '{self.filters.from_date}' AND '{self.filters.to_date}'
-			AND tt.end_date BETWEEN '{self.filters.from_date}' AND '{self.filters.to_date}'
-			{additional_filters}
-		"""
+		sheet = frappe.qb.DocType("Timesheet")
+		log = frappe.qb.DocType("Timesheet Detail")
+		query = (
+			frappe.qb.from_(log)
+			.join(sheet)
+			.on(log.parent == sheet.name)
+			.select(sheet.employee, log.hours, log.is_billable, log.project)
+			.where(
+				sheet.employee.isnotnull()
+				& (sheet.docstatus < 2)
+				& (sheet.start_date >= self.from_date)
+				& (sheet.end_date <= self.to_date)
+			)
 		)
+		for field, table in (("employee", sheet), ("company", sheet), ("project", log)):
+			if self.filters.get(field):
+				query = query.where(table[field] == self.filters.get(field))
+		self.filtered_time_logs = query.run()
 
 	def generate_stats_by_employee(self):
 		self.stats_by_employee = frappe._dict()
@@ -166,12 +164,14 @@ class EmployeeHoursReport:
 				self.stats_by_employee[emp]["non_billed_hours"] += flt(hours, 2)
 
 	def set_employee_department_and_name(self):
-		for emp in self.stats_by_employee:
-			emp_name = frappe.db.get_value("Employee", emp, "employee_name")
-			emp_dept = frappe.db.get_value("Employee", emp, "department")
-
-			self.stats_by_employee[emp]["department"] = emp_dept
-			self.stats_by_employee[emp]["employee_name"] = emp_name
+		for row in frappe.get_all(
+			"Employee",
+			filters={"name": ("in", list(self.stats_by_employee) or [""])},
+			fields=["name", "department", "employee_name"],
+		):
+			self.stats_by_employee[row.name].update(
+				{"department": row.department, "employee_name": row.employee_name}
+			)
 
 	def calculate_utilizations(self):
 		TOTAL_HOURS = flt(self.standard_working_hours * self.day_span, 2)

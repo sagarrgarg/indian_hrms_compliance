@@ -81,7 +81,7 @@
 								:href="`mailto:${dataSummary.data.dpo_email}`"
 								class="text-blue-600 font-medium"
 							>
-								{{ dataSummary.data.dpo_email }}
+								{{ dataSummary.data.dpo_name || __("Write an email") }}
 							</a>
 						</div>
 						<Button

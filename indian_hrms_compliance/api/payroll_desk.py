@@ -23,6 +23,9 @@ def _guard():
 
 def _resolve_company(company=None):
 	if company:
+		from indian_hrms_compliance.api.governance import _assert_company_in_scope
+
+		_assert_company_in_scope(company)
 		return company
 	from indian_hrms_compliance.api.cockpit import _scope_company
 
@@ -195,7 +198,12 @@ def get_run_preview(company, start_date, end_date, payroll_frequency="Monthly"):
 	if emp_names:
 		for row in frappe.get_all(
 			"Salary Structure Assignment",
-			filters={"employee": ("in", emp_names), "docstatus": 1, "company": company},
+			filters={
+				"employee": ("in", emp_names),
+				"docstatus": 1,
+				"company": company,
+				"from_date": ("<=", end_date),
+			},
 			fields=["employee", "base", "from_date"], order_by="from_date desc",
 		):
 			base_by_emp.setdefault(row.employee, flt(row.base))
@@ -235,9 +243,9 @@ def _payroll_filters(company, start_date, end_date, payroll_frequency):
 # --------------------------------------------------------------------------- run
 @frappe.whitelist()
 def run_payroll(company, start_date, end_date, payroll_frequency="Monthly"):
-	"""Create a Payroll Entry, pull eligible employees, and generate draft Salary
-	Slips. Returns the Payroll Entry so HR reviews & submits there (submission of
-	many slips is enqueued by the Payroll Entry itself)."""
+	"""Create and submit a Payroll Entry for the eligible employees, which makes their
+	Salary Slips as drafts (in the background for many). HR reviews the slips and
+	submits them from the entry."""
 	_guard()
 	company = _resolve_company(company)
 
@@ -257,16 +265,23 @@ def run_payroll(company, start_date, end_date, payroll_frequency="Monthly"):
 	pe.exchange_rate = 1
 	pe.cost_center = cost_center
 	pe.payroll_payable_account = payable
+	# the whole company, as the preview counts it: a default branch or department of the user
+	# would leave the others out without a word
+	for field in ("branch", "department", "designation", "grade"):
+		pe.set(field, None)
 	pe.flags.ignore_permissions = True
-	pe.insert()
-
 	pe.fill_employee_details()
 	count = len(pe.get("employees") or [])
-	if not count:
-		frappe.db.rollback()
-		frappe.throw(_("No eligible employees for {0} – {1}. Check salary assignments / already-processed slips.").format(start_date, end_date))
-
-	pe.save()
-	pe.create_salary_slips()
+	pe.insert()
+	pe.before_submit()  # what stops the run is said now, and no draft of it stays behind
+	# The slips are made as the entry is submitted, and a failure there takes back all that
+	# is not committed: the entry has to be there already to carry the reason.
 	frappe.db.commit()
-	return {"payroll_entry": pe.name, "employees": count, "route": f"/app/payroll-entry/{pe.name}"}
+	pe.submit()
+	pe.reload()
+	return {
+		"payroll_entry": pe.name,
+		"employees": count,
+		"failed": pe.status == "Failed",
+		"route": f"/app/payroll-entry/{pe.name}",
+	}

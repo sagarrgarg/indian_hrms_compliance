@@ -455,10 +455,9 @@ def get_offer_acceptance_rate(company: str | None = None, department: str | None
 	if department:
 		filters["department"] = department
 
-	total_offers = frappe.db.count("Job Offer", filters=filters)
-
-	filters["status"] = "Accepted"
-	total_accepted = frappe.db.count("Job Offer", filters=filters)
+	# through get_list: of the companies the user looks after
+	statuses = frappe.get_list("Job Offer", filters=filters, pluck="status")
+	total_offers, total_accepted = len(statuses), statuses.count("Accepted")
 
 	return {
 		"value": flt(total_accepted) / flt(total_offers) * 100 if total_offers else 0,

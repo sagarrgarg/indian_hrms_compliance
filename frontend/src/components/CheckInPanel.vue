@@ -104,13 +104,14 @@
 
 <script setup>
 import { createListResource, createResource, toast, FeatherIcon } from "frappe-ui"
-import { computed, inject, ref, onMounted, onBeforeUnmount } from "vue"
+import { computed, inject, ref } from "vue"
 import { IonModal, modalController } from "@ionic/vue"
 
 import { formatTimestamp } from "@/utils/formatters"
 import { settings } from "@/data/settings"
 import LocationHelp from "@/components/LocationHelp.vue"
 import { getPosition } from "@/composables/location"
+import { useListUpdate } from "@/composables/realtime"
 
 const DOCTYPE = "Employee Checkin"
 
@@ -250,17 +251,5 @@ const submitLog = (logType) => {
 	)
 }
 
-function onListUpdate(data) {
-	if (data.doctype === DOCTYPE) checkins.reload()
-}
-
-onMounted(() => {
-	socket.emit("doctype_subscribe", DOCTYPE)
-	socket.on("list_update", onListUpdate)
-})
-
-onBeforeUnmount(() => {
-	socket.emit("doctype_unsubscribe", DOCTYPE)
-	socket.off("list_update", onListUpdate) // only ours: other screens listen too
-})
+useListUpdate(socket, DOCTYPE, () => checkins.reload())
 </script>

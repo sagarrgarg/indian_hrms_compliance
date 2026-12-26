@@ -14,13 +14,23 @@ never a deduction) when the mapping names an lwf_employer_component.
 
 Opt-in & backward-compatible: nothing happens unless the Company has a
 Statutory Component Mapping pointing at the PT / LWF salary components.
+
+Both are for a month, or for a half year, and not for a slip: a second slip of the
+same month (weekly or twice-monthly pay) is charged on what the month comes to now,
+less what the earlier ones took.
 """
 
 from decimal import ROUND_HALF_UP, Decimal
 
 import frappe
 from frappe import _
+from frappe.query_builder.functions import Coalesce, Sum
 from frappe.utils import flt, getdate
+
+# In a state with half-yearly slabs, how many months of each half (April to September, October
+# to March) go by before a slip carries the tax: it is taken in August and in January, so that
+# it is with the local body before the half ends, and the months after only make up the difference.
+MONTHS_BEFORE_THE_TAX = {1: 4, 2: 3}
 
 
 def apply_state_statutory_overrides(slip):
@@ -35,21 +45,126 @@ def apply_state_statutory_overrides(slip):
 		return
 
 	month = getdate(slip.start_date).month
-	gender = frappe.db.get_value("Employee", slip.employee, "gender")
 
 	# --- Professional Tax (slab-driven) ---
 	if _sets_professional_tax(mapping, state):
-		from indian_hrms_compliance.overrides.pt_return_generator import _compute_expected_pt
-
-		pt = flt(_compute_expected_pt(state, flt(slip.gross_pay), gender, month))
-		_set_deduction(slip, mapping.pt_component, pt)
+		_set_deduction(slip, mapping.pt_component, professional_tax(slip, state, mapping.pt_component))
 
 	# --- LWF (only in the state's deduction months) ---
 	if _sets_welfare_fund(mapping, state, month):
-		employee, employer = lwf_amounts(state, lwf_wages(slip)) if flt(slip.payment_days) else (0, 0)
+		employee, employer = welfare_fund(slip, state, mapping) if flt(slip.payment_days) else (0, 0)
 		_set_deduction(slip, mapping.lwf_employee_component, employee)
 		if mapping.get("lwf_employer_component"):
 			_set_statistical_earning(slip, mapping.lwf_employer_component, employer)
+
+
+def professional_tax(slip, state, component):
+	"""What this slip deducts: the tax of its month, or of its half year, on the pay of the
+	whole month or half year, less what the slips before it deducted."""
+	from indian_hrms_compliance.overrides import pt_return_generator as pt
+
+	start = getdate(slip.start_date)
+	gender = frappe.db.get_value("Employee", slip.employee, "gender")
+	earlier = _earlier_slips(slip, component)
+	this_month = [row for row in earlier if getdate(row.start_date).month == start.month]
+	month_pay = flt(slip.gross_pay) + sum(flt(row.gross_pay) for row in this_month)
+
+	if not pt.has_half_yearly_slabs(state, gender, start):
+		due = pt._compute_expected_pt(state, month_pay, gender, start.month, on=start)
+		deducted = sum(flt(row.tax) for row in this_month)
+	else:
+		half = pt.half_year_of(start)
+		months_gone = (start.month - 4) % 6
+		months_to_come = 5 - months_gone
+		if _is_the_last_slip(slip):
+			months_to_come = 0
+		elif months_gone < MONTHS_BEFORE_THE_TAX[half]:
+			return 0
+		this_half = [row for row in earlier if pt.half_year_of(row.start_date) == half]
+		pay = flt(slip.gross_pay) + sum(flt(row.gross_pay) for row in this_half)
+		due = pt._compute_expected_pt(
+			state, pay + month_pay * months_to_come, gender, start.month, on=start
+		)
+		deducted = sum(flt(row.tax) for row in this_half)
+
+	due = flt(due) - deducted
+	if flt(state.get("pt_max_annual_cap")):
+		due = min(due, flt(state.pt_max_annual_cap) - sum(flt(row.tax) for row in earlier))
+	return max(due, 0)
+
+
+def welfare_fund(slip, state, mapping):
+	"""(employee, employer) of the month, less what an earlier slip of the month took."""
+	wages, taken, paid = lwf_wages(slip), 0, 0
+	month = getdate(slip.start_date).month
+	for row in _earlier_slips(slip, mapping.get("pt_component")):
+		if getdate(row.start_date).month != month:
+			continue
+		other = frappe.get_doc("Salary Slip", row.name)
+		wages += lwf_wages(other)
+		taken += _amount_of(other, "deductions", mapping.lwf_employee_component)
+		paid += _amount_of(other, "earnings", mapping.get("lwf_employer_component"))
+	employee, employer = lwf_amounts(state, wages)
+	return max(flt(employee) - taken, 0), max(flt(employer) - paid, 0)
+
+
+def _amount_of(slip, table, component):
+	return sum(flt(row.amount) for row in slip.get(table) or [] if row.salary_component == component)
+
+
+def _is_the_last_slip(slip):
+	relieving_date = frappe.db.get_value("Employee", slip.employee, "relieving_date")
+	return bool(relieving_date and slip.end_date and getdate(relieving_date) <= getdate(slip.end_date))
+
+
+def _earlier_slips(slip, tax_component):
+	"""The employee's slips of this tax year (April to March) that begin before this one and
+	were earned in the same state, each with the professional tax it deducted: what another
+	state was paid is no part of this one's. Not the later ones: a slip worked out again must
+	come to what it came to before they were made."""
+	from indian_hrms_compliance.overrides._state_resolver import resolve_slip_state
+
+	start = getdate(slip.start_date)
+	key = (slip.employee, start, tax_component, slip.get("branch"))
+	known = getattr(slip, "_slips_before", None)
+	if known and known[0] == key:
+		return known[1]
+
+	SalarySlip = frappe.qb.DocType("Salary Slip")
+	Row = frappe.qb.DocType("Salary Detail")
+	rows = (
+		frappe.qb.from_(SalarySlip)
+		.left_join(Row)
+		.on(
+			(Row.parent == SalarySlip.name)
+			& (Row.parentfield == "deductions")
+			& (Row.salary_component == (tax_component or ""))
+		)
+		.select(
+			SalarySlip.name,
+			SalarySlip.start_date,
+			SalarySlip.gross_pay,
+			SalarySlip.branch,
+			Coalesce(Sum(Row.amount), 0).as_("tax"),
+		)
+		.where(
+			(SalarySlip.employee == slip.employee)
+			& (SalarySlip.docstatus < 2)
+			& (SalarySlip.name != (slip.name or ""))
+			& (SalarySlip.start_date >= start.replace(year=start.year - (start.month < 4), month=4, day=1))
+			& (SalarySlip.start_date < start)
+		)
+		.groupby(SalarySlip.name, SalarySlip.start_date, SalarySlip.gross_pay, SalarySlip.branch)
+	).run(as_dict=True)
+	if rows:
+		here = resolve_slip_state(slip)
+		states = {
+			branch: resolve_slip_state(frappe._dict(employee=slip.employee, branch=branch))
+			for branch in {row.branch for row in rows}
+		}
+		rows = [row for row in rows if states[row.branch] == here]
+	slip._slips_before = (key, rows)
+	return rows
 
 
 def written_by_state_rules(slip, among=None):
@@ -100,9 +215,9 @@ def _rules_for(slip, say=False):
 	if not (mapping.get("pt_component") or mapping.get("lwf_employee_component")):
 		return None, None
 
-	from indian_hrms_compliance.overrides._state_resolver import resolve_employee_state
+	from indian_hrms_compliance.overrides._state_resolver import resolve_slip_state
 
-	state_code = resolve_employee_state(slip.employee)
+	state_code = resolve_slip_state(slip)
 	if not state_code or not frappe.db.exists("Indian State", state_code):
 		# said once for a slip, however often it is worked out
 		if (

@@ -227,8 +227,10 @@ const dialog = computed(() => {
 			button: "Update",
 			action: updateShiftAssigment,
 			actionDisabled:
-				form.status === shiftAssignment.value?.doc?.status &&
-				form.end_date === shiftAssignment.value?.doc?.end_date,
+				!shiftAssignment.value?.doc ||
+				shiftAssignment.value.get.loading ||
+				(form.status === shiftAssignment.value.doc.status &&
+					form.end_date === shiftAssignment.value.doc.end_date),
 		};
 	return {
 		title: "New Shift Assignment",
@@ -307,6 +309,7 @@ watch(
 
 		if (props.shiftAssignmentName) {
 			shiftAssignment.value = getShiftAssignment(props.shiftAssignmentName);
+			shiftAssignment.value.setValue.error = null;
 			if (props.selectedCell) selectedDate.value = props.selectedCell.date;
 		} else {
 			Object.assign(form, formObject);
@@ -316,6 +319,21 @@ watch(
 			form.start_date = props.selectedCell.date;
 			form.end_date = props.selectedCell.date;
 		}
+	},
+);
+
+// An assignment opened before comes from the memory of the page first, and then from the server:
+// the form shows either, never an empty one that Update would save.
+watch(
+	() => props.isDialogOpen && props.shiftAssignmentName && shiftAssignment.value?.doc,
+	(doc, before) => {
+		if (!doc || doc.name !== props.shiftAssignmentName) return;
+		// a refused Update puts the old values back in the memory, and what was typed stays here
+		if (before?.name === doc.name && shiftAssignment.value?.setValue.error) return;
+		Object.keys(form).forEach((key) => {
+			form[key as keyof Form] = doc[key];
+		});
+		if (form.shift_schedule_assignment) shiftSchedule.fetch();
 	},
 );
 
@@ -363,12 +381,6 @@ const getShiftAssignment = (name: string) =>
 	createDocumentResource({
 		doctype: "Shift Assignment",
 		name: name,
-		onSuccess: (data: Record<string, any>) => {
-			Object.keys(form).forEach((key) => {
-				form[key as keyof Form] = data[key];
-			});
-			if (form.shift_schedule_assignment) shiftSchedule.fetch();
-		},
 		onError(error: { messages: string[] }) {
 			raiseToast("error", error.messages[0]);
 		},

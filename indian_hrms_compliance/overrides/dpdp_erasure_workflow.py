@@ -6,6 +6,9 @@
 State machine:
   Filed → Under Legal Review → Decision Made → Executed
                             ↘ Rejected
+
+No action leads to Executed: the button Execute Erasure on the form erases the
+data and sets the state with it (data_erasure_request.execute_erasure).
 """
 
 import frappe
@@ -33,7 +36,6 @@ def setup_data_erasure_workflow():
 		"Send for Legal Review",
 		"Record Legal Outcome",
 		"Reject Request",
-		"Execute Erasure",
 	]
 	for action in action_specs:
 		if not frappe.db.exists("Workflow Action Master", action):
@@ -79,13 +81,6 @@ def setup_data_erasure_workflow():
 					"state": "Under Legal Review",
 					"action": "Reject Request",
 					"next_state": "Rejected",
-					"allowed": "HR Manager",
-					"allow_self_approval": 1,
-				},
-				{
-					"state": "Decision Made",
-					"action": "Execute Erasure",
-					"next_state": "Executed",
 					"allowed": "HR Manager",
 					"allow_self_approval": 1,
 				},

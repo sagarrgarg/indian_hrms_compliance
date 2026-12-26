@@ -60,7 +60,7 @@
 					>
 						<div class="flex flex-row items-center gap-2 text-sm font-semibold text-green-800">
 							<FeatherIcon name="check-circle" class="h-4 w-4" />
-							{{ __("Approved by {0}", [task.approved_by_name || task.approved_by]) }}
+							{{ __("Approved by {0}", [task.approved_by_name]) }}
 						</div>
 						<div v-if="task.approved_at" class="text-xs text-green-700">
 							{{ dayjs(task.approved_at).format("D MMM YYYY, h:mm a") }}
@@ -170,24 +170,21 @@
 							:placeholder="__('Enter measured value')"
 						/>
 
-						<div
-							v-if="task.completion_type === 'Document Upload'"
-							class="flex flex-col gap-2"
-						>
+						<div v-if="task.needs_file" class="flex flex-col gap-2">
 							<label class="text-sm text-gray-600">{{ __("Attachment") }}</label>
 							<input
 								type="file"
 								class="text-sm"
 								@change="onFileSelect"
 							/>
-							<span v-if="uploadedFileUrl" class="text-xs text-green-600">
+							<span v-if="uploadedFileUrl || task.task_attachment" class="text-xs text-green-600">
 								{{ __("File ready") }}
 							</span>
 						</div>
 
 						<div v-if="task.delegated_from" class="flex flex-col gap-2">
 							<div class="text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded p-2">
-								{{ __("Leave cover — delegated from {0}. Record who actually performed it.", [task.delegated_from]) }}
+								{{ __("Leave cover — delegated from {0}. Record who actually performed it.", [task.delegated_from_name]) }}
 							</div>
 							<FormControl
 								type="autocomplete"
@@ -234,7 +231,11 @@
 					</div>
 				</div>
 
-				<EmptyState v-else :message="__('Task not found')" />
+				<div v-else-if="found.error" class="flex flex-col items-center gap-2 pt-4">
+					<EmptyState :message="__('This could not be loaded.')" />
+					<Button :loading="found.loading" @click="found.reload().catch(() => {})">{{ __("Try Again") }}</Button>
+				</div>
+				<EmptyState v-else-if="!found.loading" :message="__('Task not found')" />
 			</div>
 		</ion-content>
 
@@ -310,12 +311,11 @@ import { FileAttachment } from "@/composables"
 
 import {
 	myTasks as tasks,
-	myTaskSummary,
+	myTeam,
 	completeTask,
 	reopenTask,
 	cannotDo,
 } from "@/data/tasks"
-import { employees } from "@/data/employees"
 import { showError, showSuccess } from "@/utils/toasts"
 
 const props = defineProps({
@@ -335,18 +335,29 @@ const uploadedFileUrl = ref("")
 const isUploading = ref(false)
 const performedBy = ref(null)
 
+// who can have done a job of leave cover: the team, or the manager who stands in
 const employeeOptions = computed(() =>
-	(employees.data || [])
-		.filter((e) => e.status === "Active")
-		.map((e) => ({ label: `${e.employee_name} (${e.name})`, value: e.name })),
+	(myTeam.data || []).map((e) => ({
+		label: e.is_self ? e.employee_name : `${e.employee_name} (${e.name})`,
+		value: e.name,
+	})),
 )
 
-const task = computed(() => tasks.data?.find((t) => t.name === props.id))
+const found = createResource({
+	url: "indian_hrms_compliance.api.get_my_task_instance",
+	makeParams: () => ({ name: props.id }),
+})
+watch(() => props.id, () => found.fetch().catch(() => {}), { immediate: true })
+const task = computed(() => (found.data?.name === props.id ? found.data : null))
+watch(
+	() => task.value?.delegated_from,
+	(from) => from && !myTeam.data && myTeam.fetch(),
+	{ immediate: true },
+)
 const requiresApproval = computed(() => !!task.value?.requires_approval)
 
 function onGiven() {
 	tasks.reload()
-	myTaskSummary.reload()
 	router.back()
 }
 
@@ -366,6 +377,7 @@ async function onCannotDo() {
 	if (role !== "confirm" || !reason) return
 	try {
 		await cannotDo.submit({ goal_name: task.value.name, reason })
+		found.reload()
 		tasks.reload()
 		showSuccess(__("Sent to your manager"))
 	} catch (e) {
@@ -431,12 +443,9 @@ const isSubmitDisabled = computed(() => {
 		return true
 	}
 	if (task.value?.completion_type === "Numeric Entry") {
-		return numericValue.value === null || numericValue.value === ""
+		if (numericValue.value === null || numericValue.value === "") return true
 	}
-	if (task.value?.completion_type === "Document Upload") {
-		return !uploadedFileUrl.value
-	}
-	return false
+	return Boolean(task.value?.needs_file && !uploadedFileUrl.value && !task.value.task_attachment)
 })
 
 async function onFileSelect(e) {
@@ -481,7 +490,6 @@ function onComplete() {
 				iconClasses: "text-green-500",
 			})
 			tasks.reload()
-			myTaskSummary.reload()
 			router.back()
 		},
 		onError(error) {
@@ -509,7 +517,6 @@ function onReopen() {
 					iconClasses: "text-amber-500",
 				})
 				tasks.reload()
-				myTaskSummary.reload()
 				router.back()
 			},
 			onError(error) {

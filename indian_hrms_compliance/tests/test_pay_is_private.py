@@ -133,7 +133,6 @@ class TestPayIsPrivate(HiringFixtures):
 		"""A new report for employees has to say whose rows it shows."""
 		from frappe.modules import scrub
 
-		open_to_all = {"Project Profitability"}  # no employee in it
 		for report in frappe.get_all(
 			"Has Role",
 			filters={"parenttype": "Report", "role": ("in", ("Employee", "Employee Self Service"))},
@@ -141,7 +140,7 @@ class TestPayIsPrivate(HiringFixtures):
 			distinct=True,
 		):
 			row = frappe.db.get_value("Report", report, ["module", "report_type", "is_standard"], as_dict=True)
-			if row.module not in ("HR", "Payroll") or row.report_type != "Script Report" or report in open_to_all:
+			if row.module not in ("HR", "Payroll") or row.report_type != "Script Report":
 				continue
 			with self.subTest(report):
 				name = scrub(report)

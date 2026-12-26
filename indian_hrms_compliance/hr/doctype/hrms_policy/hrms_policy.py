@@ -24,9 +24,12 @@ from indian_hrms_compliance.hr import compliance_owner, work
 from indian_hrms_compliance.hr.doctype.employee_policy_acknowledgement.employee_policy_acknowledgement import (
 	close_pending,
 )
+from indian_hrms_compliance.utils.jobs import on_its_own
 
 HR_ROLES = {"HR Manager", "HR User", "System Manager"}
 POLICY, SOP = "Policy", "SOP"
+# more people than this are asked to sign in the background
+AT_ONCE = 50
 
 
 class HRMSPolicy(Document):
@@ -137,9 +140,23 @@ class HRMSPolicy(Document):
 
 	def create_acknowledgements(self):
 		"""A pending acknowledgement for everybody it is for."""
-		created = sum(_enrol(emp, self) for emp in people_of(self))
+		people = people_of(self)
+		if len(people) > AT_ONCE:
+			# a row, a notice and a mail for each: a whole company does not wait on the button
+			frappe.enqueue(
+				enrol_people_of, queue="long", policy=self.name, enqueue_after_commit=True, timeout=3600
+			)
+			frappe.msgprint(_("{0} people will be asked to read and sign it.").format(len(people)))
+			return
+		created = enrol_all(people, self)
 		if created:
 			frappe.msgprint(_("{0} people are asked to read and sign it.").format(created))
+
+
+def enrol_people_of(policy):
+	"""In the background: a pending acknowledgement for everybody the policy is for."""
+	doc = frappe.get_doc("HRMS Policy", policy)
+	enrol_all(people_of(doc), doc)
 
 
 def people_of(policy) -> list:
@@ -163,12 +180,12 @@ def follow_holders(kras=None):
 		filters=filters,
 		fields=["name", "policy_name", "version", "company", "kind", "kra", "superseded_by"],
 	):
-		people = people_of(sop)
-		close_pending(sop.name, keep=[emp.name for emp in people])
-		# one already replaced by a version that takes effect later: they sign the later one
-		if not sop.superseded_by:
-			for emp in people:
-				_enrol(emp, sop)
+		with on_its_own(f"Signatures of {sop.name}"):
+			people = people_of(sop)
+			close_pending(sop.name, keep=[emp.name for emp in people])
+			# one already replaced by a version that takes effect later: they sign the later one
+			if not sop.superseded_by:
+				enrol_all(people, sop)
 
 
 # ---- versions ----
@@ -382,6 +399,19 @@ def create_acknowledgements_for_employee(employee_name, only_policies=None):
 	)
 
 
+def enrol_all(people, policy) -> int:
+	"""How many were asked: whoever has had it already is not asked again."""
+	had = dict(
+		frappe.get_all(
+			"Employee Policy Acknowledgement",
+			filters={"policy": policy.name},
+			fields=["employee", "status"],
+			as_list=True,
+		)
+	)
+	return sum(_enrol(emp, policy) for emp in people if had.get(emp.name) in (None, "Closed"))
+
+
 def _enrol(emp, policy):
 	"""One pending acknowledgement, and the employee told of it. 1 if made, 0 if they had it."""
 	of = {"employee": emp.name, "policy": policy.name}
@@ -495,10 +525,11 @@ def send_overdue_policy_ack_reminders():
 	# NULL-safe overdue filter — same pattern as the Task version.
 	overdue_names = frappe.db.sql(
 		"""
-		SELECT name FROM `tabEmployee Policy Acknowledgement`
-		WHERE status = 'Pending'
-		  AND due_date < %s
-		  AND (last_reminder_sent_on IS NULL OR last_reminder_sent_on != %s)
+		SELECT ack.name FROM `tabEmployee Policy Acknowledgement` ack
+		JOIN `tabEmployee` emp ON emp.name = ack.employee AND emp.status = 'Active'
+		WHERE ack.status = 'Pending'
+		  AND ack.due_date < %s
+		  AND (ack.last_reminder_sent_on IS NULL OR ack.last_reminder_sent_on != %s)
 		""",
 		(today_d, today_d),
 		as_dict=False,
@@ -555,16 +586,14 @@ def send_overdue_policy_ack_reminders():
 	# (b) Digest email to HR — gated by HR Settings
 	if not int(frappe.db.get_single_value("HR Settings", "send_overdue_policy_hr_digest") or 0):
 		return
-	from indian_hrms_compliance.hr.utils import get_users_with_roles
+	from indian_hrms_compliance.hr.utils import rows_for_hr
 	from indian_hrms_compliance.utils.settings import hr_alerts_role
 
-	recipients_role = hr_alerts_role()
+	for users, rows in rows_for_hr(overdue, hr_alerts_role()):
+		_mail_overdue_digest(users, rows, today_d)
 
-	hr_users = get_users_with_roles(recipients_role)
 
-	if not hr_users:
-		return
-
+def _mail_overdue_digest(hr_users, overdue, today_d):
 	by_company = defaultdict(list)
 	for ack in overdue:
 		by_company[ack.company].append(ack)

@@ -10,7 +10,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import flt, getdate, nowdate
+from frappe.utils import cint, flt, nowdate
 
 from indian_hrms_compliance.api import get_current_employee
 
@@ -78,12 +78,7 @@ def get_my_tax_declaration():
 		order_by="exemption_category asc, name asc",
 	)
 
-	existing = frappe.db.get_value(
-		"Employee Tax Exemption Declaration",
-		{"employee": employee, "payroll_period": period},
-		["name", "docstatus", "total_declared_amount", "total_exemption_amount"],
-		as_dict=True,
-	)
+	existing = _my_declaration(employee, period)
 	rows = []
 	if existing:
 		rows = frappe.get_all(
@@ -92,10 +87,10 @@ def get_my_tax_declaration():
 			fields=["exemption_sub_category", "exemption_category", "max_amount", "amount"],
 		)
 
-	# Projected annual income from the latest Salary Structure Assignment base.
+	# Projected annual income from the base of the Salary Structure Assignment in force.
 	base = frappe.db.get_value(
 		"Salary Structure Assignment",
-		{"employee": employee, "docstatus": 1},
+		{"employee": employee, "docstatus": 1, "from_date": ("<=", nowdate())},
 		"base",
 		order_by="from_date desc",
 	)
@@ -111,13 +106,51 @@ def get_my_tax_declaration():
 		"sub_categories": sub_cats,
 		"declaration": existing,
 		"rows": rows,
+		"house_rent": _house_rent(emp.company, existing),
 		"projected_annual_income": annual_income,
 		"editable": not existing or existing.docstatus == 0,
 	}
 
 
+def _my_declaration(employee, period):
+	"""The declaration of the period that stands: a cancelled one is out of the way."""
+	name = frappe.db.get_value(
+		"Employee Tax Exemption Declaration",
+		{"employee": employee, "payroll_period": period, "docstatus": ("<", 2)},
+	)
+	if not name:
+		return None
+	doc = frappe.get_doc("Employee Tax Exemption Declaration", name)
+	fields = (
+		"name",
+		"docstatus",
+		"total_declared_amount",
+		"total_exemption_amount",
+		"monthly_house_rent",
+		"rented_in_metro_city",
+		"annual_hra_exemption",
+	)
+	return frappe._dict({field: doc.get(field) for field in fields})
+
+
+def _house_rent(company, declaration):
+	"""The rent somebody declares is not exempt as it stands: what is exempt is worked out from
+	the pay (section 10(13A)), so it has its own fields. None where the company has not said
+	which components are the basic pay and the HRA."""
+	if not frappe.get_meta("Employee Tax Exemption Declaration").has_field("monthly_house_rent"):
+		return None
+	if not all(frappe.db.get_value("Company", company, ["basic_component", "hra_component"]) or [None]):
+		return None
+	declaration = declaration or {}
+	return {
+		"monthly_house_rent": flt(declaration.get("monthly_house_rent")),
+		"rented_in_metro_city": declaration.get("rented_in_metro_city") or 0,
+		"exempt": flt(declaration.get("annual_hra_exemption")),
+	}
+
+
 @frappe.whitelist()
-def save_my_tax_declaration(declarations, submit=0):
+def save_my_tax_declaration(declarations, submit=0, monthly_house_rent=0, rented_in_metro_city=0):
 	employee = get_current_employee()
 	emp = frappe.db.get_value("Employee", employee, ["employee_name", "company"], as_dict=True)
 	period = _current_period(emp.company)
@@ -127,12 +160,7 @@ def save_my_tax_declaration(declarations, submit=0):
 	declarations = json.loads(declarations) if isinstance(declarations, str) else (declarations or [])
 	rows = [d for d in declarations if flt(d.get("amount")) > 0]
 
-	existing = frappe.db.get_value(
-		"Employee Tax Exemption Declaration",
-		{"employee": employee, "payroll_period": period},
-		["name", "docstatus"],
-		as_dict=True,
-	)
+	existing = _my_declaration(employee, period)
 	if existing and existing.docstatus == 1:
 		frappe.throw(_("Your declaration for this period is already submitted. Contact HR to revise."))
 
@@ -149,6 +177,9 @@ def save_my_tax_declaration(declarations, submit=0):
 			"exemption_sub_category": r.get("exemption_sub_category"),
 			"amount": flt(r.get("amount")),
 		})
+	if _house_rent(emp.company, None) is not None:
+		doc.monthly_house_rent = max(flt(monthly_house_rent), 0)
+		doc.rented_in_metro_city = cint(rented_in_metro_city)
 	doc.flags.ignore_permissions = True
 	doc.save()
 	if int(submit or 0):
@@ -202,6 +233,15 @@ def compare_tax_regimes(annual_income, total_deductions=0, hra_exemption=0):
 
 
 # --------------------------------------------------------------- proofs
+def _own_file(file_url):
+	"""The file the caller uploaded; a link to somebody else's is refused."""
+	if not file_url:
+		return None
+	if not frappe.db.exists("File", {"file_url": file_url, "owner": frappe.session.user}):
+		frappe.throw(_("Attach the proof again: the file was not found among your uploads."))
+	return file_url
+
+
 @frappe.whitelist()
 def submit_tax_proof(declaration, proofs=None):
 	"""Create a Proof Submission mirroring a submitted declaration. `proofs` is
@@ -229,6 +269,7 @@ def submit_tax_proof(declaration, proofs=None):
 			"exemption_sub_category": p.get("exemption_sub_category"),
 			"type_of_proof": p.get("type_of_proof") or "Other",
 			"amount": flt(p.get("amount")),
+			"attach_proof": _own_file(p.get("file_url")),
 		})
 	doc.flags.ignore_permissions = True
 	doc.insert()

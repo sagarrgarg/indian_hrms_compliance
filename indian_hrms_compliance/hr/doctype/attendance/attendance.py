@@ -422,13 +422,14 @@ def mark_bulk_attendance(data: str | dict):
 				"Bulk attendance marking is already in progress for employee {0}. You can monitor the job status {1}"
 			).format(frappe.bold(data.employee), get_link_to_form("RQ Job", get_job(job_id).id, label="here"))
 		frappe.msgprint(message, allow_dangerous_html=True)
-	else:
-		process_bulk_attendance_in_batches(data)
+	elif not process_bulk_attendance_in_batches(data):
 		frappe.msgprint(_("Attendance marked successfully."), alert=True)
 
 
-def process_bulk_attendance_in_batches(data, chunk_size=20):
+def process_bulk_attendance_in_batches(data, chunk_size=20) -> list:
+	"""Mark the days, and tell the user which of them were refused and why. Returns those."""
 	savepoint = "mark_bulk_attendance"
+	refused = []
 	for days in create_batch(data.unmarked_days, chunk_size):
 		for attendance_date in days:
 			try:
@@ -443,12 +444,29 @@ def process_bulk_attendance_in_batches(data, chunk_size=20):
 				}
 				attendance = frappe.get_doc(doc_dict).insert()
 				attendance.submit()
-			except (DuplicateAttendanceError, OverlappingShiftAttendanceError, Exception):
+			except Exception as e:
 				if not frappe.flags.in_test:
 					frappe.db.rollback(save_point=savepoint)
-				continue
+				if not isinstance(e, frappe.ValidationError):
+					frappe.log_error(title=f"Bulk attendance failed for {data.employee}")
+				refused.append((attendance_date, frappe.utils.strip_html(str(e)) or type(e).__name__))
+				frappe.clear_messages()
 		if not frappe.flags.in_test:
 			frappe.db.commit()  # nosemgrep
+
+	if refused:
+		message = {
+			"title": _("{0} of {1} days were not marked").format(len(refused), len(data.unmarked_days)),
+			"message": "<br>".join(
+				f"{format_date(day)}: {frappe.utils.escape_html(reason)}" for day, reason in refused
+			),
+			"indicator": "orange",
+		}
+		if frappe.request:
+			frappe.msgprint(message["message"], title=message["title"], indicator="orange")
+		else:  # a background job
+			frappe.publish_realtime("msgprint", message, user=frappe.session.user)
+	return refused
 
 
 @frappe.whitelist()
@@ -513,28 +531,36 @@ def repost_attendance(
 	is the deliberate overwrite primitive for the heal/backfill flows: it creates
 	attendance when none exists, and otherwise upgrades an existing **auto-marked
 	Absent** record in place (the same ``db_set`` overwrite used by Attendance
-	Request). It never disturbs a record that is already present, or one backed by a
-	leave application or attendance request.
+	Request), or one that was made from the first of the day's punches while a device
+	was still sending the rest, when the hours have grown. It never disturbs a record
+	that somebody marked by hand, one backed by a leave application or attendance request, or
+	the hours of another shift of the day.
 
 	Returns the attendance name it created/updated, or ``None`` if it declined to
 	touch an existing record.
 	"""
-	existing = frappe.db.get_value(
+	of_the_day = frappe.get_all(
 		"Attendance",
-		{"employee": employee, "attendance_date": attendance_date, "docstatus": ("!=", 2)},
-		["name", "status", "leave_application", "attendance_request"],
-		as_dict=True,
+		filters={"employee": employee, "attendance_date": attendance_date, "docstatus": ("!=", 2)},
+		fields=["name", "status", "shift", "working_hours", "leave_application", "attendance_request"],
 	)
+	of_the_day.sort(key=lambda row: row.shift != shift)
+	existing = of_the_day[0] if of_the_day else None
 	log_names = [log.get("name") for log in logs] if logs else []
 	attendance_name = None
 
 	if existing:
-		# Only ever rewrite a plain auto-marked Absent. Leave/attendance-request-backed
-		# days and already-present days are authoritative and must not be overwritten.
-		if existing.status != "Absent" or existing.leave_application or existing.attendance_request:
+		# Leave/attendance-request-backed days and days marked by hand are authoritative.
+		if existing.leave_application or existing.attendance_request:
+			return None
+		if existing.status != "Absent" and not (
+			existing.shift in (shift, None, "")
+			and flt(working_hours) > flt(existing.working_hours)
+			and frappe.db.exists("Employee Checkin", {"attendance": existing.name})
+		):
 			return None
 
-		if existing.status == status:
+		if existing.status == status == "Absent":
 			attendance_name = existing.name
 		else:
 			doc = frappe.get_doc("Attendance", existing.name)
@@ -553,7 +579,9 @@ def repost_attendance(
 			)
 			doc.add_comment(
 				"Info",
-				_("Status changed from Absent to {0} after late check-in sync.").format(_(status)),
+				_("Status changed from {0} to {1} ({2} hours) after late check-in sync.").format(
+					_(existing.status), _(status), flt(working_hours, 2)
+				),
 			)
 			attendance_name = existing.name
 	else:
@@ -607,6 +635,11 @@ def backfill_absent_gaps(company=None, from_date=None, to_date=None, shift_type=
 	"""
 	if not ({"HR Manager", "System Manager"} & set(frappe.get_roles())):
 		frappe.throw(_("Not permitted to backfill attendance."), frappe.PermissionError)
+	from indian_hrms_compliance.api import _hr_company_scope
+	from indian_hrms_compliance.api.governance import _assert_company_in_scope
+
+	_assert_company_in_scope(company)
+	scope = None if company else _hr_company_scope(frappe.session.user)
 
 	preview = cint(preview)
 	filters = [
@@ -618,6 +651,8 @@ def backfill_absent_gaps(company=None, from_date=None, to_date=None, shift_type=
 	]
 	if company:
 		filters.append(["company", "=", company])
+	elif scope is not None:
+		filters.append(["company", "in", scope])
 	if shift_type:
 		filters.append(["shift", "=", shift_type])
 	if from_date:

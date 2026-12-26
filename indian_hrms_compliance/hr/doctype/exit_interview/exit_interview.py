@@ -89,9 +89,9 @@ def send_exit_questionnaire(interviews):
 			)
 			interview.db_set("questionnaire_email_sent", 1)
 			interview.notify_update()
-			email_success.append(email)
+			email_success.append(get_link_to_form("Employee", employee.name, employee.employee_name))
 		else:
-			email_failure.append(get_link_to_form("Employee", employee.name))
+			email_failure.append(get_link_to_form("Employee", employee.name, employee.employee_name))
 
 	show_email_summary(email_success, email_failure)
 
@@ -134,7 +134,7 @@ def show_email_summary(email_success, email_failure):
 	if message and email_failure:
 		message += "<br><br>"
 	if email_failure:
-		message += _("Sending Failed due to missing email information for employee(s): {1}").format(
+		message += _("Sending Failed due to missing email information for employee(s): {0}").format(
 			", ".join(email_failure)
 		)
 

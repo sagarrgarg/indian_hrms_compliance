@@ -1,18 +1,35 @@
 # Copyright (c) 2022, Frappe Technologies Pvt. Ltd. and contributors
 # For license information, please see license.txt
 
-from pypika import CustomFunction
+from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.query_builder.functions import Avg
-from frappe.utils import cint, flt
+from frappe.query_builder.functions import Avg, Count
+from frappe.utils import cint, flt, getdate
 from frappe.utils.nestedset import NestedSet
 
 from indian_hrms_compliance.hr.doctype.appraisal_cycle.appraisal_cycle import validate_active_appraisal_cycle
 from indian_hrms_compliance.hr.kpi import is_done
 from indian_hrms_compliance.hr.utils import validate_active_employee
 from indian_hrms_compliance.hr.work import target_for
+
+
+HR_ROLES = {"HR Manager", "HR User", "System Manager"}
+# who does the job and what was asked: changed by giving it to somebody else, or by HR
+ASKED = (
+	"employee",
+	"kra",
+	"period_label",
+	"start_date",
+	"end_date",
+	"due_date",
+	"target_value",
+	"delegated_from",
+	"accountable_parent",
+)
+# what was handed in. After that the job is opened again to change it
+HANDED_IN = ("numeric_value", "task_attachment")
 
 
 class Goal(NestedSet):
@@ -57,10 +74,18 @@ class Goal(NestedSet):
 		Reminder back-fills use `db.set_value`, which bypasses validate entirely,
 		so they are unaffected.
 		"""
-		if self.goal_type != "Task Instance" or self.flags.get("ihc_governed_write"):
-			return
-
 		before = self.get_doc_before_save()
+		if "Task Instance" not in (self.goal_type, before and before.goal_type) or self.flags.get(
+			"ihc_governed_write"
+		):
+			return
+		by_hr = self.is_hr_about_another()
+		if not before and not self.flags.ignore_permissions and not by_hr:
+			frappe.throw(
+				_("Jobs are given out by the system, or by a manager in the app."),
+				frappe.PermissionError,
+				title=_("Not Allowed"),
+			)
 
 		# 1. Approval/submission stamps are system-owned — never client-editable.
 		stamp_fields = (
@@ -91,29 +116,32 @@ class Goal(NestedSet):
 		#    `approver_user` / `approver_role` at a friendly colleague. The only
 		#    legitimate writers of these are the scheduler at INSERT (before is
 		#    None → exempt) and leave-cover delegation via `db.set_value` (bypasses
-		#    validate entirely → exempt).
+		#    validate entirely → exempt). As a SMART goal it would leave the score.
 		if before:
-			for f in ("task_template", "approver_user", "approver_role"):
-				if not self.meta.has_field(f):
-					continue
-				if (self.get(f) or None) != (before.get(f) or None):
-					frappe.throw(
-						_("A task's template and approver routing cannot be changed directly."),
-						frappe.PermissionError,
-						title=_("Not Allowed"),
-					)
-
-		# 3. Closed means not needed, and counts for nobody. That is for the manager to say
-		#    (hr/task_moves.py), or for HR about somebody else.
-		if self.status == "Closed" and (not before or before.status != "Closed"):
-			user = frappe.session.user
-			own = frappe.db.get_value("Employee", self.employee, "user_id") == user
-			if own or not {"HR Manager", "HR User", "System Manager"} & set(frappe.get_roles(user)):
+			if self._first_changed(before, ("goal_type", "task_template", "approver_user", "approver_role")):
 				frappe.throw(
-					_("Say that you cannot do it. Your manager decides whether it is needed."),
+					_("A task's template and approver routing cannot be changed directly."),
 					frappe.PermissionError,
 					title=_("Not Allowed"),
 				)
+			changed = None if by_hr else self._first_changed(before, ASKED)
+			if not changed and (before.submitted_at or is_done(before)):
+				changed = self._first_changed(before, HANDED_IN)
+			if changed:
+				frappe.throw(
+					_("{0} of a job is not changed here.").format(_(self.meta.get_label(changed))),
+					frappe.PermissionError,
+					title=_("Not Allowed"),
+				)
+
+		# 3. Closed means not needed, and counts for nobody. That is for the manager to say
+		#    (hr/task_moves.py), or for HR about somebody else.
+		if self.status == "Closed" and (not before or before.status != "Closed") and not by_hr:
+			frappe.throw(
+				_("Say that you cannot do it. Your manager decides whether it is needed."),
+				frappe.PermissionError,
+				title=_("Not Allowed"),
+			)
 
 		# 4. An approval-gated instance may not reach Completed without a sign-off.
 		#    `task_template` is now proven unchanged (frozen above), so reading
@@ -132,8 +160,41 @@ class Goal(NestedSet):
 					title=_("Approval Required"),
 				)
 
+		# 5. Nor without the number or the file that was asked for.
+		if is_done(self) and not (before and is_done(before)):
+			self.check_evidence()
+
+	def _first_changed(self, before, fields) -> str | None:
+		for field in fields:
+			if not self.meta.has_field(field):
+				continue
+			if (self.get(field) or None) != (before.get(field) or None) and self.has_value_changed(field):
+				return field
+
+	def is_hr_about_another(self) -> bool:
+		"""HR, about a job that is not their own."""
+		user = frappe.session.user
+		return bool(HR_ROLES & set(frappe.get_roles(user))) and user != frappe.db.get_value(
+			"Employee", self.employee, "user_id"
+		)
+
+	def check_evidence(self, number_given: bool = False):
+		"""The number or the file the job asks for. The empty number field reads 0, and 0 would be
+		scored: only the app can say that 0 was entered (`number_given`)."""
+		if self.completion_type == "Numeric Entry" and not (number_given or flt(self.numeric_value)):
+			frappe.throw(_("Enter the number for this task. If it is zero, enter 0 in the app."))
+		if not self.task_attachment and (
+			self.completion_type == "Document Upload"
+			or (
+				self.task_template
+				and frappe.db.get_value("HRMS Task", self.task_template, "requires_attachment")
+			)
+		):
+			frappe.throw(_("Add the file this task asks for."))
+
 	def on_update(self):
-		NestedSet.on_update(self)
+		if not self.stands_alone():
+			NestedSet.on_update(self)
 
 		doc_before_save = self.get_doc_before_save()
 
@@ -148,7 +209,29 @@ class Goal(NestedSet):
 		self.update_goal_progress_in_appraisal()
 
 	def on_trash(self):
-		NestedSet.on_trash(self, allow_root_deletion=True)
+		if (
+			self.goal_type == "Task Instance"
+			and not self.flags.ignore_permissions
+			and not self.is_hr_about_another()
+		):
+			# it would leave the score, and is not made again
+			frappe.throw(
+				_("Say that you cannot do it. Your manager decides whether it is needed."),
+				frappe.PermissionError,
+				title=_("Not Allowed"),
+			)
+		if not self.stands_alone():
+			NestedSet.on_trash(self, allow_root_deletion=True)
+
+	def stands_alone(self) -> bool:
+		"""A task that is in no tree. Placing one renumbers the whole table and locks it, for
+		every task made or finished, and a task instance has neither parent nor children."""
+		return (
+			self.goal_type == "Task Instance"
+			and not cint(self.is_group)
+			and not self.parent_goal
+			and not self.old_parent
+		)
 
 	def after_delete(self):
 		self.update_parent_progress()
@@ -233,67 +316,74 @@ class Goal(NestedSet):
 		)
 		if appraisal:
 			appraisal = frappe.get_doc("Appraisal", appraisal)
-			appraisal.set_goal_score(update=True)
+			if appraisal.docstatus == 0:  # what was submitted keeps its score
+				appraisal.set_goal_score(update=True)
 
 
 @frappe.whitelist()
 def get_children(doctype: str, parent: str, is_root: bool = False, **filters) -> list[dict]:
-	Goal = frappe.qb.DocType(doctype)
-
-	query = (
-		frappe.qb.from_(Goal)
-		.select(
-			Goal.name.as_("value"),
-			Goal.goal_name.as_("title"),
-			Goal.is_group.as_("expandable"),
-			Goal.status,
-			Goal.employee,
-			Goal.employee_name,
-			Goal.appraisal_cycle,
-			Goal.progress,
-			Goal.kra,
-		)
-		.where(Goal.status != "Archived")
-	)
-
-	if filters.get("employee"):
-		query = query.where(Goal.employee == filters.get("employee"))
-
-	if filters.get("appraisal_cycle"):
-		query = query.where(Goal.appraisal_cycle == filters.get("appraisal_cycle"))
+	"""The goals the user may see. The jobs of every day are in no tree, and are lists."""
+	conditions = [["status", "!=", "Archived"], ["goal_type", "!=", "Task Instance"]]
+	for field in ("company", "employee", "appraisal_cycle"):
+		if filters.get(field):
+			conditions.append([field, "=", filters[field]])
 
 	if filters.get("goal"):
-		query = query.where(Goal.parent_goal == filters.get("goal"))
-	elif parent and not is_root:
+		conditions.append(["parent_goal", "=", filters["goal"]])
+	elif parent and not cint(is_root):
 		# via expand child
-		query = query.where(Goal.parent_goal == parent)
+		conditions.append(["parent_goal", "=", parent])
 	else:
-		ifnull = CustomFunction("IFNULL", ["value", "default"])
-		query = query.where(ifnull(Goal.parent_goal, "") == "")
+		conditions.append(["parent_goal", "is", "not set"])
 
-	if filters.get("date_range"):
-		date_range = frappe.parse_json(filters.get("date_range"))
+	date_range = frappe.parse_json(filters.get("date_range") or "[]")
+	if date_range:
+		conditions.append(["start_date", "between", date_range])
 
-		query = query.where(
-			(Goal.start_date.between(date_range[0], date_range[1]))
-			& ((Goal.end_date.isnull()) | (Goal.end_date.between(date_range[0], date_range[1])))
-		)
-
-	goals = query.orderby(Goal.employee, Goal.kra).run(as_dict=True)
+	goals = frappe.get_list(
+		"Goal",
+		filters=conditions,
+		fields=[
+			"name as value",
+			"goal_name as title",
+			"is_group as expandable",
+			"status",
+			"employee",
+			"employee_name",
+			"appraisal_cycle",
+			"progress",
+			"kra",
+			"end_date",
+		],
+		order_by="employee, kra",
+		limit_page_length=0,
+	)
+	if date_range:
+		first, last = map(getdate, date_range)
+		goals = [g for g in goals if not g.end_date or first <= getdate(g.end_date) <= last]
 	_update_goal_completion_status(goals)
 
 	return goals
 
 
 def _update_goal_completion_status(goals: list[dict]) -> list[dict]:
+	groups = [goal.value for goal in goals if goal.expandable]
+	if not groups:
+		return goals
+	Goal = frappe.qb.DocType("Goal")
+	counts = defaultdict(dict)
+	for parent, status, count in (
+		frappe.qb.from_(Goal)
+		.select(Goal.parent_goal, Goal.status, Count(Goal.name))
+		.where(Goal.parent_goal.isin(groups))
+		.groupby(Goal.parent_goal, Goal.status)
+	).run():
+		counts[parent][status] = count
 	for goal in goals:
-		if goal.expandable:  # group node
-			total_goals = frappe.db.count("Goal", dict(parent_goal=goal.value))
-
-			if total_goals:
-				completed = frappe.db.count("Goal", {"parent_goal": goal.value, "status": "Completed"}) or 0
-				# set completion status of group node
-				goal["completion_count"] = _("{0} of {1} Completed").format(completed, total_goals)
+		if found := counts.get(goal.value):
+			goal["completion_count"] = _("{0} of {1} Completed").format(
+				found.get("Completed", 0), sum(found.values())
+			)
 
 	return goals
 

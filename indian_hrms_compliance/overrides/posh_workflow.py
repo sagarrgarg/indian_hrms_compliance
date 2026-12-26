@@ -44,11 +44,9 @@ def setup_posh_workflow():
 	if frappe.db.exists("Workflow", POSH_WORKFLOW):
 		return
 
-	# Workflow is allowed by "HR Manager" + "HR User" roles — but the
-	# permission_query_conditions still gates *visibility* to IC members,
-	# so non-IC HR Managers can't actually act on complaints they can't see.
-	# This is intentional belt-and-braces: workflow_state has the role
-	# check, permission has the visibility check.
+	# Any employee may take the steps as far as the workflow goes. Who works on this complaint is
+	# decided by overrides/posh_access.py: only the serving members of its committee can write to
+	# it, and most of them have no HR role.
 	frappe.get_doc(
 		{
 			"doctype": "Workflow",
@@ -60,18 +58,33 @@ def setup_posh_workflow():
 			"override_status": 0,
 			"states": [
 				{"state": "Filed", "doc_status": "0", "allow_edit": "Employee"},
-				{"state": "Acknowledged", "doc_status": "0", "allow_edit": "HR Manager"},
-				{"state": "Inquiry", "doc_status": "0", "allow_edit": "HR Manager"},
-				{"state": "Findings Recorded", "doc_status": "0", "allow_edit": "HR Manager"},
-				{"state": "Action Recommended", "doc_status": "0", "allow_edit": "HR Manager"},
-				{"state": "Closed", "doc_status": "0", "allow_edit": "HR Manager"},
+				{"state": "Acknowledged", "doc_status": "0", "allow_edit": "Employee"},
+				{"state": "Inquiry", "doc_status": "0", "allow_edit": "Employee"},
+				{"state": "Findings Recorded", "doc_status": "0", "allow_edit": "Employee"},
+				{"state": "Action Recommended", "doc_status": "0", "allow_edit": "Employee"},
+				{"state": "Closed", "doc_status": "0", "allow_edit": "Employee"},
 			],
 			"transitions": [
-				{"state": "Filed", "action": "Acknowledge Receipt", "next_state": "Acknowledged", "allowed": "HR Manager", "allow_self_approval": 1},
-				{"state": "Acknowledged", "action": "Begin Inquiry", "next_state": "Inquiry", "allowed": "HR Manager", "allow_self_approval": 1},
-				{"state": "Inquiry", "action": "Record Findings", "next_state": "Findings Recorded", "allowed": "HR Manager", "allow_self_approval": 1},
-				{"state": "Findings Recorded", "action": "Recommend Action", "next_state": "Action Recommended", "allowed": "HR Manager", "allow_self_approval": 1},
-				{"state": "Action Recommended", "action": "Close Complaint", "next_state": "Closed", "allowed": "HR Manager", "allow_self_approval": 1},
+				{"state": "Filed", "action": "Acknowledge Receipt", "next_state": "Acknowledged", "allowed": "Employee", "allow_self_approval": 1},
+				{"state": "Acknowledged", "action": "Begin Inquiry", "next_state": "Inquiry", "allowed": "Employee", "allow_self_approval": 1},
+				{"state": "Inquiry", "action": "Record Findings", "next_state": "Findings Recorded", "allowed": "Employee", "allow_self_approval": 1},
+				{"state": "Findings Recorded", "action": "Recommend Action", "next_state": "Action Recommended", "allowed": "Employee", "allow_self_approval": 1},
+				{"state": "Action Recommended", "action": "Close Complaint", "next_state": "Closed", "allowed": "Employee", "allow_self_approval": 1},
 			],
 		}
 	).insert(ignore_permissions=True)
+
+
+def let_the_committee_work():
+	"""The steps were for HR Managers only, who may not open a complaint: the committee could
+	not move one. A workflow somebody changed since stays as it is."""
+	if not frappe.db.exists("Workflow", POSH_WORKFLOW):
+		return
+	workflow = frappe.get_doc("Workflow", POSH_WORKFLOW)
+	if {row.allowed for row in workflow.transitions} != {"HR Manager"}:
+		return
+	for row in workflow.transitions:
+		row.allowed = "Employee"
+	for row in workflow.states:
+		row.allow_edit = "Employee"
+	workflow.save(ignore_permissions=True)

@@ -6,12 +6,6 @@ export const pendingApprovals = createResource({
 	cache: "indian_hrms_compliance:pending_approvals",
 })
 
-export const approvalsSummary = createResource({
-	url: "indian_hrms_compliance.api.get_approvals_summary",
-	auto: true,
-	cache: "indian_hrms_compliance:approvals_summary",
-})
-
 export const approveRequest = createResource({
 	url: "indian_hrms_compliance.api.approve_request",
 })

@@ -36,6 +36,7 @@ from frappe.utils import (
 	getdate,
 	now_datetime,
 )
+from frappe.utils.data import sha256_hash
 
 from indian_hrms_compliance.compat import agg
 
@@ -77,13 +78,15 @@ def get_hiring_dashboard(
 	frappe.only_for(ROLES)
 	scope = get_scope(company, branch, period)
 
-	key = frappe.as_json([scope.company, scope.companies, scope.branch, scope.period, str(scope.today)])
-	cached = None if cint(refresh) else frappe.cache.hget(CACHE_KEY, key)
+	asked = [scope.company, scope.companies, scope.branch, scope.period, str(scope.today)]
+	key = f"{CACHE_KEY}:{sha256_hash(frappe.as_json(asked))}"
+	cached = None if cint(refresh) else frappe.cache.get_value(key)
 	if cached and (now_datetime() - get_datetime(cached["as_of"])).total_seconds() < CACHE_SECONDS:
 		return cached
 
 	payload = build(scope)
-	frappe.cache.hset(CACHE_KEY, key, payload)
+	if not payload["failed"]:
+		frappe.cache.set_value(key, payload, expires_in_sec=CACHE_SECONDS)
 	return payload
 
 
@@ -104,14 +107,17 @@ def build(scope):
 		"tiles": [tile for tile in (_guarded(build_tile, scope) for build_tile in TILES) if tile],
 		"charts": [chart for chart in (_guarded(build_chart, scope) for build_chart in CHARTS) if chart],
 		"actions": _guarded(_actions, scope) or [],
+		"failed": scope.failed,
 	}
 
 
 def _guarded(builder, scope):
-	"""One failing figure must not blank the page."""
+	"""One failing figure must not blank the page; the page says which one is missing."""
 	try:
 		return builder(scope)
 	except Exception:
+		name = getattr(builder, "__name__", "figure")
+		scope.failed.append(_(name.strip("_").replace("_", " ").title()))
 		frappe.log_error(
 			title=f"Hiring and Onboarding: {getattr(builder, '__name__', 'figure')} failed",
 			message=frappe.get_traceback(),
@@ -152,6 +158,8 @@ def get_scope(company=None, branch=None, period=None):
 		openings=None,
 		# sets worked out once per build and read by more than one figure
 		memo={},
+		# the figures that could not be worked out, by name
+		failed=[],
 	)
 	if company_filter is not None or scope.branch:
 		scope.openings = (

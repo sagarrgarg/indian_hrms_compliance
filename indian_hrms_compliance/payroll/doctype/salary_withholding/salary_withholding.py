@@ -8,7 +8,7 @@ from dateutil.relativedelta import relativedelta
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import add_days, add_to_date, cint, get_link_to_form, getdate
+from frappe.utils import add_days, add_to_date, cint, get_last_day, get_link_to_form, getdate
 
 
 class SalaryWithholding(Document):
@@ -71,9 +71,7 @@ class SalaryWithholding(Document):
 		self.cycles = []
 
 		while cycle_to_date < getdate(self.to_date):
-			cycle_to_date = add_to_date(cycle_from_date, **self.get_frequency_kwargs()) - relativedelta(
-				days=1
-			)
+			cycle_to_date = self.get_cycle_end(cycle_from_date)
 			self.append(
 				"cycles",
 				{
@@ -84,8 +82,20 @@ class SalaryWithholding(Document):
 			)
 			cycle_from_date = add_days(cycle_to_date, 1)
 
+	def get_cycle_end(self, cycle_from_date: date) -> date:
+		if self.payroll_frequency == "Bimonthly":
+			# twice a month, as the payroll runs: up to the 15th, then to the end of the month
+			middle = cycle_from_date.replace(day=15)
+			return middle if cycle_from_date <= middle else getdate(get_last_day(cycle_from_date))
+		return add_to_date(cycle_from_date, **self.get_frequency_kwargs()) - relativedelta(days=1)
+
 	def get_to_date(self) -> str:
 		from_date = getdate(self.from_date)
+		if self.payroll_frequency == "Bimonthly":
+			for _cycle in range(cint(self.number_of_withholding_cycles) or 1):
+				to_date = self.get_cycle_end(from_date)
+				from_date = add_days(to_date, 1)
+			return to_date
 		kwargs = self.get_frequency_kwargs(self.number_of_withholding_cycles)
 		to_date = add_to_date(from_date, **kwargs) - relativedelta(days=1)
 		return to_date
@@ -94,7 +104,6 @@ class SalaryWithholding(Document):
 		cycles = cint(withholding_cycles) or 1
 		frequency_dict = {
 			"Monthly": {"months": 1 * cycles},
-			"Bimonthly": {"months": 2 * cycles},
 			"Fortnightly": {"days": 14 * cycles},
 			"Weekly": {"days": 7 * cycles},
 			"Daily": {"days": 1 * cycles},
@@ -164,25 +173,31 @@ def update_salary_withholding_payment_status(doc: "SalaryWithholding", method: s
 def _update_payment_status_in_payroll(withholdings: list[dict], cancel: bool = False) -> None:
 	status = "Withheld" if cancel else "Submitted"
 
+	cycles = [withholding.salary_withholding_cycle for withholding in withholdings]
 	SalarySlip = frappe.qb.DocType("Salary Slip")
 	(
 		frappe.qb.update(SalarySlip)
 		.set(SalarySlip.status, status)
-		.where(
-			SalarySlip.salary_withholding_cycle.isin(
-				[withholding.salary_withholding_cycle for withholding in withholdings]
-			)
-		)
+		.where(SalarySlip.salary_withholding_cycle.isin(cycles) & (SalarySlip.docstatus == 1))
 	).run()
 
-	employees = [withholding.employee for withholding in withholdings]
-	is_salary_withheld = 1 if cancel else 0
-	PayrollEmployee = frappe.qb.DocType("Payroll Employee Detail")
-	(
-		frappe.qb.update(PayrollEmployee)
-		.set(PayrollEmployee.is_salary_withheld, is_salary_withheld)
-		.where(PayrollEmployee.employee.isin(employees))
-	).run()
+	# only in the runs these slips are of: another month of the same person may still be withheld
+	for slip in frappe.get_all(
+		"Salary Slip",
+		filters={
+			"salary_withholding_cycle": ("in", cycles),
+			"docstatus": 1,
+			"payroll_entry": ("is", "set"),
+		},
+		fields=["payroll_entry", "employee"],
+	):
+		frappe.db.set_value(
+			"Payroll Employee Detail",
+			{"parent": slip.payroll_entry, "employee": slip.employee},
+			"is_salary_withheld",
+			1 if cancel else 0,
+			update_modified=False,
+		)
 
 
 def _update_salary_withholdings(withholdings: list[dict], cancel: bool = False) -> None:

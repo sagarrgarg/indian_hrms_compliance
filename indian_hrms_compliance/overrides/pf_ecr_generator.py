@@ -68,6 +68,7 @@ from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_com
 	get_mapping_for_company,
 )
 from indian_hrms_compliance.overrides.filed_returns import save_step
+from indian_hrms_compliance.overrides.salary_slips import slips_with_rows
 from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 
@@ -154,10 +155,6 @@ def _get_eligible_salary_slips(company, wage_month):
 	)
 
 
-def _load_slip(slip_name):
-	return frappe.get_doc("Salary Slip", slip_name)
-
-
 # ---------------------------------------------------------------------------
 # Per-row computation
 # ---------------------------------------------------------------------------
@@ -225,9 +222,10 @@ def _slip_gross_wages(slip):
 
 
 def _slip_ncp_days(slip):
-	"""Non-Contributing Period = LOP + absent days. Salary Slip stores
-	these as separate fields."""
-	return int(flt(slip.leave_without_pay) + flt(slip.absent_days))
+	"""Non-Contributing Period = the days without pay: LOP, absent, and the holidays between
+	them that the sandwich rule leaves unpaid. In whole days: half a day's pay is still pay
+	for that day."""
+	return int(flt(slip.leave_without_pay) + flt(slip.absent_days) + flt(slip.get("sandwich_days")))
 
 
 def _compute_pf_row(slip, mapping, settings):
@@ -568,15 +566,14 @@ def build_pf_ecr_rows(company, wage_month, settings=None, mapping=None, skip_no_
 	# the contributions once, so the ceiling applies to the month's total.
 	by_emp = {}
 	no_pf = {}
-	for slip_meta in slips:
-		slip = _load_slip(slip_meta.name)
+	for slip in slips_with_rows(row.name for row in slips):
 		row = _compute_pf_row(slip, mapping, settings)
 		if not row:
-			no_pf.setdefault(slip_meta.employee, slip)
+			no_pf.setdefault(slip.employee, slip)
 			continue
 		row["monthly_pf_wage"] = flt(row["wage_base"]) / _paid_fraction(slip)
-		if slip_meta.employee in by_emp:
-			base = by_emp[slip_meta.employee]
+		if slip.employee in by_emp:
+			base = by_emp[slip.employee]
 			for key in (
 				"gross_wages",
 				"wage_base",
@@ -589,7 +586,7 @@ def build_pf_ecr_rows(company, wage_month, settings=None, mapping=None, skip_no_
 				base[key] += row[key]
 			base["monthly_pf_wage"] = max(base["monthly_pf_wage"], row["monthly_pf_wage"])
 		else:
-			by_emp[slip_meta.employee] = row
+			by_emp[slip.employee] = row
 	no_pf = {emp: slip for emp, slip in no_pf.items() if emp not in by_emp}
 
 	for row in by_emp.values():

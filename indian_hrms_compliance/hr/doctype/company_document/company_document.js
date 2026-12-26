@@ -6,7 +6,6 @@ const COMPANY_DOCUMENT = "indian_hrms_compliance.hr.doctype.company_document.com
 frappe.ui.form.on("Company Document", {
 	setup(frm) {
 		frm.set_query("document_type", () => ({ filters: { kind: "Document" } }));
-		frm.set_query("responsible_person", () => ({ filters: { enabled: 1, user_type: "System User" } }));
 	},
 
 	refresh(frm) {

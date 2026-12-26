@@ -330,6 +330,34 @@ class EmployeeMaster(Employee):
 				frappe.DuplicateEntryError,
 			)
 
+	def on_update(self):
+		"""The steps of ERPNext, without its frappe.clear_cache(): that empties the cache of the
+		whole site, so that after every save of any employee everybody's next page had to load the
+		definition of every document again. tests/test_employee_save.py fails when ERPNext adds a
+		step of its own."""
+		self.update_nsm_model()
+		self.forget_cached()
+		if self.user_id:
+			if self.login_is_behind():
+				self.update_user()
+			self.update_user_permissions()
+			if hasattr(Employee, "update_user_status"):  # not in ERPNext 15
+				self.update_user_status()
+		self.reset_employee_emails_cache()
+
+	def forget_cached(self):
+		"""What the site keeps in memory that this record changes."""
+		if self.has_value_changed("reports_to"):  # a new record as well
+			# the people below somebody, for those limited to one employee and their team
+			frappe.cache.delete_value("user_permissions")
+		frappe.local.role_permissions = {}
+		frappe.local.request_cache.clear()
+
+	def login_is_behind(self) -> bool:
+		"""Whether update_user has something to do. Saving a User costs more than the employee."""
+		copied = ("user_id", "employee_name", "date_of_birth", "gender", "image")
+		return any(self.has_value_changed(field) for field in copied) or not frappe.db.exists("Has Role", {"parent": self.user_id, "role": "Employee"})
+
 	def update_user_status(self):
 		"""ERPNext turns the login off when a record stops being Active. One login serves every
 		record of a person, so it stays on when a virtual record is closed, or the record in one
@@ -493,9 +521,9 @@ def validate_unique_statutory_person(doc, method=None):
 				)
 			frappe.throw(
 				_(
-					"{0} {1} is already linked to a different person (Employee {2}, User {3}). "
+					"{0} {1} is already linked to a different person (Employee {2}). "
 					"A {0} must belong to exactly one individual."
-				).format(label, frappe.bold(str(value)), _employee_link(clash.name), frappe.bold(clash.user_id)),
+				).format(label, frappe.bold(str(value)), _employee_link(clash.name)),
 				title=_("Duplicate {0}").format(label),
 			)
 
@@ -1261,6 +1289,7 @@ def update_employee_transfer(doc, method=None):
 	"""Unsets Employee ID in Employee Transfer if doc is deleted"""
 	if frappe.db.exists("Employee Transfer", {"new_employee_id": doc.name, "docstatus": 1}):
 		emp_transfer = frappe.get_doc("Employee Transfer", {"new_employee_id": doc.name, "docstatus": 1})
+		emp_transfer.give_back(doc.name)
 		emp_transfer.db_set("new_employee_id", "")
 
 

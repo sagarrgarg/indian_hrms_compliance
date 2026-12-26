@@ -192,7 +192,10 @@ watch(
 	}
 )
 
-const detail = computed(() => poshComplaintDetail.data)
+// one resource for all complaints: the one read before stays in it until the answer is there
+const detail = computed(() =>
+	poshComplaintDetail.data?.name === props.id ? poshComplaintDetail.data : null
+)
 
 const steps = computed(
 	() =>

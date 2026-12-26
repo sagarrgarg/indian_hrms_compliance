@@ -62,6 +62,16 @@ frappe.pages["payroll-control"].on_page_load = function (wrapper) {
 		loadOverview();
 	};
 
+	["start_date", "end_date"].forEach((field) => {
+		fg.get_field(field).df.onchange = () => {
+			const period = [fg.get_value("start_date"), fg.get_value("end_date")].join();
+			if (period === state.period) return;
+			state.period = period;
+			state.preview = null; // it was the other period's
+			if (state.overview) renderRun();
+		};
+	});
+
 	page.set_primary_action(__("Run Monthly Payroll"), () => runPayroll(), "play");
 	page.add_inner_button(__("Preview"), () => previewRun());
 	page.add_inner_button(__("Refresh"), () => loadOverview());
@@ -234,10 +244,18 @@ frappe.pages["payroll-control"].on_page_load = function (wrapper) {
 					.then((r) => {
 						frappe.dom.unfreeze();
 						if (!r.message) return;
-						frappe.show_alert({
-							message: __("Payroll Entry {0} created for {1} employees", [r.message.payroll_entry, r.message.employees]),
-							indicator: "green",
-						});
+						// what went wrong is on the entry itself
+						frappe.show_alert(
+							r.message.failed
+								? {
+										message: __("Payroll Entry {0}: the salary slips could not be made", [r.message.payroll_entry]),
+										indicator: "red",
+								  }
+								: {
+										message: __("Payroll Entry {0} created for {1} employees", [r.message.payroll_entry, r.message.employees]),
+										indicator: "green",
+								  },
+						);
 						frappe.set_route("Form", "Payroll Entry", r.message.payroll_entry);
 					})
 					.catch(() => frappe.dom.unfreeze());

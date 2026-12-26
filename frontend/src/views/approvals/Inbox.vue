@@ -4,11 +4,15 @@
 			<div class="flex flex-col mt-7 mb-7 px-4 py-4 gap-5">
 				<div class="flex flex-col gap-1 bg-white rounded p-4 items-center">
 					<span class="text-3xl font-bold text-gray-900">
-						{{ approvalsSummary.data?.total ?? 0 }}
+						{{ items.length }}
 					</span>
 					<span class="text-xs text-gray-500 text-center">
 						{{ __("Pending Approvals") }}
 					</span>
+				</div>
+
+				<div v-if="missing.length" class="bg-amber-50 border border-amber-200 rounded p-4 text-sm text-amber-800">
+					{{ __("Could not load: {0}. Pull down to try again, or tell HR.", [missing.join(", ")]) }}
 				</div>
 
 				<Button variant="subtle" @click="router.push({ name: 'GrantRequestForm' })">
@@ -47,7 +51,7 @@
 </template>
 
 <script setup>
-import { ref, computed, inject, onMounted, onBeforeUnmount } from "vue"
+import { ref, computed, inject, onMounted } from "vue"
 import { IonSegment, IonSegmentButton, IonLabel } from "@ionic/vue"
 import { Button, FeatherIcon } from "frappe-ui"
 import { useRouter } from "vue-router"
@@ -55,8 +59,9 @@ import { useRouter } from "vue-router"
 import BaseLayout from "@/components/BaseLayout.vue"
 import EmptyState from "@/components/EmptyState.vue"
 import ApprovalCard from "@/components/ApprovalCard.vue"
+import { useListUpdate } from "@/composables/realtime"
 
-import { pendingApprovals, approvalsSummary } from "@/data/approvals"
+import { pendingApprovals } from "@/data/approvals"
 
 const socket = inject("$socket")
 
@@ -98,30 +103,18 @@ const INBOX_DOCTYPES = [
 	"KRA Assignment",
 ]
 
+// a part of the list that failed on the server comes as a row with `failed`, its name
+const items = computed(() => (pendingApprovals.data || []).filter((i) => !i.failed))
+const missing = computed(() =>
+	(pendingApprovals.data || []).filter((i) => i.failed).map((i) => __(i.failed))
+)
+
 const filteredItems = computed(() => {
-	const items = pendingApprovals.data || []
-	if (activeTab.value === "All") return items
-	return items.filter((i) => i.category === activeTab.value)
+	if (activeTab.value === "All") return items.value
+	return items.value.filter((i) => i.category === activeTab.value)
 })
 
-function reload() {
-	pendingApprovals.reload()
-	approvalsSummary.reload()
-}
-
-function onListUpdate(data) {
-	if (INBOX_DOCTYPES.includes(data?.doctype)) {
-		reload()
-	}
-}
-
-onMounted(() => {
-	INBOX_DOCTYPES.forEach((dt) => socket.emit("doctype_subscribe", dt))
-	socket.on("list_update", onListUpdate)
-})
-
-onBeforeUnmount(() => {
-	INBOX_DOCTYPES.forEach((dt) => socket.emit("doctype_unsubscribe", dt))
-	socket.off("list_update", onListUpdate)
-})
+const reload = () => pendingApprovals.reload()
+useListUpdate(socket, INBOX_DOCTYPES, reload)
+onMounted(reload)
 </script>

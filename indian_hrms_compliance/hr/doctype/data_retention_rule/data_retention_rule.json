@@ -106,13 +106,13 @@
    "fieldtype": "Select",
    "label": "Action on Expiry",
    "options": "Anonymize\nDelete\nArchive",
-   "description": "Anonymize: replace PII with [Anonymized]. Delete: hard delete. Archive: dump to /private/files/archive/&lt;doctype&gt;/&lt;name&gt;.json then delete. Start with Anonymize."
+   "description": "Anonymize: empty the personal fields. Delete: delete for good. Archive: write to /private/files/dpdp_archive/&lt;doctype&gt;/&lt;name&gt;.json, then delete. Submitted records are kept. Start with Anonymize."
   },
   {
    "fieldname": "applicable_when_condition",
    "fieldtype": "Small Text",
    "label": "Applicable When (SQL fragment)",
-   "description": "Optional extra SQL WHERE fragment, e.g. \"status = 'Left'\". Combined with AND. No semicolons."
+   "description": "Optional extra SQL WHERE fragment, e.g. \"status = 'Left'\". Combined with AND. No semicolons. Written by a System Manager."
   },
   {
    "fieldname": "audit_section",

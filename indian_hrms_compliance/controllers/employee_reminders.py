@@ -8,6 +8,7 @@ from frappe.utils import add_days, add_months, comma_sep, getdate, today
 from erpnext.setup.doctype.employee.employee import get_all_employee_emails, get_employee_email
 
 from indian_hrms_compliance.hr.utils import get_holidays_for_employee
+from indian_hrms_compliance.utils.jobs import on_its_own
 
 
 # -----------------
@@ -47,11 +48,11 @@ def send_advance_holiday_reminders(frequency):
 
 	employees = frappe.db.get_all("Employee", filters={"status": "Active"}, pluck="name")
 	for employee in employees:
-		holidays = get_holidays_for_employee(
-			employee, start_date, end_date, only_non_weekly=True, raise_exception=False
-		)
-
-		send_holidays_reminder_in_advance(employee, holidays)
+		with on_its_own(f"Holiday reminder of {employee}"):
+			holidays = get_holidays_for_employee(
+				employee, start_date, end_date, only_non_weekly=True, raise_exception=False
+			)
+			send_holidays_reminder_in_advance(employee, holidays)
 
 
 def send_holidays_reminder_in_advance(employee, holidays):

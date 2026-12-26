@@ -56,6 +56,7 @@ from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_com
 	get_mapping_for_company,
 )
 from indian_hrms_compliance.overrides.filed_returns import save_step
+from indian_hrms_compliance.overrides.salary_slips import slips_with_rows
 from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 ESI_SETTINGS = (
@@ -247,10 +248,6 @@ def _get_eligible_salary_slips(company, wage_month):
 		fields=["name", "employee", "employee_name"],
 		order_by="employee",
 	)
-
-
-def _load_slip(slip_name):
-	return frappe.get_doc("Salary Slip", slip_name)
 
 
 # ---------------------------------------------------------------------------
@@ -494,7 +491,7 @@ def _exits_to_say(company, month_start, month_end, paid, mapping):
 			continue
 		if slips:
 			# every slip of the month: two part-month slips, a timesheet slip beside the salary
-			figures = [_slip_esi(_load_slip(slip), mapping) for slip in slips]
+			figures = [_slip_esi(slip, mapping) for slip in slips_with_rows(slips)]
 			if not any(f["employee"] or f["employer"] for f in figures):
 				# no ESI that month: ESIC has them all the same when they were covered
 				# earlier in the period, or a return made here carried their wages
@@ -607,8 +604,7 @@ def build_esi_rows(company, wage_month, settings=None, mapping=None):
 	earlier = covered_earlier_in_period(company, month_start, mapping)
 
 	by_employee = {}
-	for meta in _get_eligible_salary_slips(company, month_start):
-		slip = _load_slip(meta.name)
+	for slip in slips_with_rows(row.name for row in _get_eligible_salary_slips(company, month_start)):
 		figures = _slip_esi(slip, mapping)
 		agg = by_employee.setdefault(
 			slip.employee,

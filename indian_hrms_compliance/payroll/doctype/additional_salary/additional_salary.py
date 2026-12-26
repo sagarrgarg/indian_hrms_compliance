@@ -13,6 +13,7 @@ from frappe.utils import (
 	flt,
 	formatdate,
 	get_first_day,
+	get_last_day,
 	get_link_to_form,
 	getdate,
 	now_datetime,
@@ -21,6 +22,9 @@ from frappe.utils import (
 from indian_hrms_compliance.hr import pay_approval
 from indian_hrms_compliance.hr.request_approvers import forbid_own_decision
 from indian_hrms_compliance.hr.utils import validate_active_employee
+from indian_hrms_compliance.payroll.doctype.salary_withholding.salary_withholding import (
+	get_payroll_frequency,
+)
 
 
 def month_label(day) -> str:
@@ -389,6 +393,14 @@ class AdditionalSalary(Document):
 		if not self.overwrite_salary_structure_amount:
 			return
 
+		# Two of them on one salary slip stop the whole payroll run, so they are refused
+		# here: with monthly pay, any two that fall in the same month.
+		first, last = (
+			(self.from_date, self.to_date) if self.is_recurring else (self.payroll_date, self.payroll_date)
+		)
+		if get_payroll_frequency(self.employee, first) == "Monthly":
+			first, last = get_first_day(first), get_last_day(last)
+
 		AdditionalSalary = frappe.qb.DocType("Additional Salary")
 		existing_additional_salary = (
 			(
@@ -402,10 +414,11 @@ class AdditionalSalary(Document):
 					& (AdditionalSalary.docstatus == 1)
 					& (AdditionalSalary.disabled == 0)
 					& (
-						(AdditionalSalary.payroll_date == self.payroll_date)
+						((AdditionalSalary.is_recurring == 0) & AdditionalSalary.payroll_date[first:last])
 						| (
-							(AdditionalSalary.from_date <= self.payroll_date)
-							& (AdditionalSalary.to_date >= self.payroll_date)
+							(AdditionalSalary.is_recurring == 1)
+							& (AdditionalSalary.from_date <= last)
+							& (AdditionalSalary.to_date >= first)
 						)
 					)
 				)
@@ -420,7 +433,7 @@ class AdditionalSalary(Document):
 			).format(frappe.bold(_("Overwrite Salary Structure Amount")))
 			msg += "<br><br>"
 			msg += _("Reference: {0}").format(
-				get_link_to_form("Additional Salary", existing_additional_salary)
+				get_link_to_form("Additional Salary", existing_additional_salary[0])
 			)
 			frappe.throw(msg, title=_("Duplicate Overwritten Salary"))
 
@@ -556,6 +569,12 @@ def get_additional_salaries(employee, start_date, end_date, component_type):
 	from frappe.query_builder import Criterion
 
 	comp_type = "Earning" if component_type == "earnings" else "Deduction"
+	# a recurring row cannot run past the relieving date: for a leaver, the last day of the
+	# pay is that day and not the end of the month
+	relieving_date = frappe.db.get_value("Employee", employee, "relieving_date")
+	last_day = getdate(end_date)
+	if relieving_date and getdate(start_date) <= getdate(relieving_date) < last_day:
+		last_day = getdate(relieving_date)
 
 	additional_sal = frappe.qb.DocType("Additional Salary")
 	component_field = additional_sal.salary_component.as_("component")
@@ -587,8 +606,8 @@ def get_additional_salaries(employee, start_date, end_date, component_type):
 					Criterion.all(
 						[  # is recurring and additional salary dates fall within the payroll period
 							additional_sal.is_recurring == 1,
-							additional_sal.from_date <= end_date,
-							additional_sal.to_date >= end_date,
+							additional_sal.from_date <= last_day,
+							additional_sal.to_date >= last_day,
 						]
 					),
 					Criterion.all(

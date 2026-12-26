@@ -54,7 +54,10 @@ def create_overtime_pay(company, from_date, to_date, payroll_date=None, submit=0
 	"""Create (or refresh) one Overtime Additional Salary per employee with payable
 	overtime or weekly-off hours in [from_date, to_date]. Returns a summary for the
 	caller to show."""
+	from indian_hrms_compliance.api.governance import _assert_company_in_scope
+
 	frappe.only_for(("HR Manager", "System Manager"))
+	_assert_company_in_scope(company)
 	if not pays_overtime():
 		frappe.throw(
 			_(

@@ -80,6 +80,7 @@ const router = useRouter()
 // Both are deferred a beat so they don't fight the first paint, and both
 // self-gate so they never nag.
 onMounted(() => {
+	myTasks.reload()
 	setupNativePush(router)
 	setTimeout(async () => {
 		// Hard-stop tier of the policy nudge: if any acknowledgement is overdue,

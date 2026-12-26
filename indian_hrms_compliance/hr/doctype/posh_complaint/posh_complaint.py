@@ -21,7 +21,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import add_days, getdate, today
 
-from indian_hrms_compliance.hr.utils import get_users_with_roles
+from indian_hrms_compliance.hr.utils import hr_of_company
 from indian_hrms_compliance.overrides.posh_access import is_party, sits_on
 
 POSH_STATUTORY_SLA_DAYS = 90  # Sec 11 of POSH Act 2013
@@ -168,11 +168,8 @@ class POSHComplaint(Document):
 	def _ask_for_a_member(self, committee):
 		"""Every member is a party, or none is serving. HR keeps the committee and may not read the
 		complaint, so the notice says nothing about it."""
-		from indian_hrms_compliance.api import _hr_company_scope
-
-		for user in get_users_with_roles("HR Manager"):
-			scope = _hr_company_scope(user)
-			if (scope is None or self.company in scope) and not is_party(self, user):
+		for user in hr_of_company(self.company):
+			if not is_party(self, user):
 				_safe_pwa_notification(
 					to_user=user,
 					message=_(

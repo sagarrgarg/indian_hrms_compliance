@@ -97,7 +97,7 @@
 {% with %}<div style="height:10px"></div>{% endwith %}
 {% with %}{% if doc.signature %}<div><img src="{{ doc.signature }}" style="width:59px;max-width:100%"></div>{% endif %}{% endwith %}
 {% with %}<div style="text-align:justify">
-<p>{{doc.owner}},<br>{{ doc.company }}</p>
+<p>{{ frappe.db.get_value("Employee", {"user_id": doc.owner}, "employee_name") or frappe.get_fullname(doc.owner) }},<br>{{ doc.company }}</p>
 
 </div>{% endwith %}
 </div>

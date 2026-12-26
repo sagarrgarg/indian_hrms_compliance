@@ -65,6 +65,7 @@ class ShiftAssignment(Document):
 				"employee": self.employee,
 				"shift": self.shift_type,
 				"attendance_date": ["between", [self.start_date, self.end_date]],
+				"docstatus": ("<", 2),
 			},
 			pluck="name",
 		)
@@ -180,7 +181,9 @@ def get_events(start: str | date, end: str | date, filters: str | list | None = 
 
 
 def mark_expired_shift_assignments_as_inactive():
-	yesterday = add_days(getdate(), -1)
+	# not before auto attendance is through with the last day: it marks an absence a day after the
+	# shift, and a night shift ends on the day after its date
+	last_day = add_days(getdate(), -3)
 	shift_assignment = frappe.qb.DocType("Shift Assignment")
 
 	expired_assignments = (
@@ -190,7 +193,7 @@ def mark_expired_shift_assignments_as_inactive():
 			(shift_assignment.docstatus == 1)
 			& (shift_assignment.status == "Active")
 			& (shift_assignment.end_date.isnotnull())
-			& (shift_assignment.end_date < yesterday)
+			& (shift_assignment.end_date < last_day)
 		)
 	).run(pluck=True)
 

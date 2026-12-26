@@ -12,9 +12,12 @@ import frappe
 from frappe import _
 from frappe.utils import flt, getdate, today
 
+from indian_hrms_compliance.hr.employee_access import within_companies
+
 SAME = 1  # a rupee a year is rounding
 
 
+@within_companies
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
 	return get_columns(), get_data(filters)

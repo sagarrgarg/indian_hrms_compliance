@@ -60,7 +60,7 @@
 
 <script setup>
 import { inject, onMounted, onBeforeUnmount, ref, watch } from "vue"
-import { IonPage, IonHeader, IonContent } from "@ionic/vue"
+import { IonPage, IonHeader, IonContent, onIonViewDidEnter, onIonViewWillLeave } from "@ionic/vue"
 import { FeatherIcon } from "frappe-ui"
 import * as THREE from "three"
 import { OrbitControls } from "three/addons/controls/OrbitControls.js"
@@ -211,15 +211,20 @@ onMounted(() => {
 	ro = new ResizeObserver(resize)
 	ro.observe(container.value)
 
-	const loop = () => {
-		frameId = requestAnimationFrame(loop)
-		controls.update()
-		renderer.render(scene, camera)
-	}
-	loop()
-
 	if (orgGraph.data) build()
+	loop()
 })
+
+// Ionic keeps the page alive behind the next one: drawing goes on only while it is looked at
+function loop() {
+	cancelAnimationFrame(frameId)
+	frameId = requestAnimationFrame(loop)
+	controls.update()
+	renderer.render(scene, camera)
+}
+
+onIonViewDidEnter(() => renderer && loop())
+onIonViewWillLeave(() => cancelAnimationFrame(frameId))
 
 watch(() => orgGraph.data, build)
 

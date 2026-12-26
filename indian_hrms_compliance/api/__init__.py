@@ -9,6 +9,7 @@ from indian_hrms_compliance.utils.holiday_list import get_holiday_list_for_emplo
 
 from indian_hrms_compliance.compat import agg
 from indian_hrms_compliance.hr.kpi import is_done
+from indian_hrms_compliance.hr.people import name_of
 
 # ---------------------------------------------------------------------------
 # Real-time refresh helpers — used by all PWA-facing mutations.
@@ -22,7 +23,7 @@ from indian_hrms_compliance.hr.kpi import is_done
 #
 # Routing rules:
 #   * Approver-targeted (per-user, narrow): the approving HR/manager's inbox
-#     + summary should re-pull right after their action.
+#     should re-pull right after their action.
 #   * Requester-targeted (per-user, narrow): the employee whose request was
 #     acted on should see the consequence (their leaves / claims / exit
 #     dashboard / etc.) without refreshing.
@@ -50,10 +51,7 @@ def _pwa_refetch(cache_keys: "str | list[str]", user: str | None = None) -> None
 			pass
 
 
-_INBOX_CACHE_KEYS = (
-	"indian_hrms_compliance:pending_approvals",
-	"indian_hrms_compliance:approvals_summary",
-)
+_INBOX_CACHE_KEYS = ("indian_hrms_compliance:pending_approvals",)
 
 
 _ORG_ATT_REFETCH_FLAG = "_ihc_org_att_published"
@@ -162,7 +160,7 @@ _REQUESTER_CACHE_KEYS_BY_DOCTYPE: dict[str, tuple[str, ...]] = {
 	"Goal": (
 		"indian_hrms_compliance:my_tasks",
 		"indian_hrms_compliance:my_tasks_dashboard",
-		"indian_hrms_compliance:my_task_summary",
+		"indian_hrms_compliance:my_work",
 	),
 	"Employee Grievance": ("indian_hrms_compliance:my_grievances",),
 	# Profile Change refreshes the employee's screens itself (_refresh_screens). The
@@ -170,6 +168,14 @@ _REQUESTER_CACHE_KEYS_BY_DOCTYPE: dict[str, tuple[str, ...]] = {
 	# changes) auto-pushes via the Employee list_update subscription used by Profile.vue.
 	"Employee Profile Change Request": (),
 	"Employee Onboarding Application": (),
+	# decided on a path of its own (_decide_clearance), which refreshes the leaver's exit screens
+	"Employee No Dues Item": (),
+	# nothing on the employee's screens shows them before they are approved
+	"Additional Salary": (),
+	"Salary Structure": (),
+	"Salary Structure Assignment": (),
+	"KRA Assignment": (),
+	"Task": (),
 }
 
 
@@ -232,7 +238,7 @@ MY_PROFILE_FIELDS = (
 	"cell_number",
 	"personal_email",
 	"company_email",
-	"preferred_email",
+	"prefered_email",
 	"ctc",
 	"salary_currency",
 	"payroll_cost_center",
@@ -347,25 +353,14 @@ def set_active_employee(employee: str) -> dict:
 
 
 @frappe.whitelist()
-def get_all_employees() -> list[dict]:
-	# Directory of real staff — exclude virtual (management-only) records.
-	from indian_hrms_compliance.overrides.employee_master import exclude_virtual
-
+def get_employee_cards(employees: list | str) -> list[dict]:
+	"""Name and photo of the employees a page shows, as far as the user may see them."""
+	employees = frappe.parse_json(employees) or []
 	return frappe.get_list(
 		"Employee",
-		filters=exclude_virtual(),
-		fields=[
-			"name",
-			"employee_name",
-			"designation",
-			"department",
-			"company",
-			"reports_to",
-			"user_id",
-			"image",
-			"status",
-		],
-		limit=999999,
+		filters={"name": ("in", employees[:200] or [""])},
+		fields=["name", "employee_name", "image"],
+		limit=0,
 	)
 
 
@@ -716,6 +711,14 @@ def _approver_choices(doctype: str, employee: str) -> list[dict]:
 	if frappe.db.get_value("Employee", employee, "user_id") != frappe.session.user:
 		frappe.has_permission("Employee", doc=employee, throw=True)
 	return choices(doctype, employee)
+
+
+@frappe.whitelist()
+def get_person(user: str) -> dict:
+	"""Whose login it is, by name and designation: the app never shows the login."""
+	from indian_hrms_compliance.hr.people import person
+
+	return person(user)
 
 
 @frappe.whitelist()
@@ -1199,47 +1202,61 @@ def get_permitted_fields_for_write(doctype: str) -> list[str]:
 
 
 # Policy Acknowledgement (Phase 7B — surfaced in the ESS PWA)
+_ACKNOWLEDGEMENT_FIELDS = (
+	"name",
+	"policy",
+	"policy_name_fetched",
+	"policy_version",
+	"policy_category",
+	"due_date",
+	"status",
+	"acknowledged_at",
+)
+
+
 def _get_policy_acknowledgements(status: str) -> list[dict]:
-	"""Employee Policy Acknowledgements for the active Employee in the given
-	status, joined with the HRMS Policy content. Employee-scoped so it
-	refetches the right employment when the user switches employer."""
+	"""Employee Policy Acknowledgements of the active Employee in the given status, for a list:
+	the policy itself comes with get_policy_acknowledgement. Employee-scoped so it refetches the
+	right employment when the user switches employer."""
+	rows = frappe.get_list(
+		"Employee Policy Acknowledgement",
+		filters={"employee": get_current_employee(), "status": status},
+		fields=list(_ACKNOWLEDGEMENT_FIELDS),
+		order_by="due_date asc",
+		limit=0,
+	)
+	kinds = dict(
+		frappe.get_all(
+			"HRMS Policy",
+			filters={"name": ("in", list({row.policy for row in rows}) or [""])},
+			fields=["name", "kind"],
+			as_list=True,
+		)
+	)
+	for row in rows:
+		row["kind"] = kinds.get(row.policy)
+	return rows
+
+
+@frappe.whitelist()
+def get_policy_acknowledgement(name: str) -> dict:
+	"""One acknowledgement of the active Employee with what they sign; empty for a wrong name."""
 	from indian_hrms_compliance.hr.doctype.hrms_policy.hrms_policy import steps_of
 
-	employee = get_current_employee()
-	acknowledgements = frappe.get_list(
+	row = frappe.db.get_value(
 		"Employee Policy Acknowledgement",
-		filters={"employee": employee, "status": status},
-		fields=[
-			"name",
-			"employee",
-			"company",
-			"policy",
-			"policy_name_fetched",
-			"policy_version",
-			"policy_category",
-			"due_date",
-			"signed_text",
-			"status",
-			"acknowledged_at",
-		],
-		order_by="due_date asc",
+		{"name": name, "employee": get_current_employee()},
+		[*_ACKNOWLEDGEMENT_FIELDS, "signed_text"],
+		as_dict=True,
 	)
-
-	for ack in acknowledgements:
-		content = frappe.db.get_value(
-			"HRMS Policy",
-			ack.policy,
-			["content_html", "attachment", "effective_date", "kind"],
-			as_dict=True,
-		)
-		if content:
-			ack["kind"] = content.kind
-			ack["steps"] = steps_of(ack.policy) if content.kind == "SOP" else []
-			ack["content_html"] = content.content_html
-			ack["attachment"] = content.attachment
-			ack["effective_date"] = content.effective_date
-
-	return acknowledgements
+	if not row:
+		return {}
+	policy = frappe.db.get_value(
+		"HRMS Policy", row.policy, ["content_html", "attachment", "effective_date", "kind"], as_dict=True
+	)
+	row.update(policy or {})
+	row["steps"] = steps_of(row.policy) if row.get("kind") == "SOP" else []
+	return row
 
 
 @frappe.whitelist()
@@ -1306,7 +1323,7 @@ TASK_INSTANCE_FIELDS = [
 ]
 
 # Template attributes the PWA needs per instance. Fetched once per template.
-_TEMPLATE_META_FIELDS = ("requires_approval", "risk_tier", "playbook")
+_TEMPLATE_META_FIELDS = ("requires_approval", "requires_attachment", "risk_tier", "playbook")
 
 
 def _annotate_template_meta(tasks: list[dict]) -> None:
@@ -1329,6 +1346,9 @@ def _annotate_template_meta(tasks: list[dict]) -> None:
 			)
 		meta = cache.get(template) or {}
 		t["requires_approval"] = meta.get("requires_approval") or 0
+		t["needs_file"] = int(
+			t.get("completion_type") == "Document Upload" or bool(meta.get("requires_attachment"))
+		)
 		t["risk_tier"] = meta.get("risk_tier") or "Routine"
 		t["playbook"] = meta.get("playbook") or None
 		t["is_adhoc"] = 1 if not template else 0
@@ -1341,10 +1361,20 @@ def _annotate_template_meta(tasks: list[dict]) -> None:
 		# One lookup per distinct approver, not per row.
 		if approver := t.get("approved_by"):
 			if approver not in name_cache:
-				name_cache[approver] = (
-					frappe.db.get_value("User", approver, "full_name", cache=True) or approver
-				)
+				name_cache[approver] = name_of(approver)
 			t["approved_by_name"] = name_cache[approver]
+
+	# whose job it was, for "leave cover": a name, not a number
+	from_whom = {t["delegated_from"] for t in tasks if t.get("delegated_from")}
+	names = dict(
+		frappe.get_all(
+			"Employee", filters={"name": ("in", from_whom)}, fields=["name", "employee_name"], as_list=True
+		)
+		if from_whom
+		else []
+	)
+	for t in tasks:
+		t["delegated_from_name"] = names.get(t.get("delegated_from"))
 
 	# One bulk query: which of them are done only when their parts are.
 	if tasks and frappe.get_meta("Goal").has_field("accountable_parent"):
@@ -1359,10 +1389,14 @@ def _annotate_template_meta(tasks: list[dict]) -> None:
 			t["has_distributed_children"] = 1 if t["name"] in with_children else 0
 
 
+# how far back the calendar of the app shows what is over
+_CALENDAR_DAYS = 100
+
+
 @frappe.whitelist()
 def get_my_task_instances(status_filter: str | None = None, period: str | None = None) -> list[dict]:
-	"""Task Instances (Goal rows with goal_type='Task Instance') for the active
-	Employee. Optionally narrowed by status, or by a due-date window:
+	"""Task Instances (Goal rows with goal_type='Task Instance') for the active Employee: the open
+	ones, and those of the last months. Optionally narrowed by status, or by a due-date window:
 	  - 'today'    : due today
 	  - 'overdue'  : due before today and not yet Completed/Archived/Closed
 	  - 'upcoming' : due after today and not yet Completed/Archived/Closed
@@ -1389,11 +1423,28 @@ def get_my_task_instances(status_filter: str | None = None, period: str | None =
 	tasks = frappe.get_list(
 		"Goal",
 		filters=filters,
+		or_filters={
+			"status": ("in", ["Pending", "In Progress"]),
+			"due_date": (">=", add_days(today_d, -_CALENDAR_DAYS)),
+		},
 		fields=TASK_INSTANCE_FIELDS,
 		order_by="due_date asc",
+		limit=0,
 	)
 	_annotate_template_meta(tasks)
 	return tasks
+
+
+@frappe.whitelist()
+def get_my_task_instance(name: str) -> dict:
+	"""One task of the active Employee, however old; empty when it is not (or no longer) theirs."""
+	rows = frappe.get_list(
+		"Goal",
+		filters={"goal_type": "Task Instance", "employee": get_current_employee(), "name": name},
+		fields=TASK_INSTANCE_FIELDS,
+	)
+	_annotate_template_meta(rows)
+	return rows[0] if rows else {}
 
 
 @frappe.whitelist()
@@ -1442,7 +1493,7 @@ def get_my_tasks_dashboard() -> dict:
 	summary = {
 		"due_today": len(today_tasks) + sum(1 for t in adhoc_tasks if t.get("due_date") == today_d),
 		"adhoc_open": len(adhoc_tasks),
-		"overdue": len(overdue_tasks),
+		"overdue": sum(1 for t in overdue_tasks if not t["awaiting_approval"]),
 		"completed_this_week": len(completed_week),
 	}
 
@@ -1453,32 +1504,6 @@ def get_my_tasks_dashboard() -> dict:
 		"upcoming": upcoming_tasks,
 		"overdue": overdue_tasks,
 		"completed_week": completed_week,
-	}
-
-
-@frappe.whitelist()
-def get_my_task_summary() -> dict:
-	"""Counts for the Tasks dashboard cards (active Employee scope)."""
-	employee = get_current_employee()
-	today_d = getdate()
-	week_start = add_days(today_d, -getdate(today_d).weekday())
-
-	Goal = frappe.qb.DocType("Goal")
-	base = (Goal.goal_type == "Task Instance") & (Goal.employee == employee)
-	open_states = ["Pending", "In Progress"]
-
-	def _count(condition) -> int:
-		return (
-			frappe.qb.from_(Goal).select(frappe.qb.terms.PseudoColumn("COUNT(*)")).where(base & condition)
-		).run()[0][0]
-
-	return {
-		"due_today": _count((Goal.due_date == today_d) & (Goal.status.isin(open_states))),
-		"overdue": _count((Goal.due_date < today_d) & (Goal.status.isin(open_states))),
-		"completed_this_week": _count(
-			(Goal.status == "Completed") & (Goal.modified >= week_start)
-		),
-		"pending": _count(Goal.status.isin(open_states)),
 	}
 
 
@@ -1517,6 +1542,9 @@ def complete_task_instance(
 			_("This task has already been approved and cannot be submitted again."),
 			frappe.PermissionError,
 		)
+	# done, called not needed, or closed by the month: not to be handed in afterwards
+	if goal.status not in ("Pending", "In Progress"):
+		frappe.throw(_("This job is {0} already.").format(_(goal.status)))
 
 	# A distributed Accountable instance with OPEN children can't be ticked done
 	# directly — it auto-completes when every child finishes (the head does it
@@ -1540,13 +1568,11 @@ def complete_task_instance(
 
 	if numeric_value is not None:
 		goal.numeric_value = numeric_value
-	elif goal.completion_type == "Numeric Entry" and not flt(goal.numeric_value):
-		# the empty field reads 0, and 0 would be scored
-		frappe.throw(_("Enter the number for this task. If it is zero, enter 0."))
 	if notes is not None:
 		goal.task_notes = notes
 	if attachment is not None:
 		goal.task_attachment = attachment
+	goal.check_evidence(number_given=numeric_value is not None)
 
 	requires_approval = 0
 	if goal.task_template:
@@ -1804,6 +1830,9 @@ def reopen_task_instance(goal_name: str) -> dict:
 		and user not in _task_doer_users(goal)
 	)
 
+	if may_undo_approval and approved_by != user:
+		_assert_hr_company(goal)
+
 	if not may_undo_approval:
 		if goal.employee != get_current_employee():
 			frappe.throw(_("You are not permitted to reopen this task."), frappe.PermissionError)
@@ -1812,7 +1841,7 @@ def reopen_task_instance(goal_name: str) -> dict:
 				_(
 					"This task has already been approved by {0} and cannot be re-opened by you. "
 					"Ask them or HR to re-open it."
-				).format(approved_by),
+				).format(name_of(approved_by)),
 				frappe.PermissionError,
 			)
 
@@ -2127,18 +2156,25 @@ def create_team_task(employee, title, due_date=None, description=None):
 		frappe.throw(_("A task title is required."))
 
 	target = frappe.db.get_value(
-		"Employee", employee, ["name", "employee_name", "company", "reports_to", "user_id"], as_dict=True
+		"Employee",
+		employee,
+		["name", "employee_name", "company", "reports_to", "user_id", "status"],
+		as_dict=True,
 	)
 	if not target:
 		frappe.throw(_("Employee not found."))
+	if target.status != "Active":
+		frappe.throw(_("{0} is not an active employee.").format(target.employee_name))
 
-	is_hr = bool({"HR Manager", "HR User", "System Manager"} & set(frappe.get_roles()))
+	is_hr = _caller_is_hr()
 	is_self = target.name == manager
 	if not is_self and target.reports_to != manager and not is_hr:
 		frappe.throw(
 			_("You can only assign ad-hoc tasks to yourself or your direct reports."),
 			frappe.PermissionError,
 		)
+	if not is_self and target.reports_to != manager:
+		_assert_hr_company(target)
 
 	today = frappe.utils.nowdate()
 	due = due_date or today
@@ -2554,10 +2590,15 @@ def get_posh_complaint_detail(name: str) -> dict:
 	user-permission link-field checks, which spuriously deny the legitimate
 	complainant when the ``accused`` Employee is one they hold no User
 	Permission for. The hook IS the authoritative confidentiality rule."""
-	from indian_hrms_compliance.overrides.posh_access import posh_complaint_has_permission, sits_on
+	from indian_hrms_compliance.overrides.posh_access import (
+		is_respondent,
+		posh_complaint_has_permission,
+		sits_on,
+	)
 
 	doc = frappe.get_doc("POSH Complaint", name)
-	if not posh_complaint_has_permission(doc, frappe.session.user):
+	user = frappe.session.user
+	if not (posh_complaint_has_permission(doc, user) or is_respondent(doc, user)):
 		frappe.throw(
 			_("You are not permitted to view this complaint."),
 			frappe.PermissionError,
@@ -2730,6 +2771,11 @@ def _dpdp_consent_status(consent_status: str | None) -> str:
 	if consent_status == "Withdrawn":
 		return "Withdrawn"
 	return "Not Given"
+
+
+def _get_dpo_name() -> str | None:
+	officer = frappe.db.get_single_value("DPDP Compliance Profile", "data_protection_officer")
+	return frappe.db.get_value("User", officer, "full_name") if officer else None
 
 
 def _get_dpo_email() -> str | None:
@@ -2993,6 +3039,7 @@ def get_my_data_summary() -> dict:
 	return {
 		"categories": _DPDP_DATA_CATEGORIES,
 		"dpo_email": _get_dpo_email(),
+		"dpo_name": _get_dpo_name(),
 	}
 
 
@@ -3113,17 +3160,27 @@ def _hr_company_scope(user: str) -> list[str] | None:
 	the active User Permissions: an HR Manager with User Permission rows for
 	"Acme India" + "Acme Singapore" only sees inbox items in those companies.
 	If they have no User Permission rows at all, we don't filter (matches
-	Frappe's default behaviour when no perms are configured).
+	Frappe's default behaviour when no perms are configured). As in Frappe, a row
+	covers the companies below its own, and one made for some other document type
+	says nothing about people.
 	"""
 	if "System Manager" in frappe.get_roles(user):
 		return None
-	companies = frappe.get_all(
+	companies = set()
+	for row in frappe.get_all(
 		"User Permission",
 		filters={"user": user, "allow": "Company"},
-		pluck="for_value",
-	)
-	companies = [c for c in companies if c]
-	return companies or None
+		fields=["for_value", "applicable_for", "hide_descendants"],
+	):
+		if not row.for_value or row.applicable_for not in (None, "", "Employee"):
+			continue
+		companies.add(row.for_value)
+		if not row.hide_descendants:
+			lft, rgt = frappe.db.get_value("Company", row.for_value, ["lft", "rgt"]) or (0, 0)
+			companies.update(
+				frappe.get_all("Company", filters={"lft": (">", lft), "rgt": ("<", rgt)}, pluck="name")
+			)
+	return sorted(companies) or None
 
 
 def _assert_hr_company(doc) -> None:
@@ -3189,6 +3246,9 @@ def _pending_leave_approvals(user: str) -> list[dict]:
 		fields=["name", "file_name", "file_url", "attached_to_name"],
 	):
 		files.setdefault(file.attached_to_name, []).append(file)
+	with_certificate = set(
+		frappe.get_all("Leave Type", filters={"certificate_after_days": (">", 0)}, pluck="name")
+	)
 	out = []
 	for r in rows:
 		dates = (
@@ -3196,7 +3256,11 @@ def _pending_leave_approvals(user: str) -> list[dict]:
 			if r.from_date == r.to_date
 			else f"{getdate(r.from_date)} → {getdate(r.to_date)}"
 		)
-		waiting = r.name not in files and frappe.get_doc("Leave Application", r.name).certificate_missing()
+		waiting = (
+			r.leave_type in with_certificate
+			and r.name not in files
+			and frappe.get_doc("Leave Application", r.name).needs_certificate()
+		)
 		out.append(
 			{
 				"doctype": "Leave Application",
@@ -3502,7 +3566,7 @@ def _pending_task_approvals(user: str) -> list[dict]:
 	rows = [(r, all_doers[r.name]) for r in collected.values() if user not in all_doers[r.name]]
 	rows.sort(key=lambda pair: str(pair[0].get("submitted_at") or ""), reverse=True)
 	out = []
-	for r, doers in rows:
+	for r, _doers in rows:
 		# Flag the backstop case so HR can see WHY it landed with them: never
 		# routed at all, or routed only to people who cannot act. Read off the
 		# sweep's result rather than re-deriving it per row.
@@ -3631,6 +3695,8 @@ def _decide_clearance(row: str, status: str, comment: str | None) -> dict:
 	set_clearance(parent, row, status, comment)
 	frappe.db.commit()
 	_pwa_refetch(list(_INBOX_CACHE_KEYS), user=frappe.session.user)
+	leaver = frappe.db.get_value("Exit Request", parent, "employee")
+	_refresh_requester("Exit Request", frappe.db.get_value("Employee", leaver, "user_id"))
 	_broadcast_hr_inbox_refresh()
 	return {"name": row, "doctype": "Employee No Dues Item", "state": status}
 
@@ -3684,7 +3750,6 @@ def _pending_onboarding_approvals(user: str) -> list[dict]:
 			"name",
 			"first_name",
 			"last_name",
-			"personal_email",
 			"target_company",
 			"target_designation",
 			"submitted_on",
@@ -3699,7 +3764,7 @@ def _pending_onboarding_approvals(user: str) -> list[dict]:
 				"doctype": "Employee Onboarding Application",
 				"name": r.name,
 				"category": "Onboarding",
-				"title": _("Onboarding: {0}").format(full_name or r.personal_email or r.name),
+				"title": _("Onboarding: {0}").format(full_name or r.name),
 				"subtitle": _("{0} → {1}").format(
 					r.target_company or "—", r.target_designation or "—"
 				),
@@ -3905,9 +3970,11 @@ def hr_withdraw_resignation(name: str, comment: str) -> dict:
 def get_pending_approvals() -> list[dict]:
 	"""Unified inbox of every request awaiting the current user's action as an
 	approver (Leave, Expense, Advance, Shift, Attendance, Task Instance,
-	Resignation). Flat list, newest first."""
+	Resignation). Flat list, newest first. A part that could not be read comes last, as a
+	row with nothing but `failed`, its name: "nothing to approve" would be wrong."""
 	user = frappe.session.user
 	items: list[dict] = []
+	failed: list[dict] = []
 	for provider in _APPROVAL_PROVIDERS:
 		try:
 			items.extend(provider(user))
@@ -3916,26 +3983,15 @@ def get_pending_approvals() -> list[dict]:
 				title=f"Pending approvals provider failed: {provider.__name__}",
 				message=frappe.get_traceback(),
 			)
+			part = provider.__name__.removeprefix("_pending_").removesuffix("_approvals")
+			failed.append({"failed": _(part.replace("_", " ").title())})
 	mine = set(_approver_employees_for_user(user))
 	items = [i for i in items if not (i.get("employee") in mine and _never_ones_own(i["doctype"]))]
 	# Newest first. Prefer the full timestamp where a provider supplies one so
 	# same-day items don't tie arbitrarily ("_ts" starts with the date, so it
 	# compares correctly against date-only values).
 	items.sort(key=lambda i: (i.get("_ts") or i.get("date") or ""), reverse=True)
-	return items
-
-
-@frappe.whitelist()
-def get_approvals_summary() -> dict:
-	"""Per-category counts (+ total) for the inbox header badges."""
-	items = get_pending_approvals()
-	counts = {cat: 0 for cat in _APPROVAL_CATEGORIES}
-	for item in items:
-		cat = item.get("category")
-		if cat in counts:
-			counts[cat] += 1
-	counts["total"] = len(items)
-	return counts
+	return items + failed
 
 
 def _assert_leave_approver(doc):
@@ -4119,6 +4175,35 @@ def _validate_approver(doc) -> None:
 		frappe.throw(_("Unsupported approval document type: {0}").format(dt))
 
 
+# what a request that waits for a decision looks like. Exit Request, Goal, Profile Change and the
+# salary documents check it themselves.
+_UNDECIDED = {
+	"Attendance Request": ("status", ("Open", "Needs Clarification")),
+	"Employee Onboarding Application": ("status", ("Pending Verification",)),
+	"Employee Grievance": ("status", ("Open",)),
+	"Leave Application": ("docstatus", (0,)),
+	"Expense Claim": ("docstatus", (0,)),
+	"Shift Request": ("docstatus", (0,)),
+	"Employee Advance": ("docstatus", (0,)),
+	"Additional Salary": ("docstatus", (0,)),
+}
+
+
+def _assert_undecided(doc) -> None:
+	"""A second decision, from a list that is some minutes old or by somebody else, must not undo
+	the first."""
+	field, waiting = _UNDECIDED.get(doc.doctype, (None, ()))
+	if not field or not doc.meta.has_field(field) and field != "docstatus":
+		return
+	if doc.get("docstatus") or doc.get(field) not in waiting:
+		state = doc.get("status") or doc.get("approval_status")
+		frappe.throw(
+			_("{0} {1} has been decided already ({2}).").format(_(doc.doctype), doc.name, _(state))
+			if state
+			else _("{0} {1} has been decided already.").format(_(doc.doctype), doc.name)
+		)
+
+
 def _add_comment_if_any(doc, comment: str | None) -> None:
 	if comment:
 		try:
@@ -4203,6 +4288,14 @@ def _attendance_employee_universe(scope_dict: dict, company: str | None) -> list
 	)
 
 
+def _is_half_day(leave: dict, day) -> int:
+	"""A leave of several days has one half day at most; without its date, it is the only day."""
+	return int(
+		bool(leave["half_day"])
+		and (not leave["half_day_date"] or getdate(leave["half_day_date"]) == getdate(day))
+	)
+
+
 def _make_card(emp: str, emp_index: dict, extras: dict | None = None) -> dict:
 	base = emp_index.get(emp) or {}
 	card = {
@@ -4266,7 +4359,7 @@ def _today_buckets(
 	# Approved Leave Applications covering today.
 	on_leave_rows = frappe.db.sql(
 		"""
-		SELECT employee, leave_type, half_day
+		SELECT employee, leave_type, half_day, half_day_date
 		FROM `tabLeave Application`
 		WHERE employee IN %(emps)s
 		  AND status = 'Approved'
@@ -4303,7 +4396,7 @@ def _today_buckets(
 					emp_index,
 					{
 						"leave_type": lv["leave_type"],
-						"half_day": int(lv["half_day"] or 0),
+						"half_day": _is_half_day(lv, today_d),
 						"first_in": first_in,
 					},
 				)
@@ -4405,7 +4498,7 @@ def _past_buckets(
 	# never get an Attendance row (the leave covers it).
 	leave_rows = frappe.db.sql(
 		"""
-		SELECT employee, leave_type, half_day
+		SELECT employee, leave_type, half_day, half_day_date
 		FROM `tabLeave Application`
 		WHERE employee IN %(emps)s
 		  AND status = 'Approved'
@@ -4455,7 +4548,7 @@ def _past_buckets(
 					{
 						"status": "On Leave",
 						"leave_type": lv["leave_type"],
-						"half_day": int(lv["half_day"] or 0),
+						"half_day": _is_half_day(lv, for_date),
 					},
 				)
 			)
@@ -4603,7 +4696,10 @@ _DECISION_PHRASE = {
 
 def _requester_user(doctype: str, doc) -> str | None:
 	"""Resolve the requesting person's User for an inbox doc. Grievance keys off
-	`raised_by` (an Employee link); everything else off `employee`."""
+	`raised_by` (an Employee link); everything else off `employee`, but an Additional
+	Salary is asked for by whoever sent it, not by the one who gets it."""
+	if doctype == "Additional Salary":
+		return doc.get("sent_by") or doc.owner
 	emp = doc.get("raised_by") if doctype == "Employee Grievance" else doc.get("employee")
 	if not emp:
 		return None
@@ -4632,7 +4728,7 @@ def _notify_requester_decision(
 	from frappe import bold
 
 	phrase = _DECISION_PHRASE.get((doctype, bool(approved)), "approved" if approved else "rejected")
-	from_name = frappe.db.get_value("User", from_user, "full_name", cache=True) or from_user
+	from_name = name_of(from_user)
 
 	# "Your Goal HR-GOAL-2026-00042" is meaningless to an employee — a task
 	# instance is a "Task", and its own name is far more use than its ID.
@@ -4722,6 +4818,7 @@ def approve_request(doctype: str, name: str, comment: str | None = None) -> dict
 
 	doc = frappe.get_doc(doctype, name)
 	_validate_approver(doc)
+	_assert_undecided(doc)
 	# Capture the requester's User up front — some branches delete the doc.
 	requester_user = _requester_user(doctype, doc)
 
@@ -4741,8 +4838,6 @@ def approve_request(doctype: str, name: str, comment: str | None = None) -> dict
 		if doc.docstatus == 0:
 			doc.submit()
 	elif doctype == "Attendance Request":
-		if doc.docstatus != 0:
-			frappe.throw(_("This Attendance Request is not pending approval."))
 		if frappe.get_meta(doctype).has_field("status"):
 			doc.status = "Approved"
 		# Approval must not be blocked just because there's nothing to create
@@ -4750,6 +4845,8 @@ def approve_request(doctype: str, name: str, comment: str | None = None) -> dict
 		# manager is endorsing the request; create_attendance_records() skips
 		# days with nothing to do.
 		doc.flags.ignore_no_attendance_to_create = True
+		# the reporting manager needs no HR role to decide (_validate_approver has checked them)
+		doc.flags.ignore_permissions = True
 		# The controller emits Desk-style info msgprints while creating/updating
 		# attendance ("Updated status from Absent to Present …", "Attendance not
 		# submitted … Holiday"). In the PWA those surface as scary error toasts.
@@ -4853,20 +4950,17 @@ def approve_request(doctype: str, name: str, comment: str | None = None) -> dict
 			doc.verified_on = now_datetime()
 		doc.save(ignore_permissions=True)
 	elif doctype == "Employee Grievance":
-		# "Approve" = acknowledge / mark Investigated. The doctype's own
-		# validation requires `cause_of_grievance` when status moves to
-		# Investigated, so the inbox comment becomes that field. We REQUIRE
-		# a comment for grievance approval; this both unblocks save and
-		# leaves a meaningful audit trail.
+		# "Approve" = HR takes it up (HR Review, status Investigated). The form asks
+		# for `cause_of_grievance` from then on, so the inbox comment becomes that
+		# field and is required here: it leaves a meaningful audit trail.
 		if not (comment and strip_html(comment).strip()):
 			frappe.throw(
 				_("A short investigation note is required to mark a grievance Investigated."),
 				title=_("Note Required"),
 			)
-		doc.status = "Investigated"
-		if not doc.cause_of_grievance:
-			doc.cause_of_grievance = comment
-		doc.save(ignore_permissions=True)
+		from indian_hrms_compliance.overrides.grievance_workflow import triage
+
+		triage(doc, valid=True, note=comment)
 
 	_add_comment_if_any(doc, comment)
 	# Notify the requester their item was approved (skips the doctypes whose own
@@ -4876,25 +4970,26 @@ def approve_request(doctype: str, name: str, comment: str | None = None) -> dict
 	)
 	frappe.db.commit()
 
-	# Live-refresh: the approver's inbox (so the row drops off) AND, where the
-	# action has a visible employee-side effect, the requester's resources.
-	_pwa_refetch(list(_INBOX_CACHE_KEYS), user=frappe.session.user)
-	emp_field = doc.get("employee") or doc.get("raised_by")
-	if emp_field:
-		req_user = frappe.db.get_value("Employee", emp_field, "user_id")
-		_refresh_requester(doctype, req_user)
-	if doctype == "Exit Request":
-		# HR sees every pending exit: drop the decided row from their inboxes too.
-		_broadcast_hr_inbox_refresh()
-	elif doctype == "Goal":
-		# One task instance can sit in several inboxes at once (role-routed, HR
-		# backstop). Now that it's decided, drop it from the OTHER reviewers'
-		# cached inboxes too — the server already refuses a second decision, so
-		# this just clears a phantom actionable row rather than fixing integrity.
-		_broadcast_task_decision(doc)
+	_refresh_after_decision(doc, requester_user)
 
 	state = doc.get("workflow_state") or doc.get("status") or doc.get("approval_status")
 	return {"name": doc.name, "doctype": doctype, "state": state}
+
+
+# asked of one approver: no other inbox shows them
+_OF_ONE_APPROVER = ("Leave Application", "Expense Claim", "Shift Request")
+
+
+def _refresh_after_decision(doc, requester_user: str | None) -> None:
+	"""The row drops out of the inbox of whoever decided and of the others who had it there
+	too, and the requester's screens show the decision. The server refuses a second decision
+	anyway: this clears a row that no longer waits."""
+	_pwa_refetch(list(_INBOX_CACHE_KEYS), user=frappe.session.user)
+	_refresh_requester(doc.doctype, requester_user)
+	if doc.doctype == "Goal":
+		_broadcast_task_decision(doc)
+	elif doc.doctype not in _OF_ONE_APPROVER:
+		_broadcast_hr_inbox_refresh()
 
 
 @frappe.whitelist()
@@ -4915,6 +5010,7 @@ def reject_request(doctype: str, name: str, comment: str | None = None) -> dict:
 
 	doc = frappe.get_doc(doctype, name)
 	_validate_approver(doc)
+	_assert_undecided(doc)
 	# Capture the requester's User up front — some branches delete the doc.
 	requester_user = _requester_user(doctype, doc)
 
@@ -4936,10 +5032,6 @@ def reject_request(doctype: str, name: str, comment: str | None = None) -> dict:
 	elif doctype == "Attendance Request":
 		# Persist the rejection (do NOT delete) so the employee sees it, with the
 		# reason. Terminal state — they raise a fresh request if needed.
-		if doc.docstatus != 0:
-			frappe.throw(
-				_("Only a pending Attendance Request can be rejected. Cancel the approved request instead.")
-			)
 		if frappe.get_meta(doctype).has_field("status"):
 			# db_set (not save) so a rejection is NEVER blocked by the request's
 			# own validate() — e.g. the requested days later became On Leave, the
@@ -5022,12 +5114,10 @@ def reject_request(doctype: str, name: str, comment: str | None = None) -> dict:
 		doc.rejection_reason = comment
 		doc.save(ignore_permissions=True)
 	elif doctype == "Employee Grievance":
-		# Reject = mark Invalid; the comment becomes cause_of_grievance (the
-		# grievance form requires that field when status is Investigated/Resolved/Invalid).
-		doc.status = "Invalid"
-		if not doc.cause_of_grievance:
-			doc.cause_of_grievance = comment
-		doc.save(ignore_permissions=True)
+		# Reject = closed as Invalid; the comment becomes cause_of_grievance.
+		from indian_hrms_compliance.overrides.grievance_workflow import triage
+
+		triage(doc, valid=False, note=comment)
 
 	# Goal still exists after reject; for deleted docs add_comment would fail.
 	if frappe.db.exists(doctype, name):
@@ -5038,17 +5128,7 @@ def reject_request(doctype: str, name: str, comment: str | None = None) -> dict:
 	_notify_requester_decision(doctype, name, requester_user, approved=False, comment=comment)
 	frappe.db.commit()
 
-	# Live-refresh: rejecter's inbox + requester's screens. For deleted docs
-	# (Advance/Attendance Request) we already captured employee.user_id above
-	# in the variable that still exists.
-	_pwa_refetch(list(_INBOX_CACHE_KEYS), user=frappe.session.user)
-	emp_field = (doc.get("employee") if frappe.db.exists(doctype, name) else None) or None
-	if emp_field:
-		req_user = frappe.db.get_value("Employee", emp_field, "user_id")
-		_refresh_requester(doctype, req_user)
-	if doctype == "Goal":
-		# Drop the now-decided instance from every other reviewer's cached inbox.
-		_broadcast_task_decision(doc)
+	_refresh_after_decision(doc, requester_user)
 
 	return {"name": name, "doctype": doctype, "rejected": True}
 
@@ -5065,8 +5145,7 @@ def request_attendance_clarification(name: str, comment: str | None = None) -> d
 
 	if not frappe.get_meta("Attendance Request").has_field("status"):
 		frappe.throw(_("The clarification workflow is not available on this site yet."))
-	if doc.docstatus != 0:
-		frappe.throw(_("Only a pending request can be sent back for clarification."))
+	_assert_undecided(doc)
 
 	# db_set (not save) so sending back for clarification is never blocked by the
 	# request's own validate() (see reject_request for the rationale).
@@ -5095,7 +5174,7 @@ def _notify_attendance_clarification(doc, req_user: str | None, reason: str) -> 
 
 	from frappe import bold
 
-	from_name = frappe.db.get_value("User", from_user, "full_name", cache=True) or from_user
+	from_name = name_of(from_user)
 	notification = frappe.new_doc("PWA Notification")
 	notification.from_user = from_user
 	notification.to_user = req_user
@@ -5119,8 +5198,10 @@ def resubmit_attendance_request(name: str) -> dict:
 
 	# Only the requesting employee (or an HR user) may resubmit.
 	emp_user = frappe.db.get_value("Employee", doc.employee, "user_id")
-	if frappe.session.user != emp_user and not _is_hr_user(frappe.session.user):
-		frappe.throw(_("You are not allowed to resubmit this request."), frappe.PermissionError)
+	if frappe.session.user != emp_user:
+		if not _is_hr_user(frappe.session.user):
+			frappe.throw(_("You are not allowed to resubmit this request."), frappe.PermissionError)
+		_assert_hr_company(doc)
 
 	if doc.docstatus != 0:
 		frappe.throw(_("This request can no longer be resubmitted."))

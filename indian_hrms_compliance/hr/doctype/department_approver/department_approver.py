@@ -19,6 +19,7 @@ class DepartmentApprover(Document):
 def get_approvers(doctype, txt, searchfield, start, page_len, filters):
 	if not filters.get("employee"):
 		frappe.throw(_("Please select Employee first."))
+	frappe.has_permission("Employee", "read", doc=filters.get("employee"), throw=True)
 
 	doctype = filters.get("doctype")
 	if doctype not in KINDS:
@@ -32,4 +33,9 @@ def get_approvers(doctype, txt, searchfield, start, page_len, filters):
 			title=_("Approver Missing"),
 		)
 	txt = (txt or "").lower()
-	return [(c.name, c.full_name) for c in found if txt in f"{c.name} {c.full_name}".lower()]
+	return [
+		(c.name, c.full_name)
+		for c in found
+		# the desk checks a chosen value by searching for its login
+		if txt in f"{c.full_name} {c.designation or ''}".lower() or txt == c.name.lower()
+	]

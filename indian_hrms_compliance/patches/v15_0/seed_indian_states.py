@@ -8,16 +8,22 @@ existing PT slabs are wiped and replaced from the spec.
 
 Rate references (verified for 2026):
   - Karnataka: PT ₹0 up to ₹24,999; ₹200/mo if ≥₹25,000 (₹300 in Feb).
-  - Maharashtra: gender-specific. Male >₹10k → ₹200/mo (₹300 Feb).
-    Women up to ₹25k exempt.
-  - Tamil Nadu: half-yearly (Aug + Jan), ₹100–₹1,250 per half-year.
+    LWF 50 + 100 a year since January 2025 (Karnataka Act 05 of 2025).
+  - Maharashtra: gender-specific. Male ₹175 at ₹7,501–10,000, then ₹200/mo
+    (₹300 Feb). Women up to ₹25k exempt. LWF 25 + 75 per half-year (Act of
+    18 March 2024).
+  - Tamil Nadu: half-yearly (Aug + Jan), ₹135–₹1,250 per half-year. Each local
+    body sets its own: Chennai has higher rates since 2024-25, to be entered by
+    companies there.
+  - Punjab: State Development Tax, ₹200/mo from those whose income is above the
+    income tax limit of ₹2.5 lakh a year.
   - Andhra Pradesh / Telangana: Nil up to ₹15k; ₹150 at ₹15–20k;
     ₹200 above ₹20k. Monthly.
   - Delhi: NO PT.
   - UP / Uttarakhand: NO PT.
   - West Bengal: ₹0 up to ₹10k; ₹110 at ₹10–15k; ₹130 at ₹15–25k;
     ₹150 at ₹25–40k; ₹200 above ₹40k. Monthly.
-  - Kerala: half-yearly slabs.
+  - Kerala: half-yearly slabs (₹320–₹1,250 since 1 October 2024).
 """
 
 import frappe
@@ -34,8 +40,8 @@ STATES = [
 		"pt_max_annual_cap": 2500,
 		"lwf_applicable": 1,
 		"lwf_filing_frequency": "Annual",
-		"lwf_employee_amount": 40,
-		"lwf_employer_amount": 20,
+		"lwf_employee_amount": 50,
+		"lwf_employer_amount": 100,
 		"shops_estab_act_name": "Karnataka Shops and Commercial Establishments Act, 1961",
 		"shops_estab_annual_return_form": "Form U",
 		"shops_estab_annual_return_due": "31 Jan",
@@ -56,8 +62,8 @@ STATES = [
 		"pt_max_annual_cap": 2500,
 		"lwf_applicable": 1,
 		"lwf_filing_frequency": "Half-yearly",
-		"lwf_employee_amount": 6,
-		"lwf_employer_amount": 18,
+		"lwf_employee_amount": 25,
+		"lwf_employer_amount": 75,
 		"shops_estab_act_name": "Maharashtra Shops and Establishments (Regulation of Employment and Conditions of Service) Act, 2017",
 		"shops_estab_annual_return_form": "Form R",
 		"shops_estab_annual_return_due": "Renewal annually",
@@ -66,7 +72,8 @@ STATES = [
 		"pt_slabs": [
 			{"gender": "Female", "from_amount": 0, "to_amount": 25000, "period": "Monthly", "amount": 0, "effective_from": "2026-04-01"},
 			{"gender": "Female", "from_amount": 25001, "to_amount": 0, "period": "Monthly", "amount": 200, "special_month_amount": 300, "effective_from": "2026-04-01"},
-			{"gender": "Male", "from_amount": 0, "to_amount": 10000, "period": "Monthly", "amount": 0, "effective_from": "2026-04-01"},
+			{"gender": "Male", "from_amount": 0, "to_amount": 7500, "period": "Monthly", "amount": 0, "effective_from": "2026-04-01"},
+			{"gender": "Male", "from_amount": 7501, "to_amount": 10000, "period": "Monthly", "amount": 175, "effective_from": "2026-04-01"},
 			{"gender": "Male", "from_amount": 10001, "to_amount": 0, "period": "Monthly", "amount": 200, "special_month_amount": 300, "effective_from": "2026-04-01"},
 		],
 	},
@@ -241,7 +248,8 @@ STATES = [
 		"shops_estab_certificate_validity": "1 year",
 		"labour_code_notification_status": "Partial",
 		"pt_slabs": [
-			{"gender": "Any", "from_amount": 0, "to_amount": 0, "period": "Monthly", "amount": 200, "effective_from": "2026-04-01"},
+			{"gender": "Any", "from_amount": 0, "to_amount": 20833, "period": "Monthly", "amount": 0, "effective_from": "2026-04-01"},
+			{"gender": "Any", "from_amount": 20834, "to_amount": 0, "period": "Monthly", "amount": 200, "effective_from": "2026-04-01"},
 		],
 	},
 	{
@@ -262,12 +270,10 @@ STATES = [
 		"labour_code_notification_status": "Partial",
 		"pt_slabs": [
 			{"gender": "Any", "from_amount": 0, "to_amount": 11999, "period": "Half-yearly", "amount": 0, "effective_from": "2026-04-01"},
-			{"gender": "Any", "from_amount": 12000, "to_amount": 17999, "period": "Half-yearly", "amount": 120, "effective_from": "2026-04-01"},
-			{"gender": "Any", "from_amount": 18000, "to_amount": 29999, "period": "Half-yearly", "amount": 180, "effective_from": "2026-04-01"},
-			{"gender": "Any", "from_amount": 30000, "to_amount": 44999, "period": "Half-yearly", "amount": 300, "effective_from": "2026-04-01"},
-			{"gender": "Any", "from_amount": 45000, "to_amount": 59999, "period": "Half-yearly", "amount": 450, "effective_from": "2026-04-01"},
-			{"gender": "Any", "from_amount": 60000, "to_amount": 74999, "period": "Half-yearly", "amount": 600, "effective_from": "2026-04-01"},
-			{"gender": "Any", "from_amount": 75000, "to_amount": 99999, "period": "Half-yearly", "amount": 750, "effective_from": "2026-04-01"},
+			{"gender": "Any", "from_amount": 12000, "to_amount": 17999, "period": "Half-yearly", "amount": 320, "effective_from": "2026-04-01"},
+			{"gender": "Any", "from_amount": 18000, "to_amount": 29999, "period": "Half-yearly", "amount": 450, "effective_from": "2026-04-01"},
+			{"gender": "Any", "from_amount": 30000, "to_amount": 44999, "period": "Half-yearly", "amount": 600, "effective_from": "2026-04-01"},
+			{"gender": "Any", "from_amount": 45000, "to_amount": 99999, "period": "Half-yearly", "amount": 750, "effective_from": "2026-04-01"},
 			{"gender": "Any", "from_amount": 100000, "to_amount": 124999, "period": "Half-yearly", "amount": 1000, "effective_from": "2026-04-01"},
 			{"gender": "Any", "from_amount": 125000, "to_amount": 0, "period": "Half-yearly", "amount": 1250, "effective_from": "2026-04-01"},
 		],

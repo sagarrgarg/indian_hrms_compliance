@@ -51,7 +51,31 @@ What another document works out by itself needs no second approval: an Arrear, a
 - The approver finds it in the app's Approvals and in the list, with the present pay next to the new one.
 - What was submitted before December 2026 has no approval status and stays valid.
 
-**Grievance.** Whom it names as responsible does not decide, change or delete it, and is not sent it for review. When that person is the manager who would look into it, HR does.
+**Grievance.** Whom it names as responsible does not decide, change or delete it, and is not sent it for review. When that person is the manager who would look into it, HR does. HR of the company takes it up or closes it as invalid; the manager it was sent to for review finishes it. The members of a POSH committee move a complaint through its steps without an HR role. The patch `who_moves_complaints_and_grievances` adds the missing steps to workflows nobody has changed.
+
+**Transfer, probation and disciplinary action.** Nobody submits one about themselves.
+
+- A transfer with a new ID takes the team, the primary employer and the virtual records along. A move to another company leaves the team and the manager behind, and is refused while the team has nobody else to report to. Cancelling a transfer puts back what it changed, and nothing changed since.
+- Cancelling a Probation Review puts the confirmation back as it was, unless a later review decided again. An extended probation is reminded of again before its new end.
+- A written warning makes its letter. A termination needs its own Exit Request: a resignation of the same person does not stand in for it.
+
+---
+
+**One decision.** Approve, Reject and Ask for Clarification in the app act only on what still waits. A second tap, or a second approver with an older list, is refused and says how it was decided, and the row leaves the lists of the others at once.
+
+**A part that fails is named.** When one source of the Approvals list, the Command Centre or the Hiring and Onboarding page cannot be read, the page says which. An empty list means that nothing waits.
+
+---
+
+## People by name, not by login
+
+A login is an email address, and nobody needs it to know who is meant. `hr/people.py` holds the rule:
+
+- A field that names a person (approver, responsible person, interviewer, decided by) keeps the login as its value and shows the name. Its search shows name and designation, and the employee number where two people share both.
+- The choices are the active people of the company of the document who can sign in, and those of a sister company who have a User Permission on it. HR of one company is offered nobody else.
+- Messages, comments, letters, reports and the app use the name (`people.name_of`). A login without a name reads "Name not available".
+
+The login itself is shown where it is the subject: **User ID** on the Employee, and Frappe's own access records (User, User Permission). Contact addresses that somebody typed in, such as those of an applicant or the company email of an employee, are contact details and stay. An export of a list to Excel is made by Frappe and holds the stored value.
 
 ---
 
@@ -63,8 +87,22 @@ What another document works out by itself needs no second approval: an Arrear, a
 - Everything else about a person: one's own and the team's. An approver sees what is shared with them. Accounts see claims and advances, which they pay.
 - The files on an Employee record are as private as those fields: a manager opens the photo, not the papers (`employee_access.file_permission`).
 - Bank, identity, home, family and health fields of the Employee are permission level 1, for HR. The app shows people their own (`api.get_my_profile_details`).
+- HR of some companies (User Permission on Company, with the companies below it) approves, reopens, assigns work and looks at a person's load in those only (`api._hr_company_scope`), and gets the notices and digests of those only (`hr/utils.hr_of_company`).
 - Whoever is limited to some companies (User Permission on Company) writes about the people of those only, also when a request leaves the company out and the server fills it in (`guard_company`).
 - A POSH complaint is open to its committee, and to read for the complainant and the linked respondent. A committee member who is a party to it does not sit on it, and is not told of it (`overrides/posh_access.py`). When no member is left, HR Managers are asked to add one, without a word about the complaint.
+
+### HR of some of the companies
+
+Whoever has User Permissions on companies works in those only: in lists, forms, reports, the app and the buttons that make returns, forms or tasks.
+
+- A report whose rows do not name a company asks for the Company first, and refuses one that is not the user's.
+- A record that has no company, as a punch or an erasure request, counts for the company of its employee.
+
+### Erasing personal data
+
+- **Execute Erasure** on an approved Data Erasure Request empties the fields and sets the state Executed. There is no other way to that state.
+- The weekly job of the Data Retention Rules empties fields too, starting with the oldest records. What it deletes leaves no copy in Deleted Document. Submitted records, as payslips, are never deleted.
+- A rule is for records of HR, Payroll or the Employee. Its SQL condition is written by a System Manager.
 
 ---
 
@@ -72,7 +110,8 @@ What another document works out by itself needs no second approval: an Arrear, a
 
 - **Settings > Location** shows whether the phone gives its location, asks for it, tests it, and says step by step how to allow it again on that phone. A check-in without a location says the same and stays closed until there is one.
 - A list an employee may not look into, such as accounts, shows the value the form filled in.
-- Logging out, or switching to another employer, clears what the app had kept on the phone.
+- Logging out, or switching to another employer, clears what the app had kept on the phone. Logging out also stops the messages to that phone.
+- Pages load what they show. Home gets the open jobs and those of the last months, the policies come without their text until one is opened, and names and photos are asked for the people on the page.
 
 ---
 
@@ -95,7 +134,8 @@ An **Exit Request** goes Draft → Pending Approval → Approved → Completed, 
 | One person prepares the Full and Final Statement, another HR Manager submits it. The maker is whoever saved it last by hand, and what is submitted is exactly what they saved. | `full_and_final_statement.py` |
 | The Description of the statement says in words why the person leaves. It starts from the Remarks of the Exit Request, and a termination or an absconding is not settled without it. | `validate_description` |
 | Nobody submits their own Full and Final Statement, and none is submitted while a blocking clearance is open. | `hooks.py`, `sync_settlement` |
-| After the last working day a daily job moves the reports to the next manager, marks the employee Left and drafts the settlement. It marks somebody Left once: who came back stays. | `process_exits`, `mark_left` |
+| After the last working day a daily job moves the reports to the manager named on the exit, else to the manager of the leaver, marks the employee Left and drafts the settlement. It marks somebody Left once: who came back stays. | `process_exits`, `mark_left` |
+| One of the team may take over: they first go under the manager of the leaver, then the others under them. When nobody active is left to take the team, the exit stays open and says so. | `reassign_reportees` |
 | Whoever is marked Left cannot sign in any more and is signed out of the app at once. The login stays only while the person has another active record that is not virtual. The Command Centre lists in red whoever left and can still sign in. | `employee_master.close_login`, `left_with_login` |
 | Submitting the settlement drafts the letters: Relieving Letter, Experience Letter and Service Certificate, or the Service Certificate only for Absconding and Death. An amended settlement takes them over. | `make_exit_letters` |
 | HR checks and prints the letters, then presses **Letters Given**. A letter that was given keeps its wording. They are not in the app, because the login is closed by then. | `letters_given` |

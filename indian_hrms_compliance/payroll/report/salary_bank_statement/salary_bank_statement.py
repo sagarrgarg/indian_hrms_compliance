@@ -21,9 +21,11 @@ import frappe
 from frappe import _
 from frappe.utils import flt, formatdate, getdate
 
+from indian_hrms_compliance.hr.employee_access import within_companies
 from indian_hrms_compliance.payroll.utils import pay_to
 
 
+@within_companies
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
 	if not filters.get("company"):
@@ -80,15 +82,18 @@ def get_rows(filters):
 
 
 def _get_slips(filters):
-	conds = [["docstatus", "=", 1], ["company", "=", filters.company]]
+	"""The salaries still to be paid; when all of them are, the whole month as a record of what
+	went to the bank. Never a withheld one."""
+	conds = [["docstatus", "=", 1], ["status", "!=", "Withheld"], ["company", "=", filters.company]]
 	if filters.get("from_date"):
 		conds.append(["start_date", ">=", filters.from_date])
 	if filters.get("to_date"):
 		conds.append(["start_date", "<=", filters.to_date])
-	return frappe.get_all(
+	slips = frappe.get_all(
 		"Salary Slip",
 		filters=conds,
 		fields=[
+			"status",
 			"employee",
 			"employee_name",
 			"bank_name",
@@ -99,6 +104,7 @@ def _get_slips(filters):
 		],
 		order_by="employee_name asc",
 	)
+	return [s for s in slips if s.status != "Paid"] or slips
 
 
 def _employee_map(employees):
@@ -131,7 +137,11 @@ def download_salary_bank_statement(
 	if not frappe.get_doc("Report", "Salary Bank Statement").is_permitted():
 		frappe.throw(_("Not permitted to download the Salary Bank Statement."), frappe.PermissionError)
 	from openpyxl import Workbook
-	from openpyxl.styles import Alignment, Font
+	from openpyxl.styles import Font
+
+	from indian_hrms_compliance.api.governance import _assert_company_in_scope
+
+	_assert_company_in_scope(company)
 
 	filters = frappe._dict(
 		{
@@ -151,7 +161,6 @@ def download_salary_bank_statement(
 	ws.title = (company or "Bank")[:28]
 
 	bold = Font(bold=True)
-	center = Alignment(horizontal="center")
 
 	# Header block
 	ws.append([company])

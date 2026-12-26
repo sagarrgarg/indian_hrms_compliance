@@ -5,7 +5,10 @@
 import frappe
 from frappe import _
 
+from indian_hrms_compliance.hr.employee_access import within_companies
 
+
+@within_companies
 def execute(filters=None):
 	if not filters:
 		filters = {}

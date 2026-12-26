@@ -70,13 +70,22 @@ def _is_own(doc, user=None) -> bool:
 	return doc.employee in _own(user or frappe.session.user)
 
 
+def _looks_after(doc) -> bool:
+	"""The role, in a company of the score."""
+	from indian_hrms_compliance.api import _hr_company_scope
+
+	if not approvers.holds(approvers.WORK):
+		return False
+	scope = _hr_company_scope(frappe.session.user)
+	return scope is None or doc.company in scope
+
+
 def may_note(doc) -> bool:
-	user = frappe.session.user
-	return not _is_own(doc) and (_is_above(user, doc.employee) or approvers.holds(approvers.WORK))
+	return not _is_own(doc) and (_is_above(frappe.session.user, doc.employee) or _looks_after(doc))
 
 
 def _may_work_out(doc) -> bool:
-	return approvers.holds(approvers.WORK) and not _is_own(doc)
+	return _looks_after(doc) and not _is_own(doc)
 
 
 @frappe.whitelist(methods=["POST"])

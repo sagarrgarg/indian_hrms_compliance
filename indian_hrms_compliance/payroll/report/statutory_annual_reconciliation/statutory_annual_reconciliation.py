@@ -13,6 +13,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_months, flt, get_first_day, get_last_day, getdate
 
+from indian_hrms_compliance.hr.employee_access import within_companies
 from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
 	get_mapping_for_company,
 )
@@ -36,6 +37,7 @@ STATUTES = {
 }
 
 
+@within_companies
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
 	if not filters.get("company"):

@@ -17,6 +17,7 @@ def extend_bootinfo(bootinfo):
 	# Only a System Manager is offered Add on Employee; everyone else adds a
 	# joiner through an Employee Onboarding Application.
 	from indian_hrms_compliance.hr.joiner_gate import hide_direct_add
+	from indian_hrms_compliance.hr.kpi import is_missed
 
 	hide_direct_add(bootinfo)
 
@@ -71,7 +72,7 @@ def extend_bootinfo(bootinfo):
 		)
 
 	if show_task_popup:
-		bootinfo["indian_hrms_compliance"]["overdue_task_instances"] = frappe.get_all(
+		rows = frappe.get_all(
 			"Goal",
 			filters={
 				"goal_type": "Task Instance",
@@ -87,7 +88,12 @@ def extend_bootinfo(bootinfo):
 				"period_label",
 				"due_date",
 				"company",
+				"status",
+				"progress",
+				"submitted_at",
 			],
 			order_by="due_date asc",
 			limit=50,
 		)
+		# what waits for its approver is not late work of theirs
+		bootinfo["indian_hrms_compliance"]["overdue_task_instances"] = [r for r in rows if is_missed(r)]

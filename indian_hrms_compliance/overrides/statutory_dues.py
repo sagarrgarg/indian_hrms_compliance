@@ -164,13 +164,13 @@ def slips_in_draft(company, period_start, period_end, state=None):
 	rows = frappe.get_all(
 		"Salary Slip",
 		filters={"company": company, "docstatus": 0, "start_date": ("between", [period_start, period_end])},
-		fields=["employee", "employee_name"],
+		fields=["employee", "employee_name", "branch"],
 		order_by="employee",
 	)
 	if state:
-		from indian_hrms_compliance.overrides._state_resolver import resolve_employee_state
+		from indian_hrms_compliance.overrides._state_resolver import resolve_slip_state
 
-		rows = [row for row in rows if resolve_employee_state(row.employee) == state]
+		rows = [row for row in rows if resolve_slip_state(row) == state]
 	return list(dict.fromkeys(f"{row.employee} ({row.employee_name})" for row in rows))
 
 
@@ -211,8 +211,8 @@ def _esi_due(company, wage_month):
 	return sum(flt(r["employee_contribution"]) + flt(r["employer_contribution"]) for r in rows)
 
 
-def _component_total(company, period_start, period_end, components, employees=None):
-	"""Sum of the given components on the period's submitted slips."""
+def _component_total(company, period_start, period_end, components, slips=None):
+	"""Sum of the given components on the period's submitted slips, or on ``slips`` of them."""
 	components = [c for c in components if c]
 	if not components:
 		return 0
@@ -231,14 +231,15 @@ def _component_total(company, period_start, period_end, components, employees=No
 			& (detail.salary_component.isin(components))
 		)
 	)
-	if employees is not None:
-		if not employees:
+	if slips is not None:
+		if not slips:
 			return 0
-		query = query.where(slip.employee.isin(list(employees)))
+		query = query.where(slip.name.isin(slips))
 	return flt(query.run()[0][0])
 
 
-def _tds_due(company, period_start, period_end):
+def tax_components(company) -> set:
+	"""The components income tax is deducted with."""
 	from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
 		get_mapping_for_company,
 	)
@@ -253,7 +254,11 @@ def _tds_due(company, period_start, period_end):
 	)
 	if mapping and mapping.get("income_tax_component"):
 		components.add(mapping.income_tax_component)
-	return _component_total(company, period_start, period_end, components)
+	return components
+
+
+def _tds_due(company, period_start, period_end):
+	return _component_total(company, period_start, period_end, tax_components(company))
 
 
 LWF_COMPONENT_FIELDS = ("lwf_employee_component", "lwf_employer_component")
@@ -261,7 +266,7 @@ LWF_COMPONENT_FIELDS = ("lwf_employee_component", "lwf_employer_component")
 
 def _state_due(company, period_start, period_end, state, mapping_fields):
 	"""Total of the mapped components (Professional Tax, or both LWF shares) on the
-	slips of the employees who work in ``state``; of everyone when no state is given."""
+	slips earned in ``state``; on all of them when no state is given."""
 	from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
 		get_mapping_for_company,
 	)
@@ -269,28 +274,24 @@ def _state_due(company, period_start, period_end, state, mapping_fields):
 	mapping = get_mapping_for_company(company)
 	if not mapping:
 		return 0
-	employees = employees_in_state(company, state, period_start, period_end) if state else None
+	slips = slips_by_state(company, period_start, period_end).get(state, []) if state else None
 	return _component_total(
-		company, period_start, period_end, [mapping.get(f) for f in mapping_fields], employees
+		company, period_start, period_end, [mapping.get(f) for f in mapping_fields], slips
 	)
 
 
-def employees_by_state(company, period_start, period_end):
-	"""Work state -> employees paid in the period."""
-	from indian_hrms_compliance.overrides._state_resolver import resolve_employee_state
+def slips_by_state(company, period_start, period_end):
+	"""Work state -> the submitted Salary Slips of the period earned in it."""
+	from indian_hrms_compliance.overrides._state_resolver import resolve_slip_state
 
-	paid = frappe.get_all(
+	states, known = {}, {}
+	for slip in frappe.get_all(
 		"Salary Slip",
 		filters={"company": company, "docstatus": 1, "start_date": ("between", [period_start, period_end])},
-		pluck="employee",
-		distinct=True,
-	)
-	states = {}
-	for emp in paid:
-		states.setdefault(resolve_employee_state(emp), set()).add(emp)
+		fields=["name", "employee", "branch"],
+	):
+		place = (slip.employee, slip.branch)
+		if place not in known:
+			known[place] = resolve_slip_state(slip)
+		states.setdefault(known[place], []).append(slip.name)
 	return states
-
-
-def employees_in_state(company, state, period_start, period_end):
-	"""Employees paid in the period whose work state is ``state``."""
-	return employees_by_state(company, period_start, period_end).get(state, set())

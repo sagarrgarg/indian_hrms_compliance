@@ -10,7 +10,6 @@
 frappe.ui.form.on("Compliance Return Definition", {
 	setup(frm) {
 		frm.set_query("return_type", () => ({ filters: { kind: "Return" } }));
-		frm.set_query("responsible_person", () => ({ filters: { enabled: 1, user_type: "System User" } }));
 	},
 
 	// the usual dates, for HR to check

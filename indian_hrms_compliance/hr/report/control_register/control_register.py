@@ -9,7 +9,6 @@ Regulated payoff — zero extra data entry; the same rows as
 `api.governance.get_control_register`.
 """
 
-import frappe
 from frappe import _
 
 
@@ -31,12 +30,12 @@ def execute(filters=None):
 		{"label": _("KRA"), "fieldname": "kra", "fieldtype": "Link", "options": "KRA", "width": 140},
 		{"label": _("Tier"), "fieldname": "risk_tier", "fieldtype": "Data", "width": 80},
 		{"label": _("Statutory"), "fieldname": "statutory", "fieldtype": "Check", "width": 70},
-		{"label": _("DRI"), "fieldname": "dri", "fieldtype": "Link", "options": "User", "width": 150},
+		{"label": _("DRI"), "fieldname": "dri", "fieldtype": "Data", "width": 150},
 		{"label": _("Cadence"), "fieldname": "cadence", "fieldtype": "Data", "width": 90},
 		{"label": _("Control"), "fieldname": "control", "fieldtype": "Data", "width": 130},
 		{"label": _("SoD"), "fieldname": "sod_pair", "fieldtype": "Data", "width": 150},
 		{"label": _("Last Evidence"), "fieldname": "last_evidence_on", "fieldtype": "Data", "width": 150},
-		{"label": _("Last Approved By"), "fieldname": "last_approved_by", "fieldtype": "Link", "options": "User", "width": 150},
+		{"label": _("Last Approved By"), "fieldname": "last_approved_by", "fieldtype": "Data", "width": 150},
 		{"label": _("Company"), "fieldname": "company", "fieldtype": "Link", "options": "Company", "width": 140},
 	]
 	return columns, rows

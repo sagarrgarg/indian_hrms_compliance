@@ -3,7 +3,6 @@ import frappe
 
 @frappe.whitelist(allow_guest=True)
 def oauth_providers():
-	from frappe.utils.html_utils import get_icon_html
 	from frappe.utils.oauth import get_oauth2_authorize_url, get_oauth_keys
 	from frappe.utils.password import get_decrypted_password
 

@@ -255,7 +255,12 @@ class TestOnboardingHub(HiringFixtures):
 	def test_the_employee_hook_alone_hands_the_task_on(self):
 		# ERPNext 15 leaves the login enabled: the Employee hook does it by itself
 		_offer, hub = self.accepted()
-		leaver = frappe._dict(user_id=IT_A, status="Inactive", has_value_changed=lambda field: True)
+		leaver = frappe._dict(
+			name=frappe.db.get_value("Employee", {"user_id": IT_A}),
+			user_id=IT_A,
+			status="Inactive",
+			has_value_changed=lambda field: True,
+		)
 		onboarding_hub.on_employee_update(leaver)
 		self.assertEqual(self.holders(hub, "Laptop and email"), [IT_B])
 

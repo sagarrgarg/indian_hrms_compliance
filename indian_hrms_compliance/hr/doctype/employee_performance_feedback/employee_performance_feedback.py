@@ -11,14 +11,47 @@ from indian_hrms_compliance.hr.utils import validate_active_employee
 from indian_hrms_compliance.mixins.appraisal import AppraisalMixin
 
 
+HR_ROLES = {"HR Manager", "HR User", "System Manager"}
+
+
 class EmployeePerformanceFeedback(Document, AppraisalMixin):
 	def validate(self):
 		validate_active_appraisal_cycle(self.appraisal_cycle)
+		self.check_writer()
 
 		self.validate_employee()
 		self.validate_appraisal()
 		self.validate_total_weightage("feedback_ratings", "Feedback Ratings")
 		self.set_total_score()
+
+	def before_cancel(self):
+		self.check_writer()
+		self.check_appraisal_is_open()
+
+	def check_writer(self):
+		"""It counts in somebody's score: the reviewer writes and cancels their own, and HR those
+		of others. Nobody touches one about themselves."""
+		user = frappe.session.user
+		users = dict(
+			frappe.get_all(
+				"Employee",
+				filters={"name": ("in", [self.employee, self.reviewer])},
+				fields=["name", "user_id"],
+				as_list=True,
+			)
+		)
+		if users.get(self.employee) == user or (
+			users.get(self.reviewer) != user and not HR_ROLES & set(frappe.get_roles(user))
+		):
+			frappe.throw(
+				_("Only the reviewer or HR writes or cancels this feedback."), frappe.PermissionError
+			)
+
+	def check_appraisal_is_open(self):
+		if frappe.db.get_value("Appraisal", self.appraisal, "docstatus") == 1:
+			frappe.throw(
+				_("Appraisal {0} is submitted: its score does not change any more.").format(self.appraisal)
+			)
 
 	def on_submit(self):
 		self.update_avg_feedback_score_in_appraisal()
@@ -44,6 +77,7 @@ class EmployeePerformanceFeedback(Document, AppraisalMixin):
 			frappe.throw(
 				_("Appraisal {0} does not belong to Employee {1}").format(self.appraisal, self.employee)
 			)
+		self.check_appraisal_is_open()
 
 	def set_total_score(self):
 		total = 0
@@ -66,10 +100,10 @@ class EmployeePerformanceFeedback(Document, AppraisalMixin):
 			return
 
 		template = frappe.db.get_value("Appraisal", self.appraisal, "appraisal_template")
-		template = frappe.get_doc("Appraisal Template", template)
 
 		self.set("feedback_ratings", [])
-		for entry in template.rating_criteria:
+		# an appraisal made from the monthly scores may have no template
+		for entry in frappe.get_doc("Appraisal Template", template).rating_criteria if template else []:
 			self.append(
 				"feedback_ratings",
 				{

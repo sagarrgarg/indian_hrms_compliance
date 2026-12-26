@@ -108,10 +108,10 @@ class TestEmployeeUtilization(FrappeTestCase):
 				"billed_hours": 5.0,
 				"non_billed_hours": 0.0,
 				"department": emp1_data.department,
-				"total_hours": 18.0,
-				"untracked_hours": 13.0,
-				"per_util": 27.78,
-				"per_util_billed_only": 27.78,
+				"total_hours": 27.0,
+				"untracked_hours": 22.0,
+				"per_util": 18.52,
+				"per_util_billed_only": 18.52,
 			}
 		]
 
@@ -135,9 +135,9 @@ class TestEmployeeUtilization(FrappeTestCase):
 				"billed_hours": 0.0,
 				"non_billed_hours": 10.0,
 				"department": emp2_data.department,
-				"total_hours": 18.0,
-				"untracked_hours": 8.0,
-				"per_util": 55.56,
+				"total_hours": 27.0,
+				"untracked_hours": 17.0,
+				"per_util": 37.04,
 				"per_util_billed_only": 0.0,
 			}
 		]
@@ -181,9 +181,9 @@ class TestEmployeeUtilization(FrappeTestCase):
 				"billed_hours": 0.0,
 				"non_billed_hours": 10.0,
 				"department": emp2_data.department,
-				"total_hours": 18.0,
-				"untracked_hours": 8.0,
-				"per_util": 55.56,
+				"total_hours": 27.0,
+				"untracked_hours": 17.0,
+				"per_util": 37.04,
 				"per_util_billed_only": 0.0,
 			},
 			{
@@ -192,9 +192,9 @@ class TestEmployeeUtilization(FrappeTestCase):
 				"billed_hours": 5.0,
 				"non_billed_hours": 0.0,
 				"department": emp1_data.department,
-				"total_hours": 18.0,
-				"untracked_hours": 13.0,
-				"per_util": 27.78,
-				"per_util_billed_only": 27.78,
+				"total_hours": 27.0,
+				"untracked_hours": 22.0,
+				"per_util": 18.52,
+				"per_util_billed_only": 18.52,
 			},
 		]

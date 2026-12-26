@@ -6,6 +6,9 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt, getdate, today
 
+from indian_hrms_compliance.overrides.salary_slips import slips_with_rows
+from indian_hrms_compliance.utils.jobs import on_its_own
+
 
 class Form16(Document):
 	def validate(self):
@@ -61,7 +64,10 @@ def generate_form_16(employee, fiscal_year, company):
 
 	Drafts are HR's starting point — manual edits override the autofill on
 	the next save."""
+	from indian_hrms_compliance.api.governance import _assert_company_in_scope
+
 	frappe.has_permission("Form 16", "create", throw=True)
+	_assert_company_in_scope(company)
 	existing = frappe.db.exists(
 		"Form 16",
 		{"employee": employee, "fiscal_year": fiscal_year, "company": company},
@@ -94,9 +100,8 @@ def generate_form_16(employee, fiscal_year, company):
 	period_from = max(getdate(fy.year_start_date), getdate(emp.date_of_joining)) if emp.date_of_joining else fy.year_start_date
 	period_to = min(getdate(fy.year_end_date), getdate(emp.relieving_date)) if emp.relieving_date else fy.year_end_date
 
-	# Aggregate Salary Slip earnings + deductions for the period.
 	gross, tds_deducted, section_10, sec_16, chapter_via = _aggregate_salary_slips(
-		employee, period_from, period_to
+		employee, company, fy.year_start_date, fy.year_end_date
 	)
 
 	doc = frappe.get_doc(
@@ -127,7 +132,10 @@ def generate_form_16(employee, fiscal_year, company):
 def bulk_generate_form_16(company, fiscal_year):
 	"""Generate Form 16 for every Employee of this Company who has at
 	least one submitted Salary Slip in the FY. Returns count + names."""
+	from indian_hrms_compliance.api.governance import _assert_company_in_scope
+
 	frappe.has_permission("Form 16", "create", throw=True)
+	_assert_company_in_scope(company)
 	fy = frappe.db.get_value(
 		"Fiscal Year", fiscal_year, ["year_start_date", "year_end_date"], as_dict=True
 	)
@@ -147,14 +155,8 @@ def bulk_generate_form_16(company, fiscal_year):
 
 	created = []
 	for row in employees_with_slips:
-		try:
-			name = generate_form_16(row.employee, fiscal_year, company)
-			created.append(name)
-		except Exception:
-			frappe.log_error(
-				title=f"Form 16 generation failed: {row.employee} / {fiscal_year}",
-				message=frappe.get_traceback(),
-			)
+		with on_its_own(f"Form 16 of {row.employee} for {fiscal_year}"):
+			created.append(generate_form_16(row.employee, fiscal_year, company))
 	frappe.msgprint(
 		_("Form 16 draft(s) processed for {0} employees in {1} / {2}").format(
 			len(created), company, fiscal_year
@@ -163,63 +165,28 @@ def bulk_generate_form_16(company, fiscal_year):
 	return {"count": len(created), "names": created}
 
 
-def _aggregate_salary_slips(employee, period_from, period_to):
-	"""Pull Salary Slip aggregates for the period. Returns
-	(gross, tds_deducted, section_10_exemptions, section_16_deductions,
-	chapter_via_deductions).
+def _aggregate_salary_slips(employee, company, fy_start, fy_end):
+	"""(gross, tds_deducted, section_10_exemptions, section_16_deductions,
+	chapter_via_deductions) of this employer's submitted slips of the year, worked out as the
+	quarterly TDS return does (Annexure II), so that the two say the same.
 
-	Section 10 / 16 / Chapter VI-A are sourced from the Employee Tax
-	Exemption Declaration for the FY when present; falls back to 0."""
-	# Gross from Salary Slips
-	gross = flt(
-		frappe.db.sql(
-			"""
-			SELECT COALESCE(SUM(gross_pay), 0)
-			FROM `tabSalary Slip`
-			WHERE employee = %s AND docstatus = 1
-			  AND start_date BETWEEN %s AND %s
-			""",
-			(employee, period_from, period_to),
-		)[0][0]
+	By the year and not by the joining date: the slip of the month somebody joined in begins
+	before they did."""
+	from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
+		get_mapping_for_company,
 	)
+	from indian_hrms_compliance.overrides import form_24q_generator as tds_return
 
-	# TDS deducted (Income Tax / TDS component)
-	tds = flt(
-		frappe.db.sql(
-			"""
-			SELECT COALESCE(SUM(sd.amount), 0)
-			FROM `tabSalary Detail` sd
-			JOIN `tabSalary Slip` ss ON ss.name = sd.parent
-			WHERE ss.employee = %s AND ss.docstatus = 1
-			  AND ss.start_date BETWEEN %s AND %s
-			  AND sd.parentfield = 'deductions'
-			  AND sd.salary_component IN ('Income Tax', 'TDS')
-			""",
-			(employee, period_from, period_to),
-		)[0][0]
-	)
+	mapping = get_mapping_for_company(company)
+	gross = tds = professional_tax = 0.0
+	slips = tds_return._employee_fy_slips(company, employee, fy_start, fy_end)
+	for slip in slips_with_rows(row.name for row in slips):
+		gross += flt(slip.gross_pay)
+		tds += tds_return._income_tax_component_amount(slip, mapping)
+		professional_tax += tds_return._pt_component_amount(slip, mapping)
 
-	# Section 10 / 16 / Chapter VI-A from Tax Exemption Declaration for the FY.
-	# Take the latest declaration if multiple exist.
-	decl = frappe.db.get_value(
-		"Employee Tax Exemption Declaration",
-		{
-			"employee": employee,
-			"docstatus": 1,
-			"payroll_period": ("like", f"%{period_to.year}%"),
-		},
-		[
-			"total_exemption_amount",
-			"total_declared_amount",
-		],
-		as_dict=True,
-		order_by="modified desc",
-	) or {}
-
-	chapter_via = flt(decl.get("total_declared_amount"))
-	section_10 = flt(decl.get("total_exemption_amount"))
-	# Standard deduction (Sec 16) = 50000 for FY 2023-24+, ERPNext computes
-	# automatically; we leave HR to fill the actual when generating.
-	section_16 = 50000.0
-
-	return gross, tds, section_10, section_16, chapter_via
+	standard_deduction, old_regime = tds_return._employee_regime(company, employee, fy_end)
+	if not old_regime:
+		return gross, tds, 0.0, standard_deduction, 0.0
+	section_10, chapter_via = tds_return.declared_exemptions(employee, company, fy_start, fy_end)
+	return gross, tds, section_10, standard_deduction + professional_tax, chapter_via

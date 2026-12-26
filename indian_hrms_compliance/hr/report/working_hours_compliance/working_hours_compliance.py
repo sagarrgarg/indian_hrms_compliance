@@ -8,9 +8,11 @@ import frappe
 from frappe import _
 from frappe.utils import flt, get_first_day, getdate, today
 
+from indian_hrms_compliance.hr.employee_access import within_companies
 from indian_hrms_compliance.hr.day_counts import get_employees
 
 
+@within_companies
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
 	from_date = getdate(filters.get("from_date") or get_first_day(today()))

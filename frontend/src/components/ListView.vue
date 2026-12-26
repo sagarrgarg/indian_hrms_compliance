@@ -59,7 +59,7 @@
 
 				<div
 					class="flex flex-col bg-white rounded mt-5"
-					v-if="!documents.loading && documents.data?.length"
+					v-if="isAnswered && documents.data?.length"
 				>
 					<div
 						class="p-3.5 items-center justify-between border-b cursor-pointer"
@@ -91,11 +91,18 @@
 				</div>
 				<EmptyState
 					:message="__('No {0} found', [props.doctype?.toLowerCase()])"
-					v-else-if="!documents.loading"
+					v-else-if="isAnswered"
+				/>
+				<EmptyState
+					:message="__('Could not load the list. Pull down to try again.')"
+					v-else-if="!documents.loading && documents.error"
 				/>
 
 				<!-- Loading Indicator -->
-				<div v-if="documents.loading" class="flex mt-2 items-center justify-center">
+				<div
+					v-if="documents.loading && (!isAnswered || documents.params?.start)"
+					class="flex mt-2 items-center justify-center"
+				>
 					<LoadingIndicator class="w-8 h-8 text-gray-800" />
 				</div>
 			</div>
@@ -216,9 +223,11 @@ const selectedRequest = ref(null)
 // infinite scroll
 const scrollContainer = ref(null)
 const hasNextPage = ref(true)
+// whether the rows on the screen belong to the tab and the filters chosen now
+const isAnswered = ref(false)
 const listOptions = ref({
 	doctype: props.doctype,
-	fields: props.fields,
+	fields: [...props.fields],
 	group_by: props.groupBy,
 	order_by: `\`tab${props.doctype}\`.modified desc`,
 	page_length: 50,
@@ -256,15 +265,12 @@ const documents = createResource({
 		if (data.values?.length < listOptions.value.page_length) {
 			hasNextPage.value = false
 		}
+		isAnswered.value = true
 	},
 	transform(data) {
-		if (data.length === 0) {
-			return []
-		}
-
-		// convert keys and values arrays to docs object
-		const fields = data["keys"]
-		const values = data["values"]
+		// convert keys and values arrays to docs object; without rows the server sends []
+		const fields = data["keys"] || []
+		const values = Array.isArray(data) ? [] : data["values"]
 		const docs = values.map((value) => {
 			const doc = {}
 			fields.forEach((field, index) => {
@@ -337,16 +343,21 @@ function prepareFilters() {
 
 function applyFilters() {
 	prepareFilters()
-	fetchDocumentList()
+	askAnew()
 	modalController.dismiss()
 	areFiltersApplied.value = appliedFilters.value.length ? true : false
 }
 
 function clearFilters() {
 	initializeFilters()
-	fetchDocumentList()
+	askAnew()
 	modalController.dismiss()
 	areFiltersApplied.value = false
+}
+
+function askAnew() {
+	isAnswered.value = false
+	fetchDocumentList()
 }
 
 function fetchDocumentList(start = 0) {
@@ -359,8 +370,9 @@ function fetchDocumentList(start = 0) {
 
 	if (appliedFilters.value) filters.push(...appliedFilters.value)
 
-	if (workflowStateField.value) {
-		listOptions.value.fields.push(workflowStateField.value)
+	const stateField = workflowStateField.value
+	if (stateField && !listOptions.value.fields.includes(stateField)) {
+		listOptions.value.fields.push(stateField)
 	}
 
 	documents.submit({
@@ -371,7 +383,7 @@ function fetchDocumentList(start = 0) {
 }
 
 const handleScroll = debounce(() => {
-	if (!hasNextPage.value) return
+	if (!hasNextPage.value || documents.loading) return
 
 	const { scrollTop, scrollHeight, clientHeight } = scrollContainer.value
 	const scrollPercentage = (scrollTop / (scrollHeight - clientHeight)) * 100
@@ -391,17 +403,15 @@ const handleRefresh = (event) => {
 
 watch(
 	() => activeTab.value,
-	(_value) => {
-		fetchDocumentList()
-	}
+	(_value) => askAnew()
 )
+
+useListUpdate(socket, props.doctype, () => fetchDocumentList())
 
 onMounted(async () => {
 	const workflow = useWorkflow(props.doctype)
 	await workflow.workflowDoc.promise
 	workflowStateField.value = workflow.getWorkflowStateField()
 	fetchDocumentList()
-
-	useListUpdate(socket, props.doctype, () => fetchDocumentList())
 })
 </script>

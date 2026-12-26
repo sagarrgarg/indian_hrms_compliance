@@ -109,13 +109,17 @@ class JobRequisition(Document):
 			)
 
 	def fill_from_chart(self):
+		"""While it is being written: once it is with the approvers, a manager who moved since
+		must not change what they approve."""
+		if not self.is_new() and self.status not in EDITABLE:
+			return
 		if self.reports_to:
 			manager = frappe.db.get_value(
 				"Employee", self.reports_to, ["company", "department", "branch", "status"], as_dict=True
 			)
 			if not manager:
 				frappe.throw(_("Employee {0} does not exist.").format(self.reports_to))
-			if manager.status != "Active" and self.status in EDITABLE:
+			if manager.status != "Active":
 				frappe.throw(
 					_("{0} is not an active employee. Pick the place in the org chart again.").format(
 						frappe.bold(self.reports_to_name or self.reports_to)

@@ -7,8 +7,10 @@ import datetime
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.query_builder.functions import Avg
-from frappe.utils import cint, cstr, get_datetime, get_link_to_form, get_time, getdate, nowtime
+from frappe.query_builder.functions import Avg, Min
+from frappe.utils import cint, cstr, get_datetime, get_link_to_form, get_time, getdate, now_datetime
+
+from indian_hrms_compliance.utils.jobs import on_its_own
 
 
 class DuplicateInterviewRoundError(frappe.ValidationError):
@@ -179,7 +181,7 @@ def get_recipients(name, for_feedback=0):
 		recipients = interviewers
 		recipients.append(frappe.db.get_value("Job Applicant", interview.job_applicant, "email_id"))
 
-	return recipients
+	return [recipient for recipient in recipients if recipient]
 
 
 @frappe.whitelist()
@@ -189,6 +191,7 @@ def get_feedback(interview: str) -> list[dict]:
 
 	interview_feedback = frappe.qb.DocType("Interview Feedback")
 	employee = frappe.qb.DocType("Employee")
+	record = frappe.qb.DocType("Employee").as_("record")
 
 	return (
 		frappe.qb.from_(interview_feedback)
@@ -202,7 +205,13 @@ def get_feedback(interview: str) -> list[dict]:
 			employee.designation.as_("reviewer_designation"),
 		)
 		.left_join(employee)
-		.on(interview_feedback.interviewer == employee.user_id)
+		.on(
+			# one login can have several records: a virtual one, or one that left
+			employee.name
+			== frappe.qb.from_(record)
+			.select(Min(record.name))
+			.where((record.user_id == interview_feedback.interviewer) & (record.status == "Active"))
+		)
 		.where((interview_feedback.interview == interview) & (interview_feedback.docstatus == 1))
 		.orderby(interview_feedback.creation)
 	).run(as_dict=True)
@@ -264,38 +273,43 @@ def send_interview_reminder():
 
 	remind_before = cstr(frappe.db.get_single_value("HR Settings", "remind_before")) or "01:00:00"
 	remind_before = datetime.datetime.strptime(remind_before, "%H:%M:%S")
-	reminder_date_time = datetime.datetime.now() + datetime.timedelta(
+	now = now_datetime()
+	until = now + datetime.timedelta(
 		hours=remind_before.hour, minutes=remind_before.minute, seconds=remind_before.second
 	)
 
-	interviews = frappe.get_all(
-		"Interview",
-		filters=[
-			["scheduled_on", "between", [datetime.datetime.now(), reminder_date_time]],
-			["status", "=", "Pending"],
-			["reminded", "=", 0],
-			["docstatus", "!=", 2],
-		],
-	)
+	interviews = [
+		d
+		for d in frappe.get_all(
+			"Interview",
+			filters={
+				"scheduled_on": ("between", [now.date(), until.date()]),
+				"status": "Pending",
+				"reminded": 0,
+				"docstatus": ("!=", 2),
+			},
+			fields=["name", "scheduled_on", "from_time"],
+		)
+		# the date alone would remind everybody in the first minutes of the day
+		if now <= get_datetime(f"{d.scheduled_on} {d.from_time or '00:00:00'}") <= until
+	]
+	if not interviews:
+		return
 
 	interview_template = frappe.get_doc("Email Template", reminder_settings.interview_reminder_template)
 
 	for d in interviews:
-		doc = frappe.get_doc("Interview", d.name)
-		context = doc.as_dict()
-		message = frappe.render_template(interview_template.response, context)
-		recipients = get_recipients(doc.name)
-
-		frappe.sendmail(
-			sender=reminder_settings.hiring_sender_email,
-			recipients=recipients,
-			subject=interview_template.subject,
-			message=message,
-			reference_doctype=doc.doctype,
-			reference_name=doc.name,
-		)
-
-		doc.db_set("reminded", 1)
+		with on_its_own(f"Reminder of {d.name}"):
+			doc = frappe.get_doc("Interview", d.name)
+			frappe.sendmail(
+				sender=reminder_settings.hiring_sender_email,
+				recipients=get_recipients(doc.name),
+				subject=interview_template.subject,
+				message=frappe.render_template(interview_template.response, doc.as_dict()),
+				reference_doctype=doc.doctype,
+				reference_name=doc.name,
+			)
+			doc.db_set("reminded", 1)
 
 
 def send_daily_feedback_reminder():
@@ -313,35 +327,34 @@ def send_daily_feedback_reminder():
 	if not cint(reminder_settings.send_interview_feedback_reminder):
 		return
 
+	now = now_datetime()
+	interviews = [
+		d.name
+		for d in frappe.get_all(
+			"Interview",
+			filters={"status": "Under Review", "docstatus": ("!=", 2), "scheduled_on": ("<=", now.date())},
+			fields=["name", "scheduled_on", "to_time"],
+		)
+		if get_datetime(f"{d.scheduled_on} {d.to_time or '00:00:00'}") <= now
+	]
+	if not interviews:
+		return
+
 	interview_feedback_template = frappe.get_doc(
 		"Email Template", reminder_settings.feedback_reminder_notification_template
 	)
 
-	interviews = frappe.get_all(
-		"Interview",
-		filters={
-			"status": "Under Review",
-			"docstatus": ["!=", 2],
-			"scheduled_on": ["<=", getdate()],
-			"to_time": ["<=", nowtime()],
-		},
-		pluck="name",
-	)
-
 	for interview in interviews:
-		recipients = get_recipients(interview, for_feedback=1)
-
-		doc = frappe.get_doc("Interview", interview)
-		context = doc.as_dict()
-
-		message = frappe.render_template(interview_feedback_template.response, context)
-
-		if len(recipients):
+		with on_its_own(f"Feedback reminder of {interview}"):
+			recipients = get_recipients(interview, for_feedback=1)
+			if not recipients:
+				continue
+			context = frappe.get_doc("Interview", interview).as_dict()
 			frappe.sendmail(
 				sender=reminder_settings.hiring_sender_email,
 				recipients=recipients,
 				subject=interview_feedback_template.subject,
-				message=message,
+				message=frappe.render_template(interview_feedback_template.response, context),
 				reference_doctype="Interview",
 				reference_name=interview,
 			)
@@ -384,30 +397,6 @@ def create_interview_feedback(data: str | dict, interview_name: str, interviewer
 		_("Interview Feedback {0} submitted successfully").format(
 			get_link_to_form("Interview Feedback", interview_feedback.name)
 		)
-	)
-
-
-@frappe.whitelist()
-@frappe.validate_and_sanitize_search_inputs
-def get_interviewer_list(
-	doctype: str, txt: str, searchfield: str, start: int, page_len: int, filters: dict
-) -> list:
-	filters = [
-		["Has Role", "parent", "like", f"%{txt}%"],
-		["Has Role", "role", "=", "interviewer"],
-		["Has Role", "parenttype", "=", "User"],
-	]
-
-	if filters and isinstance(filters, list):
-		filters.extend(filters)
-
-	return frappe.get_all(
-		"Has Role",
-		limit_start=start,
-		limit_page_length=page_len,
-		filters=filters,
-		fields=["parent"],
-		as_list=1,
 	)
 
 

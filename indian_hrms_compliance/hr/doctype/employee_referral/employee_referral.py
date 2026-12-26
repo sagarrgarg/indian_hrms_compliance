@@ -32,7 +32,7 @@ def create_job_applicant(source_name, target_doc=None):
 	emp_ref = frappe.get_doc("Employee Referral", source_name)
 	# just for Api call if some set status apart from default Status
 	status = emp_ref.status
-	if emp_ref.status in ["Pending", "In process"]:
+	if emp_ref.status in ["Pending", "In Process"]:
 		status = "Open"
 
 	job_applicant = frappe.new_doc("Job Applicant")
@@ -67,12 +67,20 @@ def create_additional_salary(doc):
 	if isinstance(doc, str):
 		doc = frappe._dict(json.loads(doc))
 
-	if not frappe.db.exists("Additional Salary", {"ref_docname": doc.name}):
-		additional_salary = frappe.new_doc("Additional Salary")
-		additional_salary.employee = doc.referrer
-		additional_salary.company = frappe.db.get_value("Employee", doc.referrer, "company")
-		additional_salary.overwrite_salary_structure_amount = 0
-		additional_salary.ref_doctype = doc.doctype
-		additional_salary.ref_docname = doc.name
+	made = frappe.db.get_value(
+		"Additional Salary", {"ref_docname": doc.name, "docstatus": ("!=", 2)}, "name"
+	)
+	if made:
+		frappe.throw(
+			_("The bonus of this referral is already in {0}.").format(
+				get_link_to_form("Additional Salary", made)
+			)
+		)
+	additional_salary = frappe.new_doc("Additional Salary")
+	additional_salary.employee = doc.referrer
+	additional_salary.company = frappe.db.get_value("Employee", doc.referrer, "company")
+	additional_salary.overwrite_salary_structure_amount = 0
+	additional_salary.ref_doctype = doc.doctype
+	additional_salary.ref_docname = doc.name
 
 	return additional_salary

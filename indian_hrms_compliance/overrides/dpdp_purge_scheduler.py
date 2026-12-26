@@ -14,10 +14,11 @@ CRITICAL SAFETY DESIGN
 - 'Delete' action is intentionally NEVER used by the seeded rules.
   Operators must MANUALLY change action_on_expiry to 'Delete' after
   validating the 'Anonymize' behaviour for at least one cycle.
-- 'Anonymize' replaces field values with the sentinel string
-  '[Anonymized]' for Data-type fields, NULL for everything else.
+- 'Anonymize' empties the fields: a text in their place would be taken for a
+  mail address, a phone number or a bank account by whatever reads them.
 - 'Archive' dumps the record to /private/files/dpdp_archive/<doctype>/
   <name>.json then deletes the row.
+- A submitted record (a Salary Slip, a Proof Submission) is never deleted.
 - Every action is logged in Data Access Log so the audit trail survives
   even after the source record is gone.
 - Empty / missing anchor_field defaults to 'creation' (always exists).
@@ -27,7 +28,9 @@ import json
 import os
 
 import frappe
-from frappe.utils import add_days, get_files_path, getdate, today
+from frappe.model import no_value_fields
+from frappe.utils import add_years, get_files_path, getdate, today
+from indian_hrms_compliance.utils.jobs import on_its_own
 from indian_hrms_compliance.utils.settings import hr_setting
 
 
@@ -47,7 +50,7 @@ ANONYMIZE_DEFAULT_FIELDS = {
 	],
 	"Salary Slip": [],  # archive-only — no field-level anonymise
 	"Form 16": [],
-	"Data Access Log": [],  # delete-only safe
+	"Data Access Log": [],  # delete-only
 	"Employee Tax Exemption Proof Submission": [],
 	"POSH Complaint": ["incident_description", "evidence"],
 }
@@ -111,206 +114,139 @@ def run_data_retention_purge():
 			)
 
 
+def nothing(df):
+	"""What an erased field holds: no value, or 0 in a number, which the table wants."""
+	return 0 if df.fieldtype in ("Check", "Currency", "Float", "Int", "Percent") else None
+
+
+def erase(doctype, name, fieldnames) -> list:
+	"""Empty these fields of the record; returns those that held something."""
+	fields = [frappe.get_meta(doctype).get_field(f) for f in fieldnames if _has_value(doctype, f)]
+	held = fields and frappe.db.get_value(doctype, name, [df.fieldname for df in fields], as_dict=True)
+	gone = [df for df in fields if held and held.get(df.fieldname)]
+	if gone:
+		frappe.db.set_value(
+			doctype, name, {df.fieldname: nothing(df) for df in gone}, update_modified=False
+		)
+	return [df.fieldname for df in gone]
+
+
+def _has_value(doctype, fieldname) -> bool:
+	"""A field of the doctype that is a column of its table: not a child table or a heading."""
+	df = fieldname and frappe.get_meta(doctype).get_field(fieldname)
+	return bool(df) and df.fieldtype not in no_value_fields and not df.get("is_virtual")
+
+
+def _fields_of(rule) -> list:
+	"""The fields the rule empties; none for a rule that takes the record away."""
+	if rule.field_or_record == "Field-Level":
+		names = [rule.field_name]
+	elif (rule.action_on_expiry or "Anonymize") == "Anonymize":
+		names = ANONYMIZE_DEFAULT_FIELDS.get(rule.doctype_name, [])
+	else:
+		return []
+	return [name for name in names if _has_value(rule.doctype_name, name)]
+
+
+def _takes_away(rule) -> bool:
+	return rule.field_or_record != "Field-Level" and rule.action_on_expiry in ("Archive", "Delete")
+
+
 def _apply_rule(rule, remaining_cap):
-	if remaining_cap <= 0:
-		return 0
-	if not rule.doctype_name:
+	years = int(rule.retention_period_years or 0)
+	if remaining_cap <= 0 or years <= 0 or not rule.doctype_name:
 		return 0
 	if not frappe.db.table_exists(rule.doctype_name):
 		return 0
-
-	# Compute cutoff
-	years = int(rule.retention_period_years or 0)
-	if years <= 0:
-		return 0
-	cutoff = add_days(today(), -years * 365)
 	anchor = rule.anchor_field or "creation"
-
-	# Defensively check the anchor field exists on the doctype.
-	try:
-		meta = frappe.get_meta(rule.doctype_name)
-		if not (
-			meta.get_field(anchor)
-			or anchor in ("creation", "modified", "owner", "name")
-		):
-			frappe.log_error(
-				title=f"DPDP purge: missing anchor field {anchor} on {rule.doctype_name}",
-				message=f"Rule {rule.name} skipped.",
-			)
-			return 0
-	except Exception:
-		return 0
-
-	# Build query — strictly limited.
-	where = f"`{anchor}` IS NOT NULL AND `{anchor}` < %s"
-	params = [cutoff]
-	if rule.applicable_when_condition:
-		# Caller-validated to not contain ';'
-		where += f" AND ({rule.applicable_when_condition})"
-
-	limit = min(remaining_cap, _max_per_run())
-
-	try:
-		rows = frappe.db.sql(
-			f"""
-			SELECT name FROM `tab{rule.doctype_name}`
-			WHERE {where}
-			LIMIT {limit}
-			""",
-			tuple(params),
-			as_dict=True,
-		)
-	except Exception:
+	meta = frappe.get_meta(rule.doctype_name)
+	if not (meta.get_field(anchor) or anchor in ("creation", "modified")):
 		frappe.log_error(
-			title=f"DPDP purge: query failed on {rule.doctype_name}",
-			message=frappe.get_traceback(),
+			title=f"DPDP purge: missing anchor field {anchor} on {rule.doctype_name}",
+			message=f"Rule {rule.name} skipped.",
 		)
 		return 0
 
-	if not rows:
-		# Stamp last_purged_on even when nothing matched — proves the rule ran.
-		frappe.db.set_value(
-			"Data Retention Rule", rule.name, "last_purged_on", today(), update_modified=False
-		)
+	where = [f"`{anchor}` IS NOT NULL", f"`{anchor}` < %s"]
+	fields = _fields_of(rule)
+	if _takes_away(rule):
+		where.append("docstatus != 1")  # a submitted record is not deleted
+	elif fields:
+		# done already: the same records would use the run up every week
+		where.append("(" + " OR ".join(f"IFNULL(`{field}`, '') NOT IN ('', '0')" for field in fields) + ")")
+	else:
 		return 0
+	if rule.applicable_when_condition:
+		where.append("({})".format(rule.applicable_when_condition.replace("%", "%%")))
+	rows = frappe.db.sql(
+		f"""
+		SELECT name FROM `tab{rule.doctype_name}`
+		WHERE {" AND ".join(where)}
+		ORDER BY `{anchor}`
+		LIMIT {int(min(remaining_cap, _max_per_run()))}
+		""",
+		(add_years(getdate(today()), -years),),
+		pluck=True,
+	)
 
 	processed = 0
-	action = rule.action_on_expiry or "Anonymize"
-
-	for r in rows:
-		try:
-			ok = _process_record(rule, r.name, action)
-			if ok:
-				processed += 1
-		except Exception:
-			frappe.log_error(
-				title=f"DPDP purge: failed on {rule.doctype_name}/{r.name}",
-				message=frappe.get_traceback(),
-			)
-		if processed >= limit:
-			break
-
+	for name in rows:
+		with on_its_own(f"DPDP purge of {rule.doctype_name} {name}") as record:
+			_process_record(rule, name, fields)
+		processed += not record.failed
+	# also when nothing matched: it proves the rule ran
 	frappe.db.set_value(
 		"Data Retention Rule", rule.name, "last_purged_on", today(), update_modified=False
 	)
 	return processed
 
 
-def _process_record(rule, name, action):
+def _process_record(rule, name, fields):
 	doctype = rule.doctype_name
+	if doctype == "Employee":
+		subject = name
+	elif frappe.get_meta(doctype).has_field("employee"):
+		subject = frappe.db.get_value(doctype, name, "employee")
+	else:
+		subject = None
 
-	# Find subject_employee if possible.
-	subject_emp = None
-	try:
-		meta = frappe.get_meta(doctype)
-		if meta.get_field("employee"):
-			subject_emp = frappe.db.get_value(doctype, name, "employee")
-		elif doctype == "Employee":
-			subject_emp = name
-	except Exception:
-		pass
+	if _takes_away(rule):
+		if rule.action_on_expiry == "Archive":
+			_archive(doctype, name)
+		else:
+			_delete(doctype, name)
+		done = "(record archived+deleted)" if rule.action_on_expiry == "Archive" else "(record deleted)"
+	else:
+		done = ", ".join(erase(doctype, name, fields))
+	if doctype == "Data Access Log":
+		return  # an entry for each entry taken away would keep the log as long as it was
 
 	from indian_hrms_compliance.overrides.dpdp_access_logger import log_field_access
 
-	if rule.field_or_record == "Field-Level":
-		fn = rule.field_name
-		if not fn:
-			return False
-		# Anonymise just the named field.
-		try:
-			frappe.db.set_value(doctype, name, fn, "[Anonymized]", update_modified=False)
-		except Exception:
-			# Field might be non-text — fall back to None.
-			try:
-				frappe.db.set_value(doctype, name, fn, None, update_modified=False)
-			except Exception:
-				return False
-		log_field_access(
-			subject_doctype=doctype,
-			subject_record=name,
-			subject_employee=subject_emp or name,
-			field_accessed=fn,
-			access_type="Read",
-			request_context=f"DPDP Retention Purge ({action}): {rule.name}",
-		)
-		return True
+	log_field_access(
+		subject_doctype=doctype,
+		subject_record=name,
+		subject_employee=subject,
+		field_accessed=done[:140],
+		access_type="Read",
+		request_context=f"DPDP Retention Purge ({rule.action_on_expiry or 'Anonymize'}): {rule.name}",
+	)
 
-	# Record-Level
-	if action == "Anonymize":
-		fields = ANONYMIZE_DEFAULT_FIELDS.get(doctype, [])
-		if not fields:
-			# Nothing safe to do — skip rather than blast random fields.
-			return False
-		try:
-			meta = frappe.get_meta(doctype)
-			fields_present = {f.fieldname for f in meta.fields}
-		except Exception:
-			fields_present = set()
-		count = 0
-		for fn in fields:
-			if fn not in fields_present:
-				continue
-			try:
-				frappe.db.set_value(doctype, name, fn, "[Anonymized]", update_modified=False)
-				count += 1
-			except Exception:
-				pass
-		if count > 0:
-			log_field_access(
-				subject_doctype=doctype,
-				subject_record=name,
-				subject_employee=subject_emp or name,
-				field_accessed="(record anonymized)",
-				access_type="Read",
-				request_context=f"DPDP Retention Purge (Anonymize): {rule.name}",
-			)
-			return True
-		return False
 
-	if action == "Archive":
-		try:
-			doc = frappe.get_doc(doctype, name)
-			archive_dir = os.path.join(
-				get_files_path(is_private=True), "dpdp_archive", doctype.replace(" ", "_")
-			)
-			os.makedirs(archive_dir, exist_ok=True)
-			payload = doc.as_dict()
-			with open(os.path.join(archive_dir, f"{name}.json"), "w") as f:
-				json.dump(payload, f, default=str, indent=2)
-			frappe.delete_doc(doctype, name, ignore_permissions=True, force=True)
-			log_field_access(
-				subject_doctype=doctype,
-				subject_record=name,
-				subject_employee=subject_emp or name,
-				field_accessed="(record archived+deleted)",
-				access_type="Read",
-				request_context=f"DPDP Retention Purge (Archive): {rule.name}",
-			)
-			return True
-		except Exception:
-			frappe.log_error(
-				title=f"DPDP archive failed: {doctype}/{name}",
-				message=frappe.get_traceback(),
-			)
-			return False
+def _delete(doctype, name):
+	# permanently: Frappe keeps a copy of whatever else is deleted, with all its data
+	frappe.delete_doc(doctype, name, ignore_permissions=True, force=True, delete_permanently=True)
 
-	if action == "Delete":
-		try:
-			frappe.delete_doc(doctype, name, ignore_permissions=True, force=True)
-			log_field_access(
-				subject_doctype=doctype,
-				subject_record=name,
-				subject_employee=subject_emp or name,
-				field_accessed="(record deleted)",
-				access_type="Read",
-				request_context=f"DPDP Retention Purge (Delete): {rule.name}",
-			)
-			return True
-		except Exception:
-			frappe.log_error(
-				title=f"DPDP delete failed: {doctype}/{name}",
-				message=frappe.get_traceback(),
-			)
-			return False
 
-	return False
+def _archive(doctype, name):
+	folder = os.path.join(get_files_path(is_private=True), "dpdp_archive", doctype.replace(" ", "_"))
+	os.makedirs(folder, exist_ok=True)
+	path = os.path.join(folder, f"{name.replace('/', '-')}.json")
+	payload = frappe.get_doc(doctype, name).as_dict()
+	with open(path, "w") as f:
+		json.dump(payload, f, default=str, indent=2)
+	try:
+		_delete(doctype, name)
+	except Exception:
+		os.remove(path)  # the record stays, so its copy goes
+		raise

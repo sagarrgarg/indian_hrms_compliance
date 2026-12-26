@@ -6,9 +6,11 @@ import datetime
 import json
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
 from frappe.utils import getdate
 
+from indian_hrms_compliance.hr.attendance_lock import check_not_paid
 from indian_hrms_compliance.hr.doctype.attendance.attendance import validate_employee_access
 
 
@@ -124,7 +126,10 @@ def _get_unmarked_attendance_with_shift(unmarked_attendance, shift, date):
 		filters={
 			"shift_type": shift,
 			"start_date": ["<=", frappe.utils.getdate(date)],
+			"docstatus": 1,
+			"status": "Active",
 		},
+		or_filters=[["end_date", ">=", getdate(date)], ["end_date", "is", "not set"]],
 		fields=["employee"],
 	)
 	# Fetch employees based on default shifts
@@ -178,17 +183,13 @@ def mark_employee_attendance(
 		validate_employee_access(employee_list, company)
 
 	for employee in employee_list:
-		leave_type = None
-		if status == "On Leave" and leave_type:
-			leave_type = leave_type
-
 		attendance = frappe.get_doc(
 			dict(
 				doctype="Attendance",
 				employee=employee,
 				attendance_date=getdate(date),
 				status=status,
-				leave_type=leave_type,
+				leave_type=leave_type if status == "On Leave" else None,
 				late_entry=late_entry,
 				early_exit=early_exit,
 				shift=shift,
@@ -220,6 +221,7 @@ def mark_employee_attendance(
 			# in-memory document, no fetch: the engine needs meta, owner and link values
 			attendance = frappe.get_doc(doctype="Attendance", **row)
 			frappe.has_permission("Attendance", "write", doc=attendance, throw=True)
+			check_not_paid(attendance.employee, date, date, _("attendance"))
 
 		Attendance = frappe.qb.DocType("Attendance")
 		frappe.qb.update(Attendance).where(

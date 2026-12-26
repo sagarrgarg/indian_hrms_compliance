@@ -29,7 +29,7 @@ Wired in hooks.py:
 
 import frappe
 from frappe import _
-from frappe.utils import flt, getdate, nowdate
+from frappe.utils import flt, getdate
 
 from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
 	get_mapping_for_company,
@@ -156,14 +156,14 @@ def _dispatch_issues_with_target(target, issues):
 			indicator="orange",
 		)
 
-	for sev, code, msg in warns:
+	for _sev, code, msg in warns:
 		frappe.msgprint(
 			_("[{0}] {1}").format(code, msg),
 			title=_("Statutory Warning"),
 			indicator="orange",
 			alert=True,
 		)
-	for sev, code, msg in infos:
+	for _sev, code, msg in infos:
 		frappe.msgprint(
 			_("[{0}] {1}").format(code, msg),
 			indicator="blue",
@@ -302,27 +302,11 @@ def _state_from_employee_or_company(doc):
 
 
 def _state_for_employee(employee):
-	"""Resolve an Indian State for an Employee — uses their address
-	state, else their Company's address state, else None."""
-	if not employee:
-		return None
-	# Employee may have a permanent_address / current_address (linked Address)
-	addr_state = frappe.db.get_value(
-		"Address",
-		{
-			"address_title": ("like", f"%{employee}%"),
-		},
-		"state",
-		order_by="modified desc",
-	)
-	if addr_state:
-		matched = _match_state(addr_state)
-		if matched:
-			return matched
-	emp_company = frappe.db.get_value("Employee", employee, "company")
-	if emp_company:
-		return _state_for_company(emp_company)
-	return None
+	"""The employee's work state, as the salary slip finds it (Branch, office address, Company,
+	HR Settings)."""
+	from indian_hrms_compliance.overrides._state_resolver import resolve_employee_state
+
+	return resolve_employee_state(employee)
 
 
 def _state_for_company(company):
@@ -659,64 +643,84 @@ def check_hra_component_present(doc):
 
 
 def check_minimum_wage_compliance(doc):
-	"""For each assigned Employee with a designation_category, compare
-	the structure's monthly gross against the effective minimum wage."""
-	if not int(_hr_setting("enforce_minimum_wage_validation", 1) or 0):
-		return None
-	monthly_gross = _earnings_total_monthly(doc)
-	if not monthly_gross:
-		return None
-
-	assignments = frappe.get_all(
+	"""For each assigned Employee with a designation_category, compare the monthly gross this
+	structure gives on the base assigned to them against the effective minimum wage."""
+	issues = []
+	for a in frappe.get_all(
 		"Salary Structure Assignment",
 		filters={"salary_structure": doc.name, "docstatus": ("!=", 2)},
-		fields=["employee"],
+		fields=["employee", "base"],
 		limit=20,
-	)
-	issues = []
-	checked = 0
-	for a in assignments:
-		emp = frappe.db.get_value(
-			"Employee",
-			a.employee,
-			["grade", "designation", "company"],
-			as_dict=True,
-		)
-		if not emp:
-			continue
-		designation_category = _resolve_designation_category(emp)
-		if not designation_category:
-			continue
-		state = _state_for_employee(a.employee)
-		if not state:
-			continue
-		mw = get_effective_minimum_wage(state, designation_category)
-		if not mw:
-			continue
-		floor = derive_effective_monthly_floor(mw)
-		if not floor:
-			continue
-		checked += 1
-		if monthly_gross < floor:
-			issues.append(
-				(
-					"HARD",
-					"MIN_WAGE_VIOLATION",
-					_(
-						"Employee {0} ({1} / {2}): structure monthly gross {3:.2f} < notified "
-						"minimum wage {4:.2f} (effective from {5}). Increase pay or change "
-						"designation_category."
-					).format(
-						a.employee,
-						state,
-						designation_category,
-						monthly_gross,
-						floor,
-						mw.effective_from,
-					),
-				)
-			)
+	):
+		issue = _minimum_wage_issue(a.employee, _monthly_gross(doc, a.employee, a.base))
+		if issue:
+			issues.append(issue)
 	return issues or None
+
+
+def check_minimum_wage_of_assignment(doc):
+	"""The same for the salary that is being assigned: a structure worked out on the base says
+	nothing about the wage until the base is known."""
+	if not (doc.employee and doc.salary_structure):
+		return None
+	structure = frappe.get_cached_doc("Salary Structure", doc.salary_structure)
+	return _minimum_wage_issue(doc.employee, _monthly_gross(structure, doc.employee, doc.base))
+
+
+def check_esi_of_assignment(doc):
+	"""WARN: pay within the ESI limit, on a structure without the mapped ESI component. The
+	structure's own check goes by a notional base when its rows are formulas."""
+	if not (doc.employee and doc.salary_structure and doc.company):
+		return None
+	mapping = get_mapping_for_company(doc.company)
+	component = mapping and mapping.esi_employee_component
+	if not component:
+		return None
+	structure = frappe.get_cached_doc("Salary Structure", doc.salary_structure)
+	gross = _monthly_gross(structure, doc.employee, doc.base)
+	ceiling = flt(_hr_setting("esi_wage_ceiling", 21000))
+	if not gross or gross > ceiling or component in _component_names(structure.deductions):
+		return None
+	return (
+		"WARN",
+		"ESI_EMPLOYEE_MISSING",
+		_(
+			"Employee {0} would be paid {1:.2f} a month, within the ESI limit of {2:.0f}, but Salary "
+			"Structure {3} has no {4}."
+		).format(doc.employee, gross, ceiling, doc.salary_structure, component),
+	)
+
+
+def _monthly_gross(structure, employee, base):
+	"""What the structure pays this employee for a full month on this base, employer shares and
+	other statistical rows left out."""
+	context = {"uan_number": frappe.db.get_value("Employee", employee, "uan_number") or ""}
+	return sum(
+		_row_monthly_amount(r, flt(base) or _wage_code_base(structure), context)
+		for r in structure.earnings or []
+		if not getattr(r, "statistical_component", 0)
+	)
+
+
+def _minimum_wage_issue(employee, monthly_gross):
+	if not int(_hr_setting("enforce_minimum_wage_validation", 1) or 0) or not monthly_gross:
+		return None
+	emp = frappe.db.get_value("Employee", employee, ["grade", "designation", "company"], as_dict=True)
+	designation_category = emp and _resolve_designation_category(emp)
+	state = designation_category and _state_for_employee(employee)
+	mw = state and get_effective_minimum_wage(state, designation_category)
+	floor = mw and derive_effective_monthly_floor(mw)
+	if not floor or monthly_gross >= floor:
+		return None
+	return (
+		"HARD",
+		"MIN_WAGE_VIOLATION",
+		_(
+			"Employee {0} ({1} / {2}): structure monthly gross {3:.2f} < notified "
+			"minimum wage {4:.2f} (effective from {5}). Increase pay or change "
+			"designation_category."
+		).format(employee, state, designation_category, monthly_gross, floor, mw.effective_from),
+	)
 
 
 def _resolve_designation_category(emp):
@@ -1125,6 +1129,8 @@ ASSIGNMENT_LEVEL_CHECKS = (
 	check_income_tax_slab_assigned,
 	check_dpdp_consent_for_aadhaar,
 	check_assignment_base_within_bounds,
+	check_minimum_wage_of_assignment,
+	check_esi_of_assignment,
 	check_basic_not_reduced_after_pf,
 	check_basic_within_base,
 )

@@ -5,7 +5,9 @@
 
 Implements the confidentiality of Sec 16 of the POSH Act, 2013. A complaint is open to
 
-- the complainant and the respondent (once the committee has linked their record), to read,
+- the complainant and the respondent (once the committee has linked their record), to read.
+  The respondent of an anonymous complaint does not open the record, which names whoever filed
+  it: the app shows them what is alleged (api.get_posh_complaint_detail),
 - the serving members of its Internal Committee, to read and to work on.
 
 A member who is a party to the complaint does not sit on it: they see it as that party does,
@@ -88,7 +90,10 @@ def posh_complaint_query(user=None):
 		return f"`tabPOSH Complaint`.{field} in ({', '.join(frappe.db.escape(v) for v in values)})"
 
 	mine = [e.name for e in employees]
-	clauses = [among("complainant", mine), among("accused_employee_link", mine)]
+	clauses = [
+		among("complainant", mine),
+		f"({among('accused_employee_link', mine)} and `tabPOSH Complaint`.anonymous = 0)",
+	]
 	committees = committees_of(user)
 	if committees:
 		filed = frappe.get_all(
@@ -110,6 +115,22 @@ def posh_complaint_has_permission(doc, user=None, ptype=None):
 	if user == "Administrator" or sits_on(doc, user):
 		return True
 	mine = [e.name for e in _employees_of(user)]
-	if doc.complainant in mine or (doc.accused_employee_link and doc.accused_employee_link in mine):
+	if doc.complainant in mine or (is_respondent(doc, user) and not doc.anonymous):
 		return ptype in PARTY_MAY
 	return False
+
+
+def is_respondent(doc, user: str) -> bool:
+	"""Whether the committee linked the user's record as the respondent."""
+	return bool(doc.accused_employee_link) and any(
+		employee.name == doc.accused_employee_link for employee in _employees_of(user)
+	)
+
+
+def drop_workflow_action(doc, method=None):
+	"""Workflow Action after_insert. Frappe lists open workflow steps to everybody with a role
+	that may take them, with the login of whoever saved the document: that would tell all staff
+	that a complaint or a grievance was filed, and by whom. Those who work on it get a ToDo."""
+	if doc.reference_doctype in ("POSH Complaint", "Employee Grievance"):
+		frappe.db.delete("Workflow Action Permitted Role", {"parent": doc.name})
+		frappe.db.delete("Workflow Action", {"name": doc.name})

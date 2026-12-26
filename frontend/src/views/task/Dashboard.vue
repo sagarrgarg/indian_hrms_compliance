@@ -148,7 +148,7 @@
 </template>
 
 <script setup>
-import { computed, h, inject, onMounted, onBeforeUnmount } from "vue"
+import { computed, h, inject, onMounted } from "vue"
 import { alertController } from "@ionic/vue"
 import { FeatherIcon, createResource } from "frappe-ui"
 
@@ -161,6 +161,7 @@ import MonthScore from "@/components/MonthScore.vue"
 import TaskCard from "@/components/TaskCard.vue"
 import WorkToAccept from "@/components/WorkToAccept.vue"
 
+import { useListUpdate } from "@/composables/realtime"
 import { myTasksDashboard, myWork } from "@/data/tasks"
 import { showError, showSuccess } from "@/utils/toasts"
 
@@ -261,16 +262,9 @@ async function writeNote(row) {
 // Goal is the only doctype that lands new tasks here (Task Instance = Goal).
 // Subscribing makes externally-created tasks (scheduler, manager, etc.) show
 // up live; the backend's refetch_resource push covers PWA-initiated changes.
-function onGoalUpdate(d) {
-	if (d?.doctype === "Goal") myTasksDashboard.reload()
-}
+useListUpdate(socket, "Goal", () => myTasksDashboard.reload())
 onMounted(() => {
 	myWork.reload()
-	socket.emit("doctype_subscribe", "Goal")
-	socket.on("list_update", onGoalUpdate)
-})
-onBeforeUnmount(() => {
-	socket.emit("doctype_unsubscribe", "Goal")
-	socket.off("list_update", onGoalUpdate)
+	myTasksDashboard.reload()
 })
 </script>

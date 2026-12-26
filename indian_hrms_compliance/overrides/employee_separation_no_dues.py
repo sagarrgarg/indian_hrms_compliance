@@ -104,7 +104,9 @@ def block_submit_if_no_dues_pending(doc, method=None):
 	if not pending:
 		return
 	lines = [
-		_("Row: <b>{0}</b> owner: {1} status: {2}").format(area, owner, status)
+		_("Row: <b>{0}</b> owner: {1} status: {2}").format(
+			area, frappe.utils.get_fullname(owner) if owner else "", status
+		)
 		for area, owner, status in pending
 	]
 	frappe.throw(

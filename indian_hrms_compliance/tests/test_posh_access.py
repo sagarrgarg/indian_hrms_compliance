@@ -4,9 +4,11 @@
 """Who may see a POSH complaint and work on it (overrides/posh_access.py)."""
 
 import frappe
+from frappe.model.workflow import apply_workflow
 from frappe.utils import add_days, today
 
 from indian_hrms_compliance.api import file_posh_complaint, get_posh_complaint_detail
+from indian_hrms_compliance.overrides.posh_workflow import setup_posh_workflow
 from indian_hrms_compliance.tests.test_hiring_flow import HR_HEAD, MANAGER, OTHER_MANAGER, HiringFixtures
 
 FILER = "posh.filer@example.com"
@@ -90,11 +92,43 @@ class TestPOSHAccess(HiringFixtures):
 		self.assertRaises(frappe.PermissionError, doc.save)
 
 	def test_the_respondent_reads_once_linked_and_never_writes(self):
-		doc = self.complaint()
+		doc = self.complaint(anonymous=0)
 		self.assertFalse(self.may(RESPONDENT, "read", doc))
 		doc.db_set("accused_employee_link", self.respondent)
 		self.assertTrue(self.may(RESPONDENT, "read", doc))
+		self.assertIn(doc.name, self.listed(RESPONDENT))
 		self.assertFalse(self.may(RESPONDENT, "write", doc))
+
+	def test_the_respondent_does_not_open_an_anonymous_one(self):
+		# the record names the complainant and holds the login that filed it
+		doc = self.complaint(anonymous=1)
+		doc.db_set("accused_employee_link", self.respondent)
+		self.assertFalse(self.may(RESPONDENT, "read", doc))
+		self.assertNotIn(doc.name, self.listed(RESPONDENT))
+		# in the app they read what they have to answer, without a name
+		frappe.set_user(RESPONDENT)
+		shown = get_posh_complaint_detail(doc.name)
+		self.assertEqual(shown["incident_description"], "What happened")
+		self.assertIsNone(shown["complainant"])
+		self.assertNotIn(FILER, str(shown))
+
+	def test_a_member_without_an_hr_role_takes_it_to_the_end(self):
+		setup_posh_workflow()
+		doc = self.complaint()
+		frappe.set_user(FILER)
+		self.assertRaises(
+			(frappe.PermissionError, frappe.ValidationError),
+			apply_workflow,
+			frappe.get_doc("POSH Complaint", doc.name),
+			"Acknowledge Receipt",
+		)
+		frappe.set_user(MANAGER)
+		for action in ("Acknowledge Receipt", "Begin Inquiry"):
+			doc = apply_workflow(frappe.get_doc("POSH Complaint", doc.name), action)
+		self.assertEqual(doc.workflow_state, "Inquiry")
+		frappe.set_user("Administrator")
+		# everybody with the role of a step reads its Workflow Action, with the login of the filer
+		self.assertFalse(frappe.db.exists("Workflow Action", {"reference_name": doc.name}))
 
 	def test_a_member_who_is_named_does_not_sit_on_it(self):
 		name = frappe.db.get_value("Employee", self.other_member, "employee_name")

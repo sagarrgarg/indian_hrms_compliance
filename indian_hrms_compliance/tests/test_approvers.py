@@ -49,6 +49,7 @@ class ApproverFixtures(HiringFixtures):
 	def tearDown(self):
 		super().tearDown()
 		frappe.db.rollback(save_point="approvers")
+		frappe.cache.delete_key("roles")  # a role taken from somebody in a test is there again
 		frappe.clear_document_cache(SETTINGS, SETTINGS)
 		frappe.clear_cache(doctype="Job Requisition")
 
@@ -81,6 +82,7 @@ class TestApproverRoles(ApproverFixtures):
 		self.assertEqual([row.role for row in doc.get(approvers.HIRING_FINAL)], ["Hiring Approver"])
 		self.assertEqual(approvers.roles(approvers.HIRING_FINAL), ("Hiring Approver",))
 		frappe.db.delete("HR Approver Role", {"parentfield": approvers.PAY})
+		frappe.clear_document_cache("HR Settings", "HR Settings")
 		self.assertEqual(approvers.roles(approvers.PAY), ("HR Manager", "HR User"))
 
 	def test_a_role_that_everybody_holds_is_refused(self):
@@ -152,6 +154,7 @@ class TestApproverRoles(ApproverFixtures):
 		).insert(ignore_permissions=True)
 		self.assertFalse(may_read())
 		frappe.db.delete("HR Approver Role", {"parentfield": approvers.HR_EXIT})
+		frappe.clear_document_cache("HR Settings", "HR Settings")
 		approvers.seed()
 		self.assertEqual(approvers.roles(approvers.HR_EXIT), ("HR Manager", "Hiring Approver"))
 		self.assertTrue(may_read())
@@ -163,6 +166,7 @@ class TestApproverRoles(ApproverFixtures):
 		)
 
 		frappe.db.delete("HR Approver Role", {"parentfield": approvers.OLD_ATTENDANCE})
+		frappe.clear_document_cache("HR Settings", "HR Settings")
 		frappe.db.sql(
 			"insert into tabSingles (doctype, field, value) values (%s, %s, %s)",
 			(SETTINGS, OLD_FIELD["field"], NEW_ROLE),

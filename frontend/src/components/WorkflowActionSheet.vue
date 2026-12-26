@@ -25,7 +25,8 @@
 				class="w-full py-5"
 				:variant="action.variant"
 				:theme="action.theme"
-				@click="applyWorkflow({ workflowAction: action.text })"
+				:loading="isApplying"
+				@click="applyWorkflow({ workflowAction: action.data.action })"
 			>
 				<template #prefix v-if="action.featherIcon">
 					<FeatherIcon :name="action.featherIcon" class="w-4" />
@@ -36,7 +37,7 @@
 	</div>
 
 	<ion-action-sheet
-		:buttons="actions"
+		:buttons="buttons"
 		:is-open="showActionSheet"
 		@didDismiss="applyWorkflow({ event: $event })"
 	>
@@ -68,6 +69,7 @@ const emit = defineEmits(["workflow-applied"])
 
 let showActionSheet = ref(false)
 let actions = ref([])
+const isApplying = ref(false)
 
 const __ = inject("$translate")
 
@@ -104,27 +106,26 @@ const getTransitions = async () => {
 	})
 }
 
-const showTransitions = () => {
-	if (actions.value?.length > 0) {
-		// always add last action for dismissing the modal
-		actions.value.push({
-			text: __("Dismiss"),
-			role: "cancel",
-		})
-	}
+// the last one closes the sheet
+const buttons = computed(() => [...actions.value, { text: __("Dismiss"), role: "cancel" }])
 
+const showTransitions = () => {
 	showActionSheet.value = true
 }
 
 const applyWorkflow = async ({ event = "", workflowAction = "" }) => {
+	showActionSheet.value = false
 	const action = workflowAction || event.detail.data?.action
-	if (action) {
+	if (!action || isApplying.value) return
+
+	isApplying.value = true
+	try {
 		await props.workflow.applyWorkflow(props.doc, action)
 		modalController.dismiss()
 		emit("workflow-applied")
+	} finally {
+		isApplying.value = false
 	}
-
-	showActionSheet.value = false
 }
 
 onMounted(() => getTransitions())

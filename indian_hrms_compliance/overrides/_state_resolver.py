@@ -82,6 +82,15 @@ def _hr_setting_default_pt_state():
 	return val or None
 
 
+def resolve_slip_state(slip):
+	"""The state a Salary Slip was earned in: that of the Branch written on the slip, so a
+	later move of the employee does not carry the tax of earlier months to another state."""
+	branch = getattr(slip, "branch", None)
+	return (branch and frappe.get_cached_value("Branch", branch, "indian_state")) or resolve_employee_state(
+		slip.employee
+	)
+
+
 def resolve_employee_state(employee_name):
 	"""Resolve the Indian State for an Employee.
 

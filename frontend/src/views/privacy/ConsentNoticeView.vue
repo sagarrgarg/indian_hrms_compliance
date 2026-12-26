@@ -91,7 +91,7 @@
 					</div>
 				</div>
 
-				<EmptyState v-else :message="__('Notice not found')" />
+				<EmptyState v-else-if="!consentNotice.loading" :message="__('Notice not found')" />
 			</div>
 		</ion-content>
 
@@ -149,7 +149,10 @@ const router = useRouter()
 
 consentNotice.fetch({ purpose_code: props.purposeCode })
 
-const notice = computed(() => consentNotice.data)
+// one resource for all notices: the one read before stays in it until the answer is there
+const notice = computed(() =>
+	consentNotice.data?.purpose_code === props.purposeCode ? consentNotice.data : null
+)
 
 const isStatutory = computed(
 	() => notice.value?.lawful_basis === "Statutory Obligation"

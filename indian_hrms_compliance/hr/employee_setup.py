@@ -260,12 +260,24 @@ def _apply_confirmation(emp, d):
 		emp.final_confirmation_date = getdate(d.final_confirmation_date)
 
 
+def _open_again(user):
+	"""Somebody who worked here before: their login was closed when they left. It opens with the
+	roles of an employee only, not with the ones they left with."""
+	records = frappe.get_all("Employee", filters={"user_id": user.name}, pluck="status")
+	if user.enabled or not records or set(records) != {"Left"}:
+		return
+	user.enabled = 1
+	user.set("roles", [])
+	user.save(ignore_permissions=True)
+
+
 def _create_user(d, emp, state):
 	# HR Manager and HR User cannot create a User on their own. setup_new_employee
 	# is already limited to SETUP_ROLES, and the login gets only ESS_ROLES, so the
 	# User insert and the role add skip the User permission check.
 	if frappe.db.exists("User", d.user_email):
 		user = frappe.get_doc("User", d.user_email)
+		_open_again(user)
 	else:
 		user = frappe.new_doc("User")
 		user.update(
@@ -322,7 +334,9 @@ def _assign_salary(d, emp):
 	ssa.from_date = from_date
 	if d.base:
 		ssa.base = flt(d.base)
-	ssa.income_tax_slab = d.income_tax_slab or _default_income_tax_slab(d.company, from_date)
+	ssa.income_tax_slab = d.income_tax_slab or _default_income_tax_slab(
+		d.company, from_date, frappe.get_cached_value("Salary Structure", d.salary_structure, "currency")
+	)
 	# salary and tax from an earlier employer since 1 April, so this year's tax is right
 	ssa.taxable_earnings_till_date = flt(d.taxable_earnings_till_date)
 	ssa.tax_deducted_till_date = flt(d.tax_deducted_till_date)
@@ -369,13 +383,14 @@ def _assign_leave_policy(d, emp):
 	return assignment.name
 
 
-def _default_income_tax_slab(company, on_date):
+def _default_income_tax_slab(company, on_date, currency):
 	slabs = frappe.get_all(
 		"Income Tax Slab",
-		filters={"docstatus": 1, "disabled": 0, "effective_from": ("<=", on_date)},
+		filters={"docstatus": 1, "disabled": 0, "currency": currency, "effective_from": ("<=", on_date)},
 		or_filters=[{"company": company}, {"company": ("in", ("", None))}],
 		fields=["name", "company", "effective_from"],
-		order_by="effective_from desc",
+		# of one year's slabs, the new regime: it applies to whoever has not chosen the old one
+		order_by="effective_from desc, allow_tax_exemption asc",
 	)
 	if not slabs:
 		return None
@@ -396,9 +411,11 @@ def get_setup_defaults(company: str | None = None, branch: str | None = None) ->
 	if not company:
 		return out
 
+	from indian_hrms_compliance.api.governance import _assert_company_in_scope
 	from indian_hrms_compliance.hr.leave_period_setup import get_current_leave_period
 	from indian_hrms_compliance.hr.state_rules import leave_policy_for
 
+	_assert_company_in_scope(company)
 	out["leave_policy"] = leave_policy_for(company, branch)
 	# Leave period is derived from the Fiscal Year (India), not a company field.
 	out["leave_period"] = get_current_leave_period()

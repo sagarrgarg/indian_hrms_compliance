@@ -11,11 +11,14 @@ from frappe.utils import flt, formatdate, get_first_day, getdate
 
 import erpnext
 
+from indian_hrms_compliance.hr.employee_access import within_companies
+
 salary_slip = frappe.qb.DocType("Salary Slip")
 salary_detail = frappe.qb.DocType("Salary Detail")
 salary_component = frappe.qb.DocType("Salary Component")
 
 
+@within_companies
 def execute(filters=None):
 	if not filters:
 		filters = {}
@@ -45,7 +48,7 @@ def execute(filters=None):
 		columns = get_columns(groups["wages"], ded_types, groups)
 
 	doj_map = get_employee_doj_map()
-	lwp_types = _get_lwp_leave_types()
+	paid_leave = _paid_leave_days(salary_slips, _get_lwp_leave_types())
 
 	# Optional Bank include / Exclude filters (matches the Bank Statement download).
 	only_bank = (filters.get("bank") or "").strip()
@@ -74,7 +77,7 @@ def execute(filters=None):
 			"end_date": ss.end_date,
 			# Attendance split, shown separately: paid earned/other leave (EL),
 			# unpaid leave (LWP) and unauthorised absence (Absent) are distinct.
-			"earned_leave": _get_el_days(ss.employee, ss.start_date, ss.end_date, lwp_types),
+			"earned_leave": paid_leave[ss.name],
 			"leave_without_pay": ss.leave_without_pay,
 			"absent_days": ss.absent_days,
 			"payment_days": ss.payment_days,
@@ -531,36 +534,36 @@ def _get_lwp_leave_types():
 	return set(frappe.get_all("Leave Type", filters={"is_lwp": 1}, pluck="name"))
 
 
-def _get_el_days(employee, from_date, to_date, lwp_types):
-	"""Approved paid-leave (non-LWP) days that fall within the period."""
-	fd, td = getdate(from_date), getdate(to_date)
-	apps = frappe.get_all(
+def _paid_leave_days(slips, lwp_types) -> dict:
+	"""{slip: days of approved paid leave (non-LWP) within its period}, one query for all slips."""
+	if not slips:
+		return {}
+	applications = {}
+	for a in frappe.get_all(
 		"Leave Application",
 		filters={
-			"employee": employee,
+			"employee": ["in", list({s.employee for s in slips})],
 			"status": "Approved",
 			"docstatus": 1,
-			"from_date": ["<=", td],
-			"to_date": [">=", fd],
+			"from_date": ["<=", max(getdate(s.end_date) for s in slips)],
+			"to_date": [">=", min(getdate(s.start_date) for s in slips)],
 		},
-		fields=["from_date", "to_date", "total_leave_days", "leave_type"],
-	)
-	total = 0.0
-	for a in apps:
-		if a.leave_type in lwp_types:
-			continue
-		a_fd, a_td = getdate(a.from_date), getdate(a.to_date)
-		span = (a_td - a_fd).days + 1
-		if span <= 0:
-			continue
-		# clip the application to the register period, then scale total_leave_days
-		clip_start = max(a_fd, fd)
-		clip_end = min(a_td, td)
-		clipped = (clip_end - clip_start).days + 1
-		if clipped <= 0:
-			continue
-		total += flt(a.total_leave_days) * (clipped / span)
-	return round(total, 2)
+		fields=["employee", "from_date", "to_date", "total_leave_days", "leave_type"],
+	):
+		if a.leave_type not in lwp_types:
+			applications.setdefault(a.employee, []).append(a)
+
+	out = {}
+	for s in slips:
+		total = 0.0
+		for a in applications.get(s.employee, ()):
+			a_fd, a_td = getdate(a.from_date), getdate(a.to_date)
+			# clip the application to the slip's period, then scale total_leave_days
+			clipped = (min(a_td, getdate(s.end_date)) - max(a_fd, getdate(s.start_date))).days + 1
+			if clipped > 0:
+				total += flt(a.total_leave_days) * (clipped / ((a_td - a_fd).days + 1))
+		out[s.name] = round(total, 2)
+	return out
 
 
 def _get_company_header(company):
@@ -722,8 +725,6 @@ def _wages_register_context(filters):
 	if has_employer["lwf"]:
 		emp_cols += ["LWF (Employer)"]
 
-	lwp_types = _get_lwp_leave_types()
-
 	emp_fields = [
 		"employee_name",
 		"father_or_husband_name",
@@ -749,9 +750,19 @@ def _wages_register_context(filters):
 		net=0.0,
 	)
 
+	paid_leave = _paid_leave_days(slips, _get_lwp_leave_types())
+	employees = {
+		row.name: row
+		for row in frappe.get_all(
+			"Employee",
+			filters={"name": ["in", list({s.employee for s in slips})]},
+			fields=["name", *emp_fields],
+		)
+	}
+
 	for i, s in enumerate(slips, start=1):
 		d = details.get(s.name, {"earn": [], "ded": []})
-		emp = frappe.db.get_value("Employee", s.employee, emp_fields, as_dict=True) or frappe._dict()
+		emp = employees.get(s.employee) or frappe._dict()
 
 		rate = {c: 0.0 for c in earn_cols}
 		earn = {c: 0.0 for c in earn_cols}
@@ -816,7 +827,7 @@ def _wages_register_context(filters):
 			doj=formatdate(emp.date_of_joining) if emp.date_of_joining else "",
 			doj_date=getdate(emp.date_of_joining) if emp.date_of_joining else None,
 			wd=flt(s.total_working_days),
-			el=_get_el_days(s.employee, s.start_date, s.end_date, lwp_types),
+			el=paid_leave[s.name],
 			lwp=flt(s.leave_without_pay),
 			absent=flt(s.absent_days),
 			pd=flt(s.payment_days),
@@ -919,6 +930,23 @@ def get_payroll_summary_html(filters=None):
 	return frappe.render_template(template, context)
 
 
+def _with_components(slips):
+	"""The slips with their earnings and deductions, read in one query: loading every slip as a
+	document took a dozen queries each."""
+	rows = {}
+	for row in frappe.get_all(
+		"Salary Detail",
+		filters={"parent": ["in", [s.name for s in slips]], "parenttype": "Salary Slip"},
+		fields=["*"],
+		order_by="idx asc",
+	):
+		rows.setdefault((row.parent, row.parentfield), []).append(row)
+	for s in slips:
+		s.earnings = rows.get((s.name, "earnings"), [])
+		s.deductions = rows.get((s.name, "deductions"), [])
+	return slips
+
+
 def _payroll_summary_context(filters):
 	_check_may_see_pay()
 	filters = _parse_filters(filters)
@@ -929,7 +957,7 @@ def _payroll_summary_context(filters):
 	slips_meta = get_salary_slips(filters, company_currency)
 	if not slips_meta:
 		frappe.throw(_("No salary slips found for the selected filters."))
-	slip_docs = [frappe.get_doc("Salary Slip", s.name) for s in slips_meta]
+	slip_docs = _with_components(slips_meta)
 
 	from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
 		get_mapping_for_company,
@@ -947,7 +975,7 @@ def _payroll_summary_context(filters):
 	gross = ded_total = net = bonus_tot = 0.0
 	lwf_employer_total = 0.0
 	per_pf = {}  # (employee, wage month) -> PF amounts, added up across that month's slips
-	per_esi = []  # (esi_employee, employer_esi) per ESI member
+	per_esi = []  # (employee, employee share, employer share, wage bases) per slip with ESI
 
 	for d in slip_docs:
 		slip_pf_emp = slip_vpf = slip_er_pf = 0.0
@@ -1016,7 +1044,7 @@ def _payroll_summary_context(filters):
 			member["employer_pf"] += slip_er_pf
 			member["wage_base"] += pfg._slip_basic_plus_da(d, mapping)
 		if slip_esi_emp or slip_er_esi:
-			per_esi.append((slip_esi_emp, slip_er_esi))
+			per_esi.append((d.employee, slip_esi_emp, slip_er_esi, esig._slip_esi(d, mapping)))
 
 	total_earning = sum(earn_tot.values())
 
@@ -1062,16 +1090,17 @@ def _payroll_summary_context(filters):
 		emp_esi_rate = flt(esig._hr_setting("esi_employee_rate_pct")) / 100.0
 		er_esi_rate = flt(esig._hr_setting("esi_employer_rate_pct")) / 100.0
 		employee = employer = wages = 0.0
-		for ee, eer in per_esi:
-			employer_esi = eer if eer else (ee / emp_esi_rate * er_esi_rate if (ee and emp_esi_rate) else 0.0)
-			wage = (ee / emp_esi_rate) if (ee and emp_esi_rate) else (
-				(eer / er_esi_rate) if (eer and er_esi_rate) else 0.0
+		for _employee, ee, eer, figures in per_esi:
+			# the wages themselves, as in the ESI return: a share is rounded up to the rupee, and
+			# divided by its rate it gives wages nobody was paid
+			wage, _matched = (
+				esig.esi_wages(ee, figures, emp_esi_rate) if ee else esig.esi_wages(eer, figures, er_esi_rate)
 			)
 			employee += ee
-			employer += employer_esi
+			employer += eer or esig.round_up(wage * er_esi_rate)
 			wages += wage
 		esi = {
-			"count": len(per_esi),
+			"count": len({row[0] for row in per_esi}),
 			"wages": wages,
 			"employee": employee,
 			"employer": employer,

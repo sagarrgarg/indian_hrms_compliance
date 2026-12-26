@@ -1,14 +1,15 @@
 # Copyright (c) 2013, Frappe Technologies Pvt. Ltd. and contributors
 # License: MIT. See LICENSE
 
-from pypika import functions as fn
-
 import frappe
 from frappe import _
 from frappe.query_builder import Order
 from frappe.utils import getdate
 
+from indian_hrms_compliance.hr.employee_access import within_companies
 
+
+@within_companies
 def execute(filters=None):
 	columns = get_columns()
 	data = get_data(filters)
@@ -93,9 +94,9 @@ def get_data(filters):
 	query = (
 		frappe.qb.from_(employee)
 		.left_join(interview)
-		.on(interview.employee == employee.name)
+		.on((interview.employee == employee.name) & (interview.docstatus != 2))
 		.left_join(fnf)
-		.on(fnf.employee == employee.name)
+		.on((fnf.employee == employee.name) & (fnf.docstatus != 2))
 		.select(
 			employee.name.as_("employee"),
 			employee.employee_name.as_("employee_name"),
@@ -111,11 +112,7 @@ def get_data(filters):
 			fnf.name.as_("full_and_final_statement"),
 		)
 		.distinct()
-		.where(
-			(fn.Coalesce(fn.Cast(employee.relieving_date, "char"), "") != "")
-			& ((interview.name.isnull()) | ((interview.name.isnotnull()) & (interview.docstatus != 2)))
-			& ((fnf.name.isnull()) | ((fnf.name.isnotnull()) & (fnf.docstatus != 2)))
-		)
+		.where(employee.relieving_date.isnotnull())
 		.orderby(employee.relieving_date, order=Order.asc)
 	)
 

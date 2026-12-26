@@ -6,9 +6,11 @@ import frappe
 from frappe import _
 from frappe.utils import getdate
 
+from indian_hrms_compliance.hr.employee_access import within_companies
 from indian_hrms_compliance.utils.holiday_list import get_holiday_list_ranges_for_employees, get_holidays_in_ranges_map
 
 
+@within_companies
 def execute(filters=None):
 	if not filters:
 		filters = {}

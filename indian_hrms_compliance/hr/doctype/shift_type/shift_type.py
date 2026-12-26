@@ -33,6 +33,7 @@ from indian_hrms_compliance.hr.doctype.employee_checkin.employee_checkin import 
 from indian_hrms_compliance.hr.doctype.shift_assignment.shift_assignment import get_employee_shift, get_shift_details
 from indian_hrms_compliance.utils import get_date_range
 from indian_hrms_compliance.utils.holiday_list import get_holiday_dates_between, get_holiday_dates_between_range
+from indian_hrms_compliance.utils.jobs import on_its_own
 
 EMPLOYEE_CHUNK_SIZE = 50
 
@@ -122,18 +123,25 @@ class ShiftType(Document):
 				return f"Attendance marking has been queued. It may take a few minutes. You can monitor the job status {get_link_to_form('RQ Job',job.id,label='here')}"
 			else:
 				try:
-					self._process(logs)
-					return "Attendance has been marked as per employee check-ins."
+					failed = self._process(logs)
 				except Exception as e:
 					error_log = frappe.log_error(e)
 					return f"An error occured during marking attendance. Refer the full error log {get_link_to_form('Error Log',error_log.name,label='here')}"
+				if failed:
+					return _("Attendance has been marked, but not for {0}: the Error Log says why.").format(
+						", ".join(sorted(failed))
+					)
+				return "Attendance has been marked as per employee check-ins."
 		else:
 			self._process(logs)
 
 	def has_incorrect_shift_config(self):
 		return not cint(self.enable_auto_attendance) or not self.process_attendance_after
 
-	def _process(self, logs):
+	def _process(self, logs) -> set:
+		"""One whose attendance cannot be marked does not keep the others from theirs; returns
+		those."""
+		failed = set()
 		# people whose attendance is not tracked get nothing marked, present or absent
 		not_tracked = untracked()
 		group_key = lambda x: (x["employee"], x["shift_start"])  # noqa
@@ -145,26 +153,29 @@ class ShiftType(Document):
 			if employee in not_tracked or not self.should_mark_attendance(employee, attendance_date):
 				continue
 
-			(
-				attendance_status,
-				working_hours,
-				late_entry,
-				early_exit,
-				in_time,
-				out_time,
-			) = self.get_attendance(single_shift_logs)
+			with on_its_own(f"Attendance of {employee} on {attendance_date}") as record:
+				(
+					attendance_status,
+					working_hours,
+					late_entry,
+					early_exit,
+					in_time,
+					out_time,
+				) = self.get_attendance(single_shift_logs)
 
-			mark_attendance_and_link_log(
-				single_shift_logs,
-				attendance_status,
-				attendance_date,
-				working_hours,
-				late_entry,
-				early_exit,
-				in_time,
-				out_time,
-				self.name,
-			)
+				mark_attendance_and_link_log(
+					single_shift_logs,
+					attendance_status,
+					attendance_date,
+					working_hours,
+					late_entry,
+					early_exit,
+					in_time,
+					out_time,
+					self.name,
+				)
+			if record.failed:
+				failed.add(employee)
 
 		# commit after processing checkin logs to avoid losing progress
 		frappe.db.commit()  # nosemgrep
@@ -176,10 +187,14 @@ class ShiftType(Document):
 		# right from "Process Attendance After" up to the last completed shift
 		for batch in create_batch(assigned_employees, EMPLOYEE_CHUNK_SIZE):
 			for employee in batch:
-				self.mark_absent_for_dates_with_no_attendance(employee)
-				self.mark_absent_for_half_day_dates(employee)
+				with on_its_own(f"Absent days of {employee}") as record:
+					self.mark_absent_for_dates_with_no_attendance(employee)
+					self.mark_absent_for_half_day_dates(employee)
+				if record.failed:
+					failed.add(employee)
 
 			frappe.db.commit()  # nosemgrep
+		return failed
 
 	def get_employee_checkins(self) -> list[dict]:
 		return frappe.get_all(
@@ -347,16 +362,20 @@ class ShiftType(Document):
 
 	def get_marked_attendance_dates_between(self, employee: str, start_date: str, end_date: str) -> list[str]:
 		Attendance = frappe.qb.DocType("Attendance")
-		return (
+		query = (
 			frappe.qb.from_(Attendance)
 			.select(Attendance.attendance_date)
 			.where(
 				(Attendance.employee == employee)
 				& (Attendance.docstatus < 2)
 				& (Attendance.attendance_date.between(start_date, end_date))
-				& ((Attendance.shift.isnull()) | (Attendance.shift == self.name))
 			)
-		).run(pluck=True)
+		)
+		# with one shift a day, a day marked under another shift is done: left in, every such day
+		# since "Process Attendance After" was looked up again by each hourly run
+		if cint(frappe.db.get_single_value("HR Settings", "allow_multiple_shift_assignments")):
+			query = query.where((Attendance.shift.isnull()) | (Attendance.shift == self.name))
+		return query.run(pluck=True)
 
 	def get_assigned_employees(self, from_date: datetime.date, consider_default_shift=False) -> list[str]:
 		"""Get all such employees who either have this shift assigned that hasn't ended or have this shift as default shift.
@@ -398,8 +417,13 @@ class ShiftType(Document):
 		return True
 
 	def mark_absent_for_half_day_dates(self, employee):
-		cutoff_date = getdate(
-			get_last_completed_shift_end(self, frappe.flags.current_datetime or now_datetime())
+		# the day before the last completed shift, as for the absences: a device that sends its
+		# punches in the morning is not too late, and tonight's shift is not closed at sunrise
+		last_end = get_last_completed_shift_end(self, frappe.flags.current_datetime or now_datetime())
+		over_midnight = get_time(self.end_time) <= get_time(self.start_time)
+		cutoff_date = add_days(
+			getdate(last_end - timedelta(minutes=cint(self.allow_check_out_after_shift_end_time))),
+			-2 if over_midnight else -1,
 		)
 		half_day_attendances = frappe.get_all(
 			"Attendance",
@@ -407,6 +431,7 @@ class ShiftType(Document):
 				"employee": employee,
 				"status": "Half Day",
 				"modify_half_day_status": 1,
+				"docstatus": 1,
 				"attendance_date": ["<=", cutoff_date],
 			},
 			fields=["name", "attendance_date"],
@@ -466,5 +491,5 @@ def process_auto_attendance_for_all_shifts():
 	"""Called from hooks"""
 	shift_list = frappe.get_all("Shift Type", filters={"enable_auto_attendance": "1"}, pluck="name")
 	for shift in shift_list:
-		doc = frappe.get_cached_doc("Shift Type", shift)
-		doc.process_auto_attendance()
+		with on_its_own(f"Attendance of the shift {shift}"):
+			frappe.get_cached_doc("Shift Type", shift).process_auto_attendance()

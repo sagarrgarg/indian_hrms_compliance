@@ -126,12 +126,13 @@
 </template>
 
 <script setup>
-import { computed, h, inject, onBeforeUnmount, onMounted, ref, watch } from "vue"
+import { computed, h, inject, ref, watch } from "vue"
 import { FeatherIcon } from "frappe-ui"
 
 import BaseLayout from "@/components/BaseLayout.vue"
 import EmptyState from "@/components/EmptyState.vue"
 
+import { useListUpdate } from "@/composables/realtime"
 import { orgAttendanceToday } from "@/data/orgAttendance"
 import { todayISO } from "@/utils/today"
 
@@ -252,15 +253,5 @@ function fmtTime(s) {
 
 // Layer-2 realtime: catch externally-marked Attendance + bulk leave decisions.
 const ROLL_DOCTYPES = ["Employee Checkin", "Leave Application", "Attendance"]
-function onAttendanceUpdate(d) {
-	if (ROLL_DOCTYPES.includes(d?.doctype)) orgAttendanceToday.reload()
-}
-onMounted(() => {
-	ROLL_DOCTYPES.forEach((dt) => socket.emit("doctype_subscribe", dt))
-	socket.on("list_update", onAttendanceUpdate)
-})
-onBeforeUnmount(() => {
-	ROLL_DOCTYPES.forEach((dt) => socket.emit("doctype_unsubscribe", dt))
-	socket.off("list_update", onAttendanceUpdate)
-})
+useListUpdate(socket, ROLL_DOCTYPES, () => orgAttendanceToday.reload())
 </script>

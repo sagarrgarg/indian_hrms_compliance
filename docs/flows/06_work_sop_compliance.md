@@ -58,6 +58,10 @@ When a KRA changes hands, what was given out and not yet touched moves to the ne
 
 Each piece of work keeps the target it was given out with, so a new target does not re-score old work.
 
+A job that asks for a number or a file is not done without it. Zero is a number, and is entered in the app. What was handed in stays as it was; the manager opens the job again to have it changed. The doer cannot delete or close a job, or change what was asked.
+
+Whoever has several late jobs gets one message about all of them.
+
 ### A job somebody cannot do
 
 In the app a job has two buttons: **Done** and **Can't Do**. The second asks for the reason and goes to the manager, or to the HR Head where there is no manager. The job stays with the employee until the manager decides, in the approvals of the app:
@@ -140,6 +144,8 @@ The person sees only what they look after. They cannot change it; they use the b
 - A company document is not deleted. Its copy has to be a private file.
 
 ### What the figures come from
+
+A row follows the return, challan or report it is linked to. Once filed it stays filed, also when another draft of the same period is saved; it opens again only when its own return is reopened. The one row of Form 16 is filed when everybody tax was deducted from in the year has an issued Form 16.
 
 The usual due dates of the kinds are starting values. HR checks them once against the portals. Kinds without a date in the list, such as DPT-3, MSME-1 and the returns for tax collected at source, wait for HR to enter one.
 

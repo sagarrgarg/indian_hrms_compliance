@@ -16,7 +16,7 @@ import { inject } from "vue"
 
 const __ = inject("$translate")
 
-const ATTENDANCE_REQUEST_FIELDS = ["name", "reason", "from_date", "to_date", "docstatus"]
+const ATTENDANCE_REQUEST_FIELDS = ["name", "reason", "from_date", "to_date", "status", "docstatus"]
 const FILTER_CONFIG = [
 	{
 		fieldname: "shift",

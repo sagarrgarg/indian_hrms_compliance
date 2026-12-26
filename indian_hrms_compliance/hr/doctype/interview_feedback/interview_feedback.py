@@ -48,7 +48,7 @@ class InterviewFeedback(Document):
 		if self.interviewer not in applicable_interviewers:
 			frappe.throw(
 				_("{0} is not allowed to submit Interview Feedback for the Interview: {1}").format(
-					frappe.bold(self.interviewer), frappe.bold(self.interview)
+					frappe.bold(frappe.utils.get_fullname(self.interviewer)), frappe.bold(self.interview)
 				)
 			)
 

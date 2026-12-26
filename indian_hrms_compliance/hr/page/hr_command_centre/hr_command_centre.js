@@ -146,8 +146,11 @@ class HRCommandCentre {
 		this.routes = [];
 		const waiting = p.actions.length
 			? p.actions.map((a) => this.action_html(a)).join("")
+			: p.failed.length
+			? ""
 			: `<div class="hcc-empty">${__("Nothing is waiting on anyone.")}</div>`;
 		this.$body.find(".hcc-waiting").html(`
+			${this.failed_html(p)}
 			<div class="hcc-card">
 				<h3>${__("Waiting on someone")} <span class="hcc-count">${p.actions.length || ""}</span></h3>
 				<div class="hcc-actions">${waiting}</div>
@@ -159,6 +162,13 @@ class HRCommandCentre {
 			const target = this.routes[$(e.currentTarget).data("route")];
 			this.open(target.route, target.label);
 		});
+	}
+
+	failed_html(p) {
+		if (!(p.failed || []).length) return "";
+		return `<div class="hcc-failed">${__("Could not be worked out: {0}. The reason is in the Error Log.", [
+			frappe.utils.escape_html(p.failed.join(", ")),
+		])}</div>`;
 	}
 
 	link(route, label) {
@@ -360,6 +370,7 @@ class HRCommandCentre {
 			.hcc-sub{font-size:11px;color:var(--text-muted);margin-top:2px}
 			.hcc-action,.hcc-row{display:flex;align-items:center;gap:10px;padding:7px 6px;border-bottom:1px solid var(--border-color);cursor:pointer;font-size:13px;border-radius:4px}
 			.hcc-action:last-child,.hcc-row:last-child{border-bottom:0}
+			.hcc-failed{margin-bottom:16px;color:var(--red-600);font-weight:500}
 			.hcc-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));column-gap:24px}
 			.hcc-dot{height:8px;width:8px;border-radius:50%;background:var(--hcc-tone,var(--gray-400));flex-shrink:0}
 			.hcc-what{flex:1;min-width:0}

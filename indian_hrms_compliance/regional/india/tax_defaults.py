@@ -43,9 +43,6 @@ EXEMPTION_CATEGORIES = {
 	"80G - Donations": (0, [
 		("Donations to Approved Funds (80G)", 0),
 	]),
-	"HRA": (0, [
-		("House Rent Paid (HRA)", 0),
-	]),
 }
 
 OLD_REGIME_SLAB = "Old Tax Regime (FY 2025-26)"
@@ -80,6 +77,13 @@ def seed_tax_exemption_masters():
 	return created
 
 
+def _submit_for_all_companies(slab):
+	slab.insert(ignore_permissions=True)
+	# an empty Company is filled with the default one as the document is made
+	slab.company = None
+	slab.submit()
+
+
 def seed_old_regime_slab():
 	"""National Old-Regime Income Tax Slab (FY 2025-26): std deduction 50k,
 	87A rebate up to 5L taxable, 4% cess. New-Regime slab ships separately."""
@@ -105,8 +109,7 @@ def seed_old_regime_slab():
 			],
 		}
 	)
-	slab.insert(ignore_permissions=True)
-	slab.submit()
+	_submit_for_all_companies(slab)
 	return slab.name
 
 
@@ -143,8 +146,7 @@ def seed_new_regime_slab():
 			],
 		}
 	)
-	slab.insert(ignore_permissions=True)
-	slab.submit()
+	_submit_for_all_companies(slab)
 	return slab.name
 
 

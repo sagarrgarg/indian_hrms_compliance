@@ -7,6 +7,8 @@ from frappe.utils import flt, get_link_to_form, has_common
 from frappe.utils.formatters import fmt_money
 from frappe.utils.jinja import render_template
 
+from indian_hrms_compliance.hr.employee_access import within_companies
+
 
 class SalaryBreakupReport:
 	"""CTC break-up of one Salary Structure Assignment, from payroll.ctc: the same
@@ -226,6 +228,7 @@ class SalaryBreakupReport:
 		return employee_profile_card
 
 
+@within_companies
 def execute(filters: dict | None = None):
 	"""Return columns and data for the report.
 
@@ -263,7 +266,10 @@ ROLES_ALLOWED_TO_VIEW_ANY_EMPLOYEE = ("System Manager", "HR Manager", "HR User")
 
 
 def validate_employee_access(employee: str):
-	can_view_any_employee = has_common(ROLES_ALLOWED_TO_VIEW_ANY_EMPLOYEE, frappe.get_roles())
+	# HR kept to one company sees the pay of its people only
+	can_view_any_employee = has_common(
+		ROLES_ALLOWED_TO_VIEW_ANY_EMPLOYEE, frappe.get_roles()
+	) and frappe.has_permission("Employee", "read", employee)
 	is_own_record = frappe.db.get_value("Employee", employee, "user_id") == frappe.session.user
 
 	if not can_view_any_employee and not is_own_record:

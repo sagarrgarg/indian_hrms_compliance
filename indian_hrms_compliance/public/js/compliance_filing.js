@@ -14,7 +14,6 @@ const COMPLIANCE_FILING = "indian_hrms_compliance.hr.doctype.compliance_filing.c
 frappe.ui.form.on("Compliance Filing", {
 	setup(frm) {
 		frm.set_query("return_type", () => ({ filters: { kind: "Return" } }));
-		frm.set_query("responsible_person", () => ({ filters: { enabled: 1, user_type: "System User" } }));
 	},
 
 	refresh(frm) {

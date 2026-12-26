@@ -6,22 +6,26 @@ from itertools import groupby
 
 import frappe
 from frappe import _
+from frappe.query_builder import Case
 from frappe.query_builder.functions import Abs, Sum
 from frappe.utils import add_days, cint, flt, getdate
 
-from indian_hrms_compliance.hr.doctype.leave_allocation.leave_allocation import get_previous_allocation
 from indian_hrms_compliance.hr.doctype.leave_application.leave_application import (
-	get_leave_balance_on,
 	get_leaves_for_period,
+	leave_balance_on,
 )
-from indian_hrms_compliance.hr.employee_access import own_team_only
+from indian_hrms_compliance.hr.employee_access import own_team_only, within_companies
 
 Filters = frappe._dict
 
 
+@within_companies
 @own_team_only
 def execute(filters: Filters | None = None) -> tuple:
-	if filters.to_date <= filters.from_date:
+	filters = frappe._dict(filters or {})
+	if not (filters.from_date and filters.to_date):
+		frappe.throw(_("{0} is mandatory").format(_("From Date") if not filters.from_date else _("To Date")))
+	if getdate(filters.to_date) <= getdate(filters.from_date):
 		frappe.throw(_('"From Date" can not be greater than or equal to "To Date"'))
 
 	columns = get_columns()
@@ -91,6 +95,9 @@ def get_data(filters: Filters) -> list:
 	active_employees = get_employees(filters)
 	pairs_with_entries = get_pairs_with_ledger_entries(active_employees, filters.to_date)
 
+	ledger = get_allocated_and_expired_leaves(filters.from_date, filters.to_date, active_employees)
+	on_boundary = get_allocations_ending_before(filters.from_date, active_employees)
+
 	precision = cint(frappe.db.get_single_value("System Settings", "float_precision"))
 	consolidate_leave_types = len(active_employees) > 1 and filters.consolidate_leave_types
 
@@ -103,7 +110,9 @@ def get_data(filters: Filters) -> list:
 			if (employee.name, leave_type) not in pairs_with_entries:
 				continue
 
-			balance = get_balance_details(employee.name, leave_type, filters, precision)
+			balance = get_balance_details(
+				employee.name, leave_type, filters, precision, ledger, on_boundary
+			)
 			if not any(balance.values()):
 				continue
 
@@ -118,19 +127,20 @@ def get_data(filters: Filters) -> list:
 	return data
 
 
-def get_balance_details(employee: str, leave_type: str, filters: Filters, precision: int) -> dict:
+def get_balance_details(
+	employee: str, leave_type: str, filters: Filters, precision: int, ledger: dict, on_boundary: set
+) -> dict:
 	leaves_taken = get_leaves_for_period(employee, leave_type, filters.from_date, filters.to_date) * -1
 
-	new_allocation, expired_leaves, carry_forwarded_leaves = get_allocated_and_expired_leaves(
-		filters.from_date, filters.to_date, employee, leave_type
-	)
-	on_allocation_boundary = is_opening_balance_on_allocation_boundary(employee, leave_type, filters)
-	opening = get_opening_balance(
-		employee, leave_type, filters, carry_forwarded_leaves, on_allocation_boundary
-	)
-	allocated_leaves = new_allocation + carry_forwarded_leaves
-	if on_allocation_boundary:
-		allocated_leaves -= carry_forwarded_leaves
+	new_allocation, expired_leaves, carry_forwarded_leaves = ledger.get((employee, leave_type), (0.0, 0.0, 0.0))
+	if (employee, leave_type) in on_boundary:
+		# the period opens on the day after an allocation ended: what is there was carried forward
+		opening = carry_forwarded_leaves
+		allocated_leaves = new_allocation
+	else:
+		# the employees come from get_list: whoever runs the report may see them
+		opening = leave_balance_on(employee, leave_type, add_days(filters.from_date, -1))
+		allocated_leaves = new_allocation + carry_forwarded_leaves
 
 	leaves_expired = flt(expired_leaves, precision)
 	closing = allocated_leaves + opening - (leaves_expired + leaves_taken)
@@ -192,103 +202,57 @@ def get_employees(filters: Filters) -> list[dict]:
 	)
 
 
-def get_opening_balance(
-	employee: str,
-	leave_type: str,
-	filters: Filters,
-	carry_forwarded_leaves: float,
-	on_allocation_boundary: bool,
-) -> float:
-	# allocation boundary condition
-	# opening balance is the closing leave balance 1 day before the filter start date
-	opening_balance_date = add_days(filters.from_date, -1)
-
-	if on_allocation_boundary:
-		# if opening balance date is same as the previous allocation's expiry
-		# then opening balance should only consider carry forwarded leaves
-		opening_balance = carry_forwarded_leaves
-	else:
-		# else directly get leave balance on the previous day
-		opening_balance = get_leave_balance_on(employee, leave_type, opening_balance_date)
-
-	return opening_balance
-
-
-def is_opening_balance_on_allocation_boundary(employee: str, leave_type: str, filters: Filters) -> bool:
-	opening_balance_date = add_days(filters.from_date, -1)
-	allocation = get_previous_allocation(filters.from_date, leave_type, employee)
-
-	return bool(
-		allocation
-		and allocation.get("to_date")
-		and opening_balance_date
-		and getdate(allocation.get("to_date")) == getdate(opening_balance_date)
+def get_allocations_ending_before(from_date: str, employees: list[dict]) -> set[tuple[str, str]]:
+	"""(employee, leave type) with an allocation that ended on the day before `from_date`."""
+	rows = frappe.get_all(
+		"Leave Allocation",
+		filters={
+			"employee": ("in", [employee.name for employee in employees] or [""]),
+			"to_date": add_days(from_date, -1),
+			"docstatus": 1,
+		},
+		fields=["employee", "leave_type"],
 	)
+	return {(row.employee, row.leave_type) for row in rows}
 
 
 def get_allocated_and_expired_leaves(
-	from_date: str, to_date: str, employee: str, leave_type: str
-) -> tuple[float, float, float]:
-	new_allocation = 0
-	expired_leaves = 0
-	carry_forwarded_leaves = 0
-
-	new_allocation = get_allocated_leaves(from_date, to_date, employee, leave_type)
-	expired_leaves = get_expired_leaves(from_date, to_date, employee, leave_type)
-	carry_forwarded_leaves = get_cf_leaves(from_date, to_date, employee, leave_type)
-
-	return new_allocation, expired_leaves, carry_forwarded_leaves
-
-
-def get_allocated_leaves(from_date, to_date, employee, leave_type):
+	from_date: str, to_date: str, employees: list[dict]
+) -> dict[tuple[str, str], tuple[float, float, float]]:
+	"""{(employee, leave type): (allocated, expired, carried forward)} in the period, for
+	everybody in one query: with one a figure a large company waited for thousands."""
 	ledger = frappe.qb.DocType("Leave Ledger Entry")
-	allocated_leaves = (
+	starts = ledger.from_date[from_date:to_date]
+	allocation = ledger.transaction_type == "Leave Allocation"
+
+	def total(condition):
+		return Sum(Case().when(condition, ledger.leaves).else_(0))
+
+	rows = (
 		frappe.qb.from_(ledger)
-		.select(Sum(ledger.leaves))
+		.select(
+			ledger.employee,
+			ledger.leave_type,
+			total(
+				starts
+				& ledger.transaction_type.isin(["Leave Allocation", "Leave Adjustment"])
+				& (ledger.is_expired == 0)
+				& (ledger.is_carry_forward == 0)
+			),
+			Abs(total(allocation & (ledger.is_expired == 1))),
+			total(starts & allocation & (ledger.is_expired == 0) & (ledger.is_carry_forward == 1)),
+		)
 		.where(
 			(ledger.docstatus == 1)
-			& (ledger.transaction_type.isin(["Leave Allocation", "Leave Adjustment"]))
-			& (ledger.employee == employee)
-			& (ledger.leave_type == leave_type)
-			& (ledger.from_date[from_date:to_date])
-			& ((ledger.is_expired == 0) & (ledger.is_carry_forward == 0))
+			& (ledger.employee.isin([employee.name for employee in employees] or [""]))
+			& (starts | ledger.to_date[from_date:to_date])
 		)
-	).run()[0][0]
-	return allocated_leaves if allocated_leaves else 0.0
-
-
-def get_expired_leaves(from_date, to_date, employee, leave_type):
-	ledger = frappe.qb.DocType("Leave Ledger Entry")
-	expired_leaves = (
-		frappe.qb.from_(ledger)
-		.select(Abs(Sum(ledger.leaves)))
-		.where(
-			(ledger.docstatus == 1)
-			& (ledger.transaction_type == "Leave Allocation")
-			& (ledger.employee == employee)
-			& (ledger.leave_type == leave_type)
-			& ((ledger.from_date[from_date:to_date]) | (ledger.to_date[from_date:to_date]))
-			& (ledger.is_expired == 1)
-		)
-	).run()[0][0]
-	return expired_leaves if expired_leaves else 0.0
-
-
-def get_cf_leaves(from_date, to_date, employee, leave_type):
-	ledger = frappe.qb.DocType("Leave Ledger Entry")
-	cf_leaves = (
-		frappe.qb.from_(ledger)
-		.select(Sum(ledger.leaves))
-		.where(
-			(ledger.docstatus == 1)
-			& (ledger.transaction_type == "Leave Allocation")
-			& (ledger.employee == employee)
-			& (ledger.leave_type == leave_type)
-			& (ledger.from_date[from_date:to_date])
-			& ((ledger.is_expired == 0) & (ledger.is_carry_forward == 1))
-		)
-	).run()[0][0]
-	return cf_leaves if cf_leaves else 0.0
+		.groupby(ledger.employee, ledger.leave_type)
+	).run()
+	return {
+		(employee, leave_type): (flt(new), flt(expired), flt(carried))
+		for employee, leave_type, new, expired, carried in rows
+	}
 
 
 def get_chart_data(data: list, filters: Filters) -> dict:

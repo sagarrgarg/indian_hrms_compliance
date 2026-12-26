@@ -334,7 +334,7 @@ class TestHiringDashboard(HRMSTestSuite):
 	def setUpClass(cls):
 		super().setUpClass()
 		# a payload built from these rows must not outlive them in the cache
-		cls.addClassCleanup(frappe.cache.delete_value, hiring_dashboard.CACHE_KEY)
+		cls.addClassCleanup(frappe.cache.delete_keys, hiring_dashboard.CACHE_KEY)
 		frappe.set_user("Administrator")
 		cls.today = getdate()
 		make_records(cls.today)

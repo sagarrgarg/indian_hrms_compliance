@@ -149,7 +149,7 @@ class LeavePolicyAssignment(Document):
 			from_date=self.effective_from,
 			to_date=self.effective_to,
 			new_leaves_allocated=new_leaves_allocated,
-			leave_period=self.leave_period if self.assignment_based_on == "Leave Policy" else "",
+			leave_period=self.leave_period if self.assignment_based_on == "Leave Period" else "",
 			leave_policy_assignment=self.name,
 			leave_policy=self.leave_policy,
 			carry_forward=carry_forward,
@@ -302,10 +302,12 @@ class LeavePolicyAssignment(Document):
 			leave_details.rounding,
 			pro_rated=False,
 		)
+		joined_within = getdate(date_of_joining) > from_date
 		date = get_expected_allocation_date_for_period(
 			leave_details.earned_leave_frequency,
 			leave_details.allocate_on_day,
-			from_date,
+			# nothing is earned before the joining date
+			getdate(date_of_joining) if joined_within else from_date,
 			date_of_joining,
 			effective_from=self.effective_from,
 		)
@@ -357,7 +359,8 @@ class LeavePolicyAssignment(Document):
 				date_of_joining,
 				effective_from=self.effective_from,
 			)
-		if from_date < getdate(date_of_joining):
+		# leaves given at once (above) hold the part of the joining month already
+		if joined_within and schedule and not new_leaves_allocated:
 			pro_rated_period_start, pro_rated_period_end = get_sub_period_start_and_end(
 				date_of_joining, leave_details.earned_leave_frequency, effective_from=self.effective_from
 			)

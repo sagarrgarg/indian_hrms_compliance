@@ -1,5 +1,6 @@
 import frappe
 
+from indian_hrms_compliance.hr.employee_records import NO_COMPANY as _NO_COMPANY
 from indian_hrms_compliance.hr.employee_records import OWN as _OWN
 from indian_hrms_compliance.hr.employee_records import TEAM as _TEAM
 
@@ -132,7 +133,6 @@ website_route_rules = [
 # add methods and filters to jinja environment
 jinja = {
 	"methods": [
-		"indian_hrms_compliance.utils.get_country",
 		"indian_hrms_compliance.compat.money_in_words",
 	],
 }
@@ -146,6 +146,7 @@ after_migrate = [
 	"indian_hrms_compliance.utils.settings.seed_missing_defaults",
 	"indian_hrms_compliance.setup.sync_custom_fields",
 	"indian_hrms_compliance.setup.sync_india_compliance_fields",
+	"indian_hrms_compliance.setup.add_indexes",
 	"indian_hrms_compliance.setup.seed_letter_templates",
 	"indian_hrms_compliance.setup.seed_grievance_types",
 	"indian_hrms_compliance.setup.reconcile_attendance_request_status",
@@ -219,7 +220,10 @@ permission_query_conditions = {
 	"Compliance Filing": "indian_hrms_compliance.hr.compliance_owner.filing_conditions",
 	"Company Document": "indian_hrms_compliance.hr.compliance_owner.document_conditions",
 	# their own, or their team's, whatever User Permissions the login has
-	**{doctype: "indian_hrms_compliance.hr.employee_access.query_conditions" for doctype in (*_OWN, *_TEAM)},
+	**{
+		doctype: "indian_hrms_compliance.hr.employee_access.query_conditions"
+		for doctype in {**_OWN, **_TEAM, **_NO_COMPANY}
+	},
 	# an exit HR raised is kept from the person until it is approved
 	"Exit Request": "indian_hrms_compliance.hr.doctype.exit_request.exit_request.query_conditions",
 }
@@ -241,7 +245,10 @@ has_permission = {
 	"PWA Notification": "indian_hrms_compliance.hr.employee_access.notification_permission",
 	"Compliance Filing": "indian_hrms_compliance.hr.compliance_owner.has_permission",
 	"Company Document": "indian_hrms_compliance.hr.compliance_owner.has_permission",
-	**{doctype: "indian_hrms_compliance.hr.employee_access.has_permission" for doctype in (*_OWN, *_TEAM)},
+	**{
+		doctype: "indian_hrms_compliance.hr.employee_access.has_permission"
+		for doctype in {**_OWN, **_TEAM, **_NO_COMPANY}
+	},
 	"Exit Request": "indian_hrms_compliance.hr.doctype.exit_request.exit_request.has_permission",
 	# the papers on an Employee record are as private as its private fields
 	"File": "indian_hrms_compliance.hr.employee_access.file_permission",
@@ -510,16 +517,25 @@ doc_events = {
 	**{
 		doctype: {"before_submit": "indian_hrms_compliance.hr.request_approvers.forbid_own_decision"}
 		for doctype in (
+			"Arrear",
 			"Asset Request",
 			"Compensatory Leave Request",
 			"Employee Benefit Claim",
 			"Employee Incentive",
 			"Employee Promotion",
 			"Payroll Correction",
+			"Probation Review",
 			"Retention Bonus",
 			"Shift Request",
 			"Travel Request",
 		)
+	},
+	**{
+		doctype: {
+			"validate": "indian_hrms_compliance.hr.request_approvers.forbid_own_record",
+			"on_trash": "indian_hrms_compliance.hr.request_approvers.forbid_own_record",
+		}
+		for doctype in ("Appointment Letter", "Disciplinary Action")
 	},
 	"Employee Transfer": {
 		"before_submit": "indian_hrms_compliance.hr.request_approvers.forbid_own_decision",
@@ -547,6 +563,9 @@ doc_events = {
 	"Leave Encashment": {
 		"before_submit": "indian_hrms_compliance.hr.request_approvers.forbid_own_decision",
 		"on_submit": "indian_hrms_compliance.overrides.full_and_final_extension.refresh_statements",
+	},
+	"Workflow Action": {
+		"after_insert": "indian_hrms_compliance.overrides.posh_access.drop_workflow_action",
 	},
 	"Employee Grievance": {
 		"before_submit": "indian_hrms_compliance.hr.request_approvers.forbid_own_decision",
@@ -830,7 +849,11 @@ global_search_doctypes = {
 	],
 }
 
+# a person is chosen and shown by name and designation, not by login (hr/people.py)
+standard_queries = {"User": "indian_hrms_compliance.hr.people.user_query"}
+
 override_whitelisted_methods = {
+	"frappe.desk.search.search_link": "indian_hrms_compliance.hr.people.search_link",
 	# it saves the employee, which only an approved request or a flow of its own may
 	"erpnext.setup.doctype.employee.employee.create_user": "indian_hrms_compliance.hr.employee_lock.create_user",
 }

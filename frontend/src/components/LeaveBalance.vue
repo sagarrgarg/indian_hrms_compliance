@@ -49,6 +49,8 @@ import { leaveBalance } from "@/data/leaves"
 import { inject } from "vue"
 
 const __ = inject("$translate")
+leaveBalance.fetch()
+
 const getChartColor = (index) => {
 	// note: tw colors - rose-400, pink-400 & purple-500 of the old frappeui palette #918ef5
 	const chartColors = ["text-[#fb7185]", "text-[#f472b6]", "text-[#918ef5]"]

@@ -147,7 +147,8 @@ function markAsRead(name) {
 // screens that show the document, other than a form of its own name
 const SCREENS = {
 	"POSH Complaint": (name) => name && { name: "POSHDetailView", params: { id: name } },
-	Goal: (name) => name && { name: "TaskDetailView", params: { id: name } },
+	// several tasks in one message: the list
+	Goal: (name) => (name ? { name: "TaskDetailView", params: { id: name } } : { name: "TasksDashboard" }),
 	// one's work, its score, and what has to be filed or renewed
 	"KRA Assignment": () => ({ name: "TasksDashboard" }),
 	"Monthly Score": () => ({ name: "TasksDashboard" }),

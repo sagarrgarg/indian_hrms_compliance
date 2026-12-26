@@ -6,6 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.query_builder.functions import Count
 from frappe.query_builder.terms import SubQuery
+from frappe.utils import escape_html, strip_html
 
 
 class AppraisalCycle(Document):
@@ -176,9 +177,10 @@ def create_appraisals_for_cycle(appraisal_cycle: AppraisalCycle, publish_progres
 	Creates appraisals for employees in the appraisee list of appraisal cycle,
 	if not already created
 	"""
-	count = 0
+	count, failed = 0, []
 
 	for employee in appraisal_cycle.appraisees:
+		frappe.db.savepoint("one_appraisal")
 		try:
 			appraisal = frappe.get_doc(
 				{
@@ -203,7 +205,30 @@ def create_appraisals_for_cycle(appraisal_cycle: AppraisalCycle, publish_progres
 				)
 		except frappe.DuplicateEntryError:
 			# already exists
-			pass
+			frappe.db.rollback(save_point="one_appraisal")
+			frappe.clear_last_message()
+		except Exception as e:
+			# somebody who left since the list was filled: the others get theirs
+			frappe.db.rollback(save_point="one_appraisal")
+			if frappe.message_log:
+				frappe.clear_last_message()
+			failed.append(f"{employee.employee_name or employee.employee}: {strip_html(str(e))}")
+			frappe.log_error(
+				title=f"No appraisal for {employee.employee}",
+				reference_doctype="Appraisal Cycle",
+				reference_name=appraisal_cycle.name,
+			)
+
+	if failed:
+		appraisal_cycle.add_comment(
+			"Info", _("No appraisal was made for: {0}").format(escape_html("; ".join(failed)))
+		)
+		frappe.msgprint(
+			_("No appraisal was made for: {0}").format("<br>" + "<br>".join(map(escape_html, failed))),
+			title=_("Not Everybody"),
+			indicator="orange",
+			realtime=not publish_progress,
+		)
 
 
 def validate_active_appraisal_cycle(appraisal_cycle: str) -> None:

@@ -21,6 +21,7 @@ def calculate_annual_eligible_hra_exemption(doc):
 		)
 
 	annual_exemption = monthly_exemption = hra_amount = basic_amount = 0
+	months = 0
 
 	if hra_component and basic_component:
 		assignments = get_salary_assignments(doc.employee, doc.payroll_period)
@@ -52,6 +53,7 @@ def calculate_annual_eligible_hra_exemption(doc):
 				)
 				basic_amount += get_component_pay(frequency, basic_salary_amt, assignment.from_date, to_date)
 				hra_amount += get_component_pay(frequency, hra_salary_amt, assignment.from_date, to_date)
+				months += month_diff(to_date, assignment.from_date)
 
 		if hra_amount:
 			if doc.monthly_house_rent:
@@ -61,9 +63,10 @@ def calculate_annual_eligible_hra_exemption(doc):
 					hra_amount,
 					doc.monthly_house_rent,
 					doc.rented_in_metro_city,
+					months,
 				)
 				if annual_exemption > 0:
-					monthly_exemption = annual_exemption / 12
+					monthly_exemption = annual_exemption / min(months, 12)
 				else:
 					annual_exemption = 0
 
@@ -124,15 +127,17 @@ def get_component_amt_from_salary_slip(employee, salary_structure, basic_compone
 
 
 def calculate_hra_exemption(
-	salary_structure, annual_basic, annual_hra, monthly_house_rent, rented_in_metro_city
+	salary_structure, annual_basic, annual_hra, monthly_house_rent, rented_in_metro_city, months=12
 ):
+	"""``months``: how many the basic pay and the HRA are for. Somebody who joins in October has
+	six of them, and the rent of six counts against them."""
 	# TODO make this configurable
 	exemptions = []
 	# case 1: The actual amount allotted by the employer as the HRA.
 	exemptions.append(annual_hra)
 
 	# case 2: Actual rent paid less 10% of the basic salary.
-	actual_annual_rent = monthly_house_rent * 12
+	actual_annual_rent = monthly_house_rent * min(months, 12)
 	exemptions.append(flt(actual_annual_rent) - flt(annual_basic * 0.1))
 
 	# case 3: 50% of the basic salary, if the employee is staying in a metro city (40% for a non-metro city).

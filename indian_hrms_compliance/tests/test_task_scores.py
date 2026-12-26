@@ -10,7 +10,7 @@ from datetime import date, timedelta
 from unittest.mock import patch
 
 import frappe
-from frappe.utils import add_days, get_datetime, getdate
+from frappe.utils import add_days, get_datetime, get_fullname, getdate
 
 from indian_hrms_compliance import api
 from indian_hrms_compliance.api import governance
@@ -373,13 +373,16 @@ class TestTaskScores(HiringFixtures):
 		task = self.task(requires_approval=1)
 		goal = self.goal(task, MONDAY, 100, "Archived", approved_by=MANAGER)
 		row = next(r for r in governance._control_register_rows(self.company) if r["task"] == task.name)
-		self.assertEqual(row["last_approved_by"], MANAGER)
+		# by name: a login is shown nowhere but in the User ID field
+		self.assertEqual(row["last_approved_by"], get_fullname(MANAGER))
 
 		with patch.object(governance.zipfile, "ZipFile", wraps=zipfile.ZipFile) as made:
 			governance.export_evidence(*JUNE, company=self.company)
 		with zipfile.ZipFile(io.BytesIO(made.call_args_list[0].args[0].getvalue())) as archive:
 			manifest = next(n for n in archive.namelist() if n.endswith(".csv"))
-			self.assertIn(goal.name, archive.read(manifest).decode())
+			written = archive.read(manifest).decode()
+			self.assertIn(goal.name, written)
+			self.assertNotIn(MANAGER, written)
 
 	def test_a_shared_out_task_ends_when_its_parts_are_done(self):
 		task = self.task()

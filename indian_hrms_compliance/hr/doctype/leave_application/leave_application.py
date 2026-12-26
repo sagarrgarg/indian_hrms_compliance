@@ -25,7 +25,6 @@ from erpnext.buying.doctype.supplier_scorecard.supplier_scorecard import dateran
 from indian_hrms_compliance.utils.holiday_list import get_holiday_list_for_employee
 
 import indian_hrms_compliance
-from indian_hrms_compliance.api import get_current_employee_info
 from indian_hrms_compliance.compat import agg
 from indian_hrms_compliance.hr.doctype.attendance_request.attendance_request import (
 	get_wfh_request,
@@ -348,6 +347,8 @@ class LeaveApplication(Document, PWANotificationsMixin):
 		if attendance_name:
 			# update existing attendance, change absent to on leave or half day
 			doc = frappe.get_doc("Attendance", attendance_name)
+			if status == "Half Day" and self._joins_other_half(doc):
+				return
 			half_day_status = None if status == "On Leave" else "Present"
 			modify_half_day_status = 1 if doc.status == "Absent" and status == "Half Day" else 0
 			if status == "Half Day" and get_wfh_request(self.employee, date):
@@ -383,37 +384,119 @@ class LeaveApplication(Document, PWANotificationsMixin):
 			doc.submit()
 
 	def cancel_attendance(self):
-		if self.docstatus == 2:
-			Attendance = frappe.qb.DocType("Attendance")
-			attendance = (
-				frappe.qb.from_(Attendance)
-				.select(Attendance.name)
-				.where(
-					(Attendance.employee == self.employee)
-					& (Attendance.attendance_date.between(self.from_date, self.to_date))
-					& (Attendance.docstatus < 2)
-					& (Attendance.status.isin(["On Leave", "Half Day"]))
+		"""Give the days of this leave back. Attendance of another leave, or from punches, stays;
+		a punch made on one of the days counts again at the next run of auto attendance."""
+		if self.docstatus != 2:
+			return
+
+		for row in frappe.get_all(
+			"Attendance",
+			filters={"employee": self.employee, "leave_application": self.name, "docstatus": ("<", 2)},
+			fields=["name", "attendance_date"],
+		):
+			wfh = self._wfh_on_shared_day(row.name)
+			if wfh:
+				# the day also had WFH: drop only the leave half
+				status, half = wfh_only_status(wfh, row.attendance_date)
+				frappe.db.set_value(
+					"Attendance",
+					row.name,
+					{
+						"status": status,
+						"half_day_status": half,
+						"modify_half_day_status": 0,
+						"leave_type": None,
+						"leave_application": None,
+						"attendance_request": wfh.name,
+					},
 				)
-			).run(as_dict=1)
-			for name in attendance:
-				wfh = self._wfh_on_shared_day(name.name)
-				if wfh:
-					# the day also had WFH: drop only the leave half
-					status, half = wfh_only_status(wfh, frappe.db.get_value("Attendance", name.name, "attendance_date"))
-					frappe.db.set_value(
-						"Attendance",
-						name.name,
-						{
-							"status": status,
-							"half_day_status": half,
-							"modify_half_day_status": 0,
-							"leave_type": None,
-							"leave_application": None,
-							"attendance_request": wfh.name,
-						},
-					)
-					continue
-				frappe.db.set_value("Attendance", name, "docstatus", 2)
+				continue
+			frappe.db.set_value("Attendance", row.name, "docstatus", 2)
+			frappe.db.set_value(
+				"Employee Checkin", {"attendance": row.name}, "attendance", None, update_modified=False
+			)
+			other = self._other_leave_on(row.attendance_date)
+			if other:
+				other.create_or_update_attendance(None, str(row.attendance_date))
+
+		if self.half_day_date:
+			# two unpaid halves were one full day, kept under the leave that came last
+			other = self._other_leave_on(self.half_day_date)
+			full_day = other and frappe.db.get_value(
+				"Attendance",
+				{
+					"employee": self.employee,
+					"attendance_date": self.half_day_date,
+					"docstatus": 1,
+					"status": "On Leave",
+					"leave_application": other.name,
+				},
+			)
+			if full_day:
+				frappe.db.set_value(
+					"Attendance", full_day, {"status": "Half Day", "half_day_status": "Present"}
+				)
+			# the day belongs to the half-day leave of the other half: this half is open again
+			frappe.db.set_value(
+				"Attendance",
+				{
+					"employee": self.employee,
+					"attendance_date": self.half_day_date,
+					"docstatus": 1,
+					"status": "Half Day",
+					"leave_application": ("is", "set"),
+					"attendance_request": ("is", "not set"),
+					"in_time": ("is", "not set"),
+				},
+				"modify_half_day_status",
+				1,
+			)
+
+	def _other_leave_on(self, date):
+		"""The approved leave of the other half of the day, if any."""
+		name = frappe.db.get_value(
+			"Leave Application",
+			{
+				"employee": self.employee,
+				"name": ("!=", self.name),
+				"docstatus": 1,
+				"status": "Approved",
+				"half_day": 1,
+				"half_day_date": date,
+			},
+		)
+		return frappe.get_doc("Leave Application", name) if name else None
+
+	def _joins_other_half(self, doc) -> bool:
+		"""Whether the day already is a half day of another leave, and is now settled for both.
+
+		Payroll reads one leave type a day, so an unpaid half must not disappear behind a paid
+		one: it stays on the attendance, and two unpaid halves make a full day."""
+		if doc.status != "Half Day" or not doc.leave_application or doc.leave_application == self.name:
+			return False
+		unpaid = set(
+			frappe.get_all(
+				"Leave Type",
+				filters={"name": ("in", [doc.leave_type, self.leave_type])},
+				or_filters={"is_lwp": 1, "is_ppl": 1},
+				pluck="name",
+			)
+		)
+		if doc.leave_type not in unpaid:
+			return False
+		if self.leave_type in unpaid:
+			doc.db_set(
+				{
+					"status": "On Leave",
+					"leave_type": self.leave_type,
+					"leave_application": self.name,
+					"half_day_status": None,
+					"modify_half_day_status": 0,
+				}
+			)
+		else:
+			doc.db_set({"half_day_status": "Present", "modify_half_day_status": 0})
+		return True
 
 	def _wfh_on_shared_day(self, attendance_name):
 		"""The WFH request also covering a half-day-leave attendance, if any."""
@@ -1137,7 +1220,9 @@ def get_number_of_leave_days(
 	number_of_days = 0
 	if cint(half_day) == 1:
 		if getdate(from_date) == getdate(to_date):
-			number_of_days = 0.5
+			# a longer leave cut to one day has its half day on that day or on another
+			on_this_day = not half_day_date or getdate(half_day_date) == getdate(from_date)
+			number_of_days = 0.5 if on_this_day else 1
 		elif half_day_date and getdate(from_date) <= getdate(half_day_date) <= getdate(to_date):
 			number_of_days = date_diff(to_date, from_date) + 0.5
 		else:
@@ -1168,13 +1253,12 @@ def get_leave_details(
 	for d in allocation_records:
 		allocation = allocation_records.get(d, frappe._dict())
 		to_date = date if for_salary_slip else allocation.to_date
-		remaining_leaves = get_leave_balance_on(
+		remaining_leaves = leave_balance_on(
 			employee,
 			d,
 			date,
 			to_date=to_date,
 			consider_all_leaves_in_the_allocation_period=False if for_salary_slip else True,
-			leave_application=leave_application,
 		)
 
 		leaves_taken = get_leaves_for_period(employee, d, allocation.from_date, to_date) * -1
@@ -1225,7 +1309,21 @@ def get_leave_balance_on(
 	        specific leave application even without Employee read permission
 	"""
 	validate_leave_access(employee, leave_application)
+	return leave_balance_on(
+		employee, leave_type, date, to_date, consider_all_leaves_in_the_allocation_period, for_consumption
+	)
 
+
+def leave_balance_on(
+	employee,
+	leave_type,
+	date,
+	to_date=None,
+	consider_all_leaves_in_the_allocation_period=False,
+	for_consumption=False,
+):
+	"""get_leave_balance_on for a caller that has checked already whose leave it may read, once
+	for the employee and not again for every leave type."""
 	if not to_date:
 		to_date = nowdate()
 
@@ -1576,7 +1674,7 @@ def is_lwp(leave_type):
 def get_events(start: str, end: str, filters: str | None = None) -> list[dict]:
 	import json
 
-	filters = json.loads(filters)
+	filters = json.loads(filters or "[]")
 	for idx, filter in enumerate(filters):
 		# taking relevant fields from the list [doctype, fieldname, condition, value, hidden]
 		filters[idx] = filter[1:-1]
@@ -1765,12 +1863,11 @@ def get_leave_approver_and_mandatory(employee: str) -> dict:
 
 
 def validate_leave_access(employee, leave_application=None):
-	employee_user = frappe.db.get_value("Employee", employee, "user_id")
-	leave_approver = get_employee_leave_approver(employee)
-
+	user = frappe.session.user
 	if (
-		frappe.session.user not in (employee_user, leave_approver)
+		user != frappe.db.get_value("Employee", employee, "user_id")
 		and not frappe.has_permission("Employee", "read", employee)
+		and user != get_employee_leave_approver(employee)
 		and not (
 			leave_application
 			and frappe.db.get_value("Leave Application", leave_application, "employee") == employee

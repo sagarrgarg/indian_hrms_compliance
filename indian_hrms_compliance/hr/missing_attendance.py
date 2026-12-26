@@ -15,6 +15,7 @@ from frappe import _
 from frappe.utils import add_days, escape_html, formatdate, getdate, today
 
 from indian_hrms_compliance.hr.day_counts import get_employee_holidays, is_employed_on
+from indian_hrms_compliance.hr.utils import hr_of_company
 from indian_hrms_compliance.utils.settings import hr_alerts_role
 
 
@@ -32,7 +33,15 @@ def send_missing_attendance_alerts(on_date=None):
 	else:
 		return
 
-	missing = get_missing_attendance(start, end)
+	missing = get_missing_attendance(add_days(start, -1), end)
+	at_night = night_workers([e.name for e in missing], add_days(start, -1), end)
+	for employee in missing:
+		# last night's shift is still running: for these people the days are one earlier
+		back = -1 if employee.name in at_night else 0
+		employee.dates = [
+			day for day in employee.dates if add_days(start, back) <= day <= add_days(end, back)
+		]
+	missing = [employee for employee in missing if employee.dates]
 	if not missing:
 		return
 
@@ -101,9 +110,35 @@ def get_missing_attendance(start, end, company=None) -> list[frappe._dict]:
 	return result
 
 
+def night_workers(employees, start, end) -> set:
+	"""Those with a shift over midnight in the period."""
+	at_night = [
+		shift.name
+		for shift in frappe.get_all("Shift Type", fields=["name", "start_time", "end_time"])
+		if shift.end_time <= shift.start_time
+	]
+	if not at_night or not employees:
+		return set()
+	assigned = frappe.get_all(
+		"Shift Assignment",
+		filters={
+			"employee": ("in", employees),
+			"shift_type": ("in", at_night),
+			"docstatus": 1,
+			"start_date": ("<=", end),
+		},
+		or_filters=[["end_date", ">=", start], ["end_date", "is", "not set"]],
+		pluck="employee",
+	)
+	usual = frappe.get_all(
+		"Employee", filters={"name": ("in", employees), "default_shift": ("in", at_night)}, pluck="name"
+	)
+	return {*assigned, *usual}
+
+
 def get_covered_dates(employees, start, end) -> set:
-	"""(employee, date) pairs with attendance (draft or submitted), a leave
-	application that is not rejected or cancelled, or an attendance request."""
+	"""(employee, date) pairs with attendance (draft or submitted), or with a leave
+	application or attendance request that is not rejected or cancelled."""
 	covered = set()
 	for row in frappe.get_all(
 		"Attendance",
@@ -125,9 +160,11 @@ def get_covered_dates(employees, start, end) -> set:
 	) + frappe.get_all(
 		"Attendance Request",
 		filters={"employee": ("in", employees), "docstatus": ("!=", 2), "from_date": ("<=", end), "to_date": (">=", start)},
-		fields=["employee", "from_date", "to_date"],
+		fields=["employee", "from_date", "to_date", "status"],
 	)
 	for row in ranges:
+		if row.status == "Rejected":
+			continue
 		day = max(getdate(row.from_date), start)
 		while day <= min(getdate(row.to_date), end):
 			covered.add((row.employee, day))
@@ -183,31 +220,19 @@ def notify_reporting_managers(missing, start, end):
 
 
 def send_company_digests(missing, start, end, role):
-	users = get_role_users(role)
-	if not users:
-		return
 	by_company = defaultdict(list)
 	for employee in missing:
 		by_company[employee.company].append(employee)
 	for company, members in by_company.items():
+		users = hr_of_company(company, role)
+		if not users:
+			continue
 		send_mail(
 			users,
 			_("Missing attendance at {0}: {1}").format(company, period_label(start, end)),
 			_("{0} employees have days with no attendance, leave or attendance request.").format(len(members)),
 			members,
 		)
-
-
-def get_role_users(role) -> list[str]:
-	users = frappe.get_all("Has Role", filters={"role": role, "parenttype": "User"}, pluck="parent")
-	if not users:
-		return []
-	users = [user for user in users if user not in ("Administrator", "Guest")]
-	if not users:
-		return []
-	return frappe.get_all(
-		"User", filters={"name": ("in", users), "enabled": 1, "user_type": "System User"}, pluck="name"
-	)
 
 
 def period_label(start, end) -> str:

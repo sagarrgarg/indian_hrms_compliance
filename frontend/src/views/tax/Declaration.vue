@@ -72,6 +72,32 @@
 							</div>
 						</div>
 
+						<div v-if="data.house_rent" class="mb-4">
+							<div class="text-xs font-semibold text-indigo-600 uppercase tracking-wide mb-2">{{ __("House Rent (HRA)") }}</div>
+							<div class="flex items-center gap-2 mb-2">
+								<span class="flex-1 text-sm text-gray-700">{{ __("Rent paid a month") }}</span>
+								<input
+									type="number"
+									min="0"
+									class="w-32 text-right border border-gray-200 rounded-md px-2 py-1 text-sm"
+									placeholder="0"
+									v-model.number="rent"
+									:disabled="!editable"
+								/>
+							</div>
+							<label class="flex items-center gap-2 mb-2 text-sm text-gray-700">
+								<input type="checkbox" class="rounded border-gray-300" v-model="metro" :disabled="!editable" />
+								{{ __("The house is in Delhi, Mumbai, Kolkata, Chennai, Bengaluru, Hyderabad, Pune or Ahmedabad") }}
+							</label>
+							<p class="text-xs text-gray-500">
+								{{
+									data.house_rent.exempt
+										? __("Exempt in the year, as worked out from your pay: {0}", [fmt(data.house_rent.exempt)])
+										: __("What is exempt is worked out from your pay when you save.")
+								}}
+							</p>
+						</div>
+
 						<div class="flex items-center justify-between pt-2 border-t mt-2">
 							<span class="text-sm text-gray-600">{{ __("Total Declared") }}</span>
 							<span class="text-lg font-bold text-gray-900">{{ fmt(totalDeclared) }}</span>
@@ -109,6 +135,8 @@ myTaxDeclaration.fetch()
 const data = computed(() => myTaxDeclaration.data || {})
 const editable = computed(() => data.value.editable !== false)
 const amounts = reactive({})
+const rent = ref(0)
+const metro = ref(false)
 const annualIncome = ref(0)
 const deductions = ref(0)
 const result = ref(null)
@@ -117,9 +145,14 @@ watch(
 	() => myTaxDeclaration.data,
 	(d) => {
 		if (!d) return
+		const offered = (d.sub_categories || []).map((s) => s.name)
 		;(d.rows || []).forEach((r) => {
+			// a line that is no longer offered would be saved again unseen
+			if (d.editable && !offered.includes(r.exemption_sub_category)) return
 			amounts[r.exemption_sub_category] = r.amount
 		})
+		rent.value = d.house_rent?.monthly_house_rent || 0
+		metro.value = Boolean(d.house_rent?.rented_in_metro_city)
 		if (!annualIncome.value) annualIncome.value = d.projected_annual_income || 0
 	},
 	{ immediate: true }
@@ -151,7 +184,11 @@ const fmt = (v) =>
 function runCompare() {
 	if (!deductions.value) deductions.value = totalDeclared.value
 	compareRegimes.submit(
-		{ annual_income: annualIncome.value || 0, total_deductions: deductions.value || 0 },
+		{
+			annual_income: annualIncome.value || 0,
+			total_deductions: deductions.value || 0,
+			hra_exemption: data.value.house_rent?.exempt || 0,
+		},
 		{
 			onSuccess: (r) => (result.value = r),
 			onError: (e) => toast({ title: __("Error"), text: __(e?.messages?.[0] || e.message), icon: "alert-circle", iconClasses: "text-red-500", position: "bottom-center" }),
@@ -164,7 +201,12 @@ function save(submit) {
 		.filter(([, amt]) => Number(amt) > 0)
 		.map(([exemption_sub_category, amount]) => ({ exemption_sub_category, amount: Number(amount) }))
 	saveTaxDeclaration.submit(
-		{ declarations: rows, submit },
+		{
+			declarations: rows,
+			submit,
+			monthly_house_rent: Number(rent.value) || 0,
+			rented_in_metro_city: metro.value ? 1 : 0,
+		},
 		{
 			onSuccess: () => {
 				toast({ title: __("Saved"), text: submit ? __("Declaration submitted") : __("Draft saved"), icon: "check-circle", iconClasses: "text-green-500", position: "bottom-center" })

@@ -18,7 +18,7 @@ import zipfile
 
 import frappe
 from frappe import _
-from frappe.utils import getdate, today
+from frappe.utils import getdate
 
 from indian_hrms_compliance.hr.kpi import DONE_FILTERS
 
@@ -75,6 +75,7 @@ def get_governance_profile(company: str | None = None) -> dict:
 	frappe.only_for(COCKPIT_ROLES)
 	from indian_hrms_compliance.api.cockpit import _scope_company
 
+	_assert_company_in_scope(company)
 	company = company or _scope_company()
 	if not company:
 		return {"company": None, "profile": "Startup", "suggested": "Startup"}
@@ -88,6 +89,11 @@ def get_governance_profile(company: str | None = None) -> dict:
 # --------------------------------------------------------------------------- #
 # Control Register — the auto-RCM (a view over what execution already captured)
 # --------------------------------------------------------------------------- #
+def _name_of(user) -> str | None:
+	"""The name of a person, not their login."""
+	return frappe.utils.get_fullname(user) if user else None
+
+
 def _control_register_rows(company: str | None) -> list[dict]:
 	filters = {"status": "Active", "risk_tier": ("in", ["Critical", "Standard"])}
 	if company:
@@ -135,12 +141,12 @@ def _control_register_rows(company: str | None) -> list[dict]:
 				"company": t.company,
 				"risk_tier": t.risk_tier,
 				"statutory": 1 if t.is_statutory else 0,
-				"dri": t.task_owner,
+				"dri": _name_of(t.task_owner),
 				"cadence": t.frequency,
 				"control": _("evidence + approval") if t.requires_approval else _("evidence"),
 				"sod_pair": sod,
 				"last_evidence_on": str(last.submitted_at) if last and last.submitted_at else None,
-				"last_approved_by": last.approved_by if last else None,
+				"last_approved_by": _name_of(last.approved_by) if last else None,
 			}
 		)
 	return rows
@@ -250,8 +256,8 @@ def export_evidence(from_date: str, to_date: str, company: str | None = None) ->
 					_csv_safe(g.period_label),
 					g.due_date,
 					g.submitted_at,
-					_csv_safe(g.submitted_by),
-					_csv_safe(g.approved_by),
+					_csv_safe(_name_of(g.submitted_by)),
+					_csv_safe(_name_of(g.approved_by)),
 					g.approved_at,
 					g.numeric_value,
 					_csv_safe((g.task_notes or "").replace("\n", " ")),
@@ -290,16 +296,16 @@ def export_evidence(from_date: str, to_date: str, company: str | None = None) ->
 def _file_content(file_url: str, goal_name: str):
 	"""The bytes of the File attached to THIS Goal, or None.
 
-	Verifies the File is actually attached to `goal_name` before reading — a
-	`task_attachment` value pointing at an unrelated (possibly another company's
-	private) file is ignored rather than read and exported."""
+	Only one attached to `goal_name` is read — a `task_attachment` value pointing at an
+	unrelated (possibly another company's private) file is ignored rather than exported.
+	The same content attached to several tasks has one address and a File for each."""
+	name = frappe.db.get_value(
+		"File", {"file_url": file_url, "attached_to_doctype": "Goal", "attached_to_name": goal_name}
+	)
+	if not name:
+		return None
 	try:
-		f = frappe.db.get_value(
-			"File", {"file_url": file_url}, ["name", "attached_to_doctype", "attached_to_name"], as_dict=True
-		)
-		if not f or f.attached_to_doctype != "Goal" or f.attached_to_name != goal_name:
-			return None
-		return frappe.get_doc("File", f.name).get_content()
+		return frappe.get_doc("File", name).get_content()
 	except Exception:
 		return None
 

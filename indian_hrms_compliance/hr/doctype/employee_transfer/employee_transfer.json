@@ -408,6 +408,17 @@
    "unique": 0
   }, 
   {
+   "description": "What cancelling this transfer puts back.",
+   "fieldname": "undo_details",
+   "fieldtype": "Long Text",
+   "hidden": 1,
+   "label": "Before the Transfer",
+   "no_copy": 1,
+   "print_hide": 1,
+   "read_only": 1,
+   "report_hide": 1
+  },
+  {
    "allow_bulk_edit": 0, 
    "allow_in_quick_entry": 0, 
    "allow_on_submit": 0, 
@@ -450,7 +461,7 @@
  "issingle": 0, 
  "istable": 0, 
  "max_attachments": 0, 
- "modified": "2018-08-21 16:15:36.876312", 
+ "modified": "2026-12-27 10:00:00.000000", 
  "modified_by": "Administrator", 
  "module": "HR", 
  "name": "Employee Transfer", 

@@ -31,11 +31,10 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import (
 	add_days,
+	add_years,
 	cint,
 	cstr,
-	date_diff,
 	flt,
-	get_datetime,
 	getdate,
 	now_datetime,
 )
@@ -168,6 +167,8 @@ class EmployeeOnboardingApplication(Document):
 		offer_flow.keep_offer_values(self)
 		self._suggest_leave_policy()
 		self._normalise()
+		if self.is_new():
+			self._check_duplicates()
 		self._check_again_what_changed()
 		self._note_who_gave_the_account()
 		self._validate_statutory_ids()
@@ -426,7 +427,6 @@ class EmployeeOnboardingApplication(Document):
 			)
 
 		self.submitted_on = self.submitted_on or now_datetime()
-		self._check_duplicates()
 
 	def _normalise(self):
 		if self.pan_number:
@@ -571,19 +571,18 @@ class EmployeeOnboardingApplication(Document):
 		today = getdate()
 		if dob > today:
 			frappe.throw(_("Date of Birth cannot be in the future."))
-		age_years = date_diff(today, dob) // 365
 		min_age = cint(frappe.db.get_single_value("HR Settings", "onboarding_min_employment_age")) or MIN_EMPLOYMENT_AGE_DEFAULT
-		if age_years < min_age:
+		if getdate(add_years(dob, min_age)) > today:
 			frappe.throw(
 				_("Candidate appears to be under {0} years old — onboarding is blocked (Child Labour Act).").format(min_age)
 			)
-		if age_years < 18:
+		if getdate(add_years(dob, 18)) > today:
 			frappe.msgprint(
 				_("Candidate is under 18 — verify the engagement complies with the Adolescent Labour rules before converting."),
 				indicator="orange",
 				title=_("Minor Candidate"),
 			)
-		if age_years > MAX_EMPLOYMENT_AGE:
+		if getdate(add_years(dob, MAX_EMPLOYMENT_AGE + 1)) <= today:
 			frappe.throw(_("Date of Birth implies an age over {0} years — please re-check.").format(MAX_EMPLOYMENT_AGE))
 
 	def _validate_required_documents(self):
@@ -682,6 +681,9 @@ class EmployeeOnboardingApplication(Document):
 			frappe.throw(_("This application is already Converted; its status cannot change."), title=_("Not Allowed"))
 
 	def _check_duplicates(self):
+		"""After the source of the form is checked and its numbers are cleaned. A candidate is
+		not told whose number it is, nor is anybody trying numbers on the public form."""
+		mine = self._is_candidates_own()
 		# PAN must be unique to a person, so an Active Employee already holding
 		# this PAN is almost always a duplicate intake — stop the bleed at the door.
 		# EXCEPTION: if this application is linked to the same Employee that
@@ -694,7 +696,11 @@ class EmployeeOnboardingApplication(Document):
 			)
 			if existing_emp and existing_emp != self.linked_employee:
 				frappe.throw(
-					_("PAN {0} is already used by Employee {1}. For a re-hire, close the old record first (Exit Request).").format(
+					_("Please check the PAN {0}. If it is right, ask HR about your form.").format(
+						self.pan_number
+					)
+					if mine
+					else _("PAN {0} is already used by Employee {1}. For a re-hire, close the old record first (Exit Request).").format(
 						self.pan_number, existing_emp
 					)
 				)
@@ -707,7 +713,9 @@ class EmployeeOnboardingApplication(Document):
 			)
 			if existing_emp and existing_emp != self.linked_employee:
 				frappe.throw(
-					_("Aadhaar {0} is already used by Employee {1}.").format(
+					_("Please check the Aadhaar number. If it is right, ask HR about your form.")
+					if mine
+					else _("Aadhaar {0} is already used by Employee {1}.").format(
 						"XXXX-XXXX-" + self.aadhaar_number[-4:], existing_emp
 					)
 				)
@@ -1527,7 +1535,8 @@ def create_employee(name: str) -> dict:
 	from indian_hrms_compliance.hr.joiner_gate import approved_path
 
 	frappe.only_for(HR_ROLES)
-	doc = frappe.get_doc("Employee Onboarding Application", name)
+	# pressed twice, or by two people at once: the second waits and finds it Converted
+	doc = frappe.get_doc("Employee Onboarding Application", name, for_update=True)
 	doc.check_permission("write")
 	if doc.status == "Converted":
 		frappe.throw(_("This application is already Converted to Employee {0}.").format(doc.linked_employee))

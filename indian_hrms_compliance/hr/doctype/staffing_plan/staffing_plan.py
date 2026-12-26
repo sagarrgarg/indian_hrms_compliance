@@ -208,7 +208,26 @@ class StaffingPlan(Document):
 		return self
 
 
+def _may_plan(company) -> bool:
+	from indian_hrms_compliance.api.governance import _assert_company_in_scope
+
+	_assert_company_in_scope(company)
+	return frappe.has_permission("Staffing Plan", "read")
+
+
 @frappe.whitelist()
+def counts_for_plan(designation, company, department=None):
+	"""For a row of the Staffing Plan form."""
+	return get_designation_counts(designation, company, department=department) if _may_plan(company) else None
+
+
+@frappe.whitelist()
+def plan_for_opening(company, designation):
+	"""For the Job Opening form: the plan in force and its vacancies, not what they cost."""
+	rows = get_active_staffing_plan_details(company, designation) if _may_plan(company) else None
+	return [{"name": row.name, "vacancies": row.vacancies} for row in rows or []] or None
+
+
 def get_designation_counts(designation, company, job_opening=None, department=None):
 	"""Working and open for a designation; within one department when the plan is for one."""
 	if not designation:
@@ -231,7 +250,6 @@ def get_designation_counts(designation, company, job_opening=None, department=No
 	return {"employee_count": employee_count, "job_openings": job_openings}
 
 
-@frappe.whitelist()
 def get_active_staffing_plan_details(company, designation, from_date=None, to_date=None):
 	if from_date is None:
 		from_date = getdate(nowdate())

@@ -125,6 +125,7 @@ function onFormReloaded() {
 }
 
 function validateForm() {
-	attendanceRequest.value.employee = employee.data.name
+	// a saved one stays with whoever it is for: the approver saves it too
+	if (!props.id) attendanceRequest.value.employee = employee.data.name
 }
 </script>

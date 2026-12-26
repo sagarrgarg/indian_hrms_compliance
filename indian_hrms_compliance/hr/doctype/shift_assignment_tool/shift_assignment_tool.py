@@ -282,14 +282,18 @@ class ShiftAssignmentTool(Document):
 		success, failure = [], []
 		count = 0
 
+		savepoint = "before_shift_request"
 		for d in shift_requests:
 			try:
+				frappe.db.savepoint(savepoint)
 				shift_request = frappe.get_doc("Shift Request", d["shift_request"])
 				shift_request.status = status
 				shift_request.save()
 				shift_request.submit()
 
 			except Exception:
+				# not half approved: submitted, but without its Shift Assignment
+				frappe.db.rollback(save_point=savepoint)
 				frappe.log_error(
 					f"Bulk Processing - Processing failed for Shift Request {d['shift_request']}.",
 					reference_doctype="Shift Request",

@@ -39,7 +39,7 @@ frappe.ui.form.on("DPDP Compliance Profile", {
 									</span>
 								</div>
 								<table style="border-collapse:collapse;font-size:13px;margin-bottom:16px">
-									${status_row(__("DPO Designated"), m.dpo_user || "—", m.dpo_designated)}
+									${status_row(__("DPO Designated"), frappe.utils.escape_html(m.dpo_user || "—"), m.dpo_designated)}
 									${status_row(__("DPIA Current (≤12 months)"),
 										m.dpia_months_since != null ? `${m.dpia_months_since} mo ago` : "never",
 										m.dpia_current)}

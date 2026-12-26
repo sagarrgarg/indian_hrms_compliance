@@ -42,7 +42,8 @@ class TrainingEvent(Document):
 
 		elif self.event_status == "Scheduled":
 			for employee in self.employees:
-				employee.status = "Open"
+				if employee.status != "Feedback Submitted":
+					employee.status = "Open"
 
 		self.db_update_all()
 

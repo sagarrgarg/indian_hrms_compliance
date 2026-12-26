@@ -8,6 +8,7 @@
 				<Button
 					icon="chevron-left"
 					variant="ghost"
+					:disabled="calendarEvents.loading"
 					@click="firstOfMonth = firstOfMonth.subtract(1, 'M')"
 				/>
 				<span class="text-lg text-gray-800 font-bold">
@@ -16,6 +17,7 @@
 				<Button
 					icon="chevron-right"
 					variant="ghost"
+					:disabled="calendarEvents.loading"
 					@click="firstOfMonth = firstOfMonth.add(1, 'M')"
 				/>
 			</div>
@@ -82,7 +84,10 @@ const summaryStatuses = ["Present", "Half Day", "Absent", "On Leave"]
 const summary = computed(() => {
 	const summary = {}
 
-	for (const status of Object.values(calendarEvents.data)) {
+	// what the phone kept may be of the month looked at last
+	const month = firstOfMonth.value.format("YYYY-MM")
+	const days = Object.entries(calendarEvents.data).filter(([date]) => date.startsWith(month))
+	for (const [, status] of days) {
 		let updatedStatus = status === "Work From Home" ? "Present" : status
 		if (updatedStatus in summary) {
 			summary[updatedStatus] += 1
@@ -94,12 +99,7 @@ const summary = computed(() => {
 	return summary
 })
 
-watch(
-	() => firstOfMonth.value,
-	() => {
-		calendarEvents.fetch()
-	}
-)
+watch(() => firstOfMonth.value, loadMonth)
 
 const getEventOnDate = (date) => {
 	return calendarEvents.data[firstOfMonth.value.date(date).format("YYYY-MM-DD")]
@@ -120,13 +120,15 @@ const DAYS = [
 //resources
 const calendarEvents = createResource({
 	url: "indian_hrms_compliance.api.get_attendance_calendar_events",
-	auto: true,
 	cache: "indian_hrms_compliance:attendance_calendar_events",
-	makeParams() {
-		return {
-			from_date: firstOfMonth.value.format("YYYY-MM-DD"),
-			to_date: firstOfMonth.value.endOf("M").format("YYYY-MM-DD"),
-		}
-	},
 })
+
+// the resource is one for all openings of the page: the month is told to it each time
+function loadMonth() {
+	calendarEvents.fetch({
+		from_date: firstOfMonth.value.format("YYYY-MM-DD"),
+		to_date: firstOfMonth.value.endOf("M").format("YYYY-MM-DD"),
+	})
+}
+loadMonth()
 </script>

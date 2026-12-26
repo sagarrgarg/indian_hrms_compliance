@@ -96,6 +96,7 @@ const payrollPeriods = createListResource({
 	onSuccess: (data) => {
 		selectedPeriod.value = data[0]
 	},
+	onError: () => documents.reload(), // the slips do not depend on it
 })
 
 const documents = createListResource({
@@ -130,23 +131,18 @@ watch(
 	() => selectedPeriod.value,
 	(value) => {
 		let period = periodsByName.value[value?.value]
-		documents.filters.start_date = [
-			"between",
-			[period?.start_date, period?.end_date],
-		]
+		if (period) {
+			documents.filters.start_date = ["between", [period.start_date, period.end_date]]
+		} else {
+			delete documents.filters.start_date // no period, or none chosen: all of them
+		}
 		documents.reload()
 	}
 )
 
-onMounted(() => {
-	socket.on("indian_hrms_compliance:update_salary_slips", (data) => {
-		if (data.employee === employee.data.name) {
-			documents.reload()
-		}
-	})
-})
-
-onBeforeUnmount(() => {
-	socket.off("indian_hrms_compliance:update_salary_slips")
-})
+function onNewSlip(data) {
+	if (data.employee === employee.data.name) documents.reload()
+}
+onMounted(() => socket.on("indian_hrms_compliance:update_salary_slips", onNewSlip))
+onBeforeUnmount(() => socket.off("indian_hrms_compliance:update_salary_slips", onNewSlip))
 </script>

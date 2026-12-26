@@ -58,10 +58,29 @@ def _quarter_tds(company, period_start, period_end):
 @frappe.whitelist()
 def generate_tds_challan(company, fiscal_year, quarter):
 	frappe.only_for(("HR Manager", "HR User", "System Manager"))
+	from indian_hrms_compliance.api.governance import _assert_company_in_scope
 	from indian_hrms_compliance.payroll.doctype.tds_return_form_24q.tds_return_form_24q import get_quarter_dates
+
+	_assert_company_in_scope(company)
 
 	period_start, period_end = get_quarter_dates(fiscal_year, quarter)
 	tds = _quarter_tds(company, period_start, period_end)
+	# what is still to be paid: tax is deposited every month, so a quarter has several challans
+	deposited = frappe.get_all(
+		"TDS Challan",
+		filters={
+			"company": company,
+			"fiscal_year": fiscal_year,
+			"quarter": quarter,
+			"status": "Deposited",
+		},
+		pluck="tds_amount",
+	)
+	tds = flt(tds - sum(flt(amount) for amount in deposited), 2)
+	if deposited and tds <= 0:
+		frappe.throw(
+			_("The tax deducted in {0} of {1} is already deposited in full.").format(quarter, fiscal_year)
+		)
 
 	existing = frappe.db.exists(
 		"TDS Challan", {"company": company, "fiscal_year": fiscal_year, "quarter": quarter, "status": "Draft"}

@@ -163,7 +163,7 @@ def _state_statutory(doc, gross_pay, gross_wages, periods):
 		return {}, {}
 
 	from indian_hrms_compliance.overrides._state_resolver import resolve_employee_state
-	from indian_hrms_compliance.overrides.pt_return_generator import _compute_expected_pt
+	from indian_hrms_compliance.overrides.pt_return_generator import yearly_pt
 	from indian_hrms_compliance.overrides.state_statutory import _is_lwf_month, lwf_amounts
 
 	state_code = resolve_employee_state(doc.employee)
@@ -172,9 +172,11 @@ def _state_statutory(doc, gross_pay, gross_wages, periods):
 	state = frappe.get_cached_doc("Indian State", state_code)
 	gender = frappe.db.get_value("Employee", doc.employee, "gender")
 	deductions, employer = {}, {}
+	# the state's rules go by the month, whatever the pay cycle
+	gross_pay, gross_wages = gross_pay * periods / 12, gross_wages * periods / 12
 
 	if mapping.get("pt_component") and state.pt_applicable:
-		yearly = sum(flt(_compute_expected_pt(state, gross_pay, gender, month)) for month in range(1, 13))
+		yearly = yearly_pt(state, gross_pay, gender)
 		deductions[mapping.pt_component] = (
 			yearly / periods,
 			yearly or None,

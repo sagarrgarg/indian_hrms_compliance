@@ -90,7 +90,8 @@ class Gratuity(AccountsController):
 
 	def on_cancel(self):
 		self.ignore_linked_doctypes = ["GL Entry", "Payment Ledger Entry", "Advance Payment Ledger Entry"]
-		self.create_gl_entries(cancel=True)
+		if not self.pay_via_salary_slip:  # that one is booked by the slip
+			self.create_gl_entries(cancel=True)
 		self.set_status(update=True)
 
 	def create_gl_entries(self, cancel=False):

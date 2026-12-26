@@ -7,11 +7,11 @@ from collections import defaultdict
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import add_days, add_months, flt, getdate, today
+from frappe.utils import add_days, add_months, create_batch, flt, formatdate, getdate, today
 
 from indian_hrms_compliance.hr import approvers, work
 from indian_hrms_compliance.hr.day_counts import get_employee_holidays
-from indian_hrms_compliance.hr.kpi import LOWER_IS_BETTER, employee_companies
+from indian_hrms_compliance.hr.kpi import LOWER_IS_BETTER, MISSED_SQL, employee_companies
 
 # who does a job (done_by): whoever holds its KRA, or everybody a rule matches
 KRA_HOLDERS = "KRA Holders"
@@ -401,24 +401,27 @@ def get_my_employees():
 	)
 
 
-def resolve_assigned_employees(task, day=None):
+def resolve_assigned_employees(task, day=None, known: dict | None = None):
 	"""Who does the task: the holders of its KRA on the day, or the active employees matching
 	any one of its rules.
 
 	Task.company is required — final result is always intersected with that
-	Company's Active Employees. Tasks never cross Company boundaries."""
+	Company's Active Employees. Tasks never cross Company boundaries.
+
+	``known``: a dict to keep the answers in, for a caller with many tasks and one day."""
+	known = {} if known is None else known
 	if task.get("done_by") == KRA_HOLDERS:
-		return work.doers(task.kra, day)
+		if ("doers", task.kra) not in known:
+			known["doers", task.kra] = work.doers(task.kra, day)
+		return list(known["doers", task.kra])
 	if not task.company:
 		return []
 
-	company_active = set(
-		frappe.get_all(
-			"Employee",
-			filters={"company": task.company, "status": "Active"},
-			pluck="name",
+	if ("active", task.company) not in known:
+		known["active", task.company] = set(
+			frappe.get_all("Employee", filters={"company": task.company, "status": "Active"}, pluck="name")
 		)
-	)
+	company_active = known["active", task.company]
 	if not company_active:
 		return []
 
@@ -508,7 +511,7 @@ def compute_period_for_today(frequency, today_d=None):
 		start = add_days(today_d, -today_d.weekday())  # Monday of this week
 		end = add_days(start, 6)
 		return {
-			"label": f"Week {start.isocalendar()[1]} {start.year}",
+			"label": "Week {1} {0}".format(*start.isocalendar()),  # 31 Dec 2029 is in week 1 of 2030
 			"start": start, "end": end, "due_date": end,
 		}
 
@@ -638,20 +641,31 @@ def instantiate_due_tasks(target_date=None, kras=None):
 
 	removed = take_back_untouched(base_date, kras)
 	if not kras:
-		removed += remove_tasks_of_days_off()
+		removed += remove_tasks_of_days_off(since=add_days(base_date, -SWEPT_DAYS))
 	if removed:
 		frappe.db.commit()
 
 	created_total = 0
+	given, doing = defaultdict(list), {}
 	for offset in range(lookahead + 1):
-		created_total += _instantiate_for_date(add_days(base_date, offset), kras)
+		created_total += _instantiate_for_date(add_days(base_date, offset), kras, given, doing)
+	for user, tasks in given.items():
+		_tell_of_tasks(
+			user,
+			tasks,
+			lambda task: _("Task assigned: {0}, due {1}.").format(task.goal_name, formatdate(task.due_date)),
+			_("{0} new tasks for you: {1}."),
+		)
 
 	if created_total:
 		frappe.db.commit()
 	return created_total
 
 
-def _instantiate_for_date(target_d, kras=None):
+def _instantiate_for_date(target_d, kras=None, given=None, doing=None):
+	"""``given``: {login: [tasks]}, filled with what was made, to be told in one message each.
+	``doing``: {(kra, day): [employees]}, kept over the days of a run."""
+	doing = {} if doing is None else doing
 	tasks = frappe.get_all(
 		"HRMS Task",
 		filters={
@@ -686,7 +700,7 @@ def _instantiate_for_date(target_d, kras=None):
 	)
 
 	created = 0
-	days_off = {}
+	days_off, known = {}, {}
 	for task in tasks:
 		if task.effective_to and getdate(task.effective_to) < target_d:
 			continue
@@ -721,11 +735,11 @@ def _instantiate_for_date(target_d, kras=None):
 			continue
 
 		of_the_day = task.frequency == "Daily" and not task.get("use_cadence_schedule")
-		by_rule = None if task.done_by == KRA_HOLDERS else resolve_assigned_employees(task)
+		by_rule = None if task.done_by == KRA_HOLDERS else resolve_assigned_employees(task, known=known)
 
 		for period_info in period_infos:
 			made = _employees_with_instance(task.name, period_info["label"])
-			assigned = _holders_to_give(task, period_info, made) if by_rule is None else by_rule
+			assigned = _holders_to_give(task, period_info, made, doing) if by_rule is None else by_rule
 			if of_the_day:
 				_find_days_off(assigned, target_d, days_off)
 				assigned = [e for e in assigned if not days_off[e]]
@@ -737,7 +751,7 @@ def _instantiate_for_date(target_d, kras=None):
 				if of_the_day and emp_name in covers and not cover:
 					continue  # away that day, and nobody to do it instead
 				try:
-					_create_task_instance(task, emp_name, period_info, cover=cover)
+					_create_task_instance(task, emp_name, period_info, cover=cover, given=given)
 					created += 1
 				except Exception:
 					frappe.log_error(
@@ -747,14 +761,21 @@ def _instantiate_for_date(target_d, kras=None):
 	return created
 
 
-def _holders_to_give(task, period_info, made: set) -> list:
+def _holders_to_give(task, period_info, made: set, known: dict) -> list:
 	"""Whoever holds the KRA on the day the work is due. What somebody started before they
 	handed the KRA over stays with them, so whoever took it over does not get it as well."""
-	doing = work.doers(task.kra, period_info["due_date"])
+
+	def doers(day):
+		key = (task.kra, getdate(day))
+		if key not in known:
+			known[key] = work.doers(*key)
+		return known[key]
+
+	doing = doers(period_info["due_date"])
 	kept = made - set(doing)
 	if not kept:
-		return doing
-	before = work.doers(task.kra, period_info["start"])
+		return list(doing)
+	before = doers(period_info["start"])
 	new = [e for e in doing if e not in made and e not in before]
 	return [e for e in doing if e not in new[: len(kept)]]
 
@@ -859,11 +880,15 @@ def take_back_untouched(day=None, kras=None) -> int:
 	)
 
 
-def remove_tasks_of_days_off(limit: int = 2000) -> int:
+SWEPT_DAYS = 90
+
+
+def remove_tasks_of_days_off(limit: int = 2000, since=None) -> int:
 	"""Take away daily tasks nobody has touched whose day is a holiday or weekly off of
 	the person they were made for: made before the scheduler looked at the holiday list,
 	or before the day was added to it. One handed on stays if either of the two works
-	that day. Returns how many went."""
+	that day. The nightly run looks SWEPT_DAYS back: what is older was looked at before.
+	Returns how many went."""
 	rows = frappe.db.sql(
 		f"""
 		SELECT g.name, g.due_date, g.employee, g.delegated_from
@@ -871,8 +896,10 @@ def remove_tasks_of_days_off(limit: int = 2000) -> int:
 		JOIN `tabHRMS Task` t ON t.name = g.task_template
 		WHERE {UNTOUCHED}
 		  AND t.frequency = 'Daily' AND t.use_cadence_schedule = 0
+		  AND g.due_date >= %s
 		ORDER BY g.due_date DESC
 		""",
+		getdate(since or "2000-01-01"),
 		as_dict=True,
 	)
 	if not rows:
@@ -994,9 +1021,10 @@ def cover_values(employee: str, cover: str, approver_user: str | None) -> dict:
 	return values
 
 
-def _create_task_instance(task, employee, period_info, cover=None):
+def _create_task_instance(task, employee, period_info, cover=None, given=None):
 	"""Helper: create one Goal (goal_type=Task Instance) for the (task, employee, period).
-	`cover`: who holds it instead, the employee being on leave."""
+	`cover`: who holds it instead, the employee being on leave. `given`: {login: [tasks]} to
+	add it to, for a caller that tells everybody at the end."""
 	emp = frappe.db.get_value(
 		"Employee",
 		employee,
@@ -1038,7 +1066,9 @@ def _create_task_instance(task, employee, period_info, cover=None):
 	goal = frappe.get_doc(values)
 	goal.insert(ignore_permissions=True)
 
-	if to_user:
+	if to_user and given is not None:
+		given[to_user].append(goal)
+	elif to_user:
 		_safe_pwa_notification(
 			to_user=to_user,
 			message=_("Task assigned: {0} for {1}, due {2}.").format(
@@ -1049,6 +1079,18 @@ def _create_task_instance(task, employee, period_info, cover=None):
 		)
 
 	return goal
+
+
+def _tell_of_tasks(user, tasks, about_one, about_many, shown: int = 3):
+	"""One message to a person about all their tasks of a run: the text of the one task, which
+	opens it, or their number and the first few names."""
+	if len(tasks) == 1:
+		_safe_pwa_notification(user, about_one(tasks[0]), "Goal", tasks[0].name)
+		return
+	names = ", ".join(t.goal_name for t in tasks[:shown])
+	if len(tasks) > shown:
+		names = _("{0} and {1} more").format(names, len(tasks) - shown)
+	_safe_pwa_notification(user, about_many.format(len(tasks), names), "Goal", None)
 
 
 def _safe_pwa_notification(to_user, message, ref_type, ref_name):
@@ -1072,6 +1114,17 @@ def _safe_pwa_notification(to_user, message, ref_type, ref_name):
 		except Exception:
 			pass
 		frappe.log_error(title="Task Instance notification failed", message=frappe.get_traceback())
+
+
+def _logins(employees) -> dict:
+	return dict(
+		frappe.get_all(
+			"Employee",
+			filters={"name": ("in", list(employees)), "user_id": ("is", "set")},
+			fields=["name", "user_id"],
+			as_list=True,
+		)
+	)
 
 
 def send_upcoming_task_reminders():
@@ -1106,6 +1159,7 @@ def send_upcoming_task_reminders():
 		fields=["name", "employee", "goal_name", "due_date", "task_template"],
 	)
 
+	logins = _logins({g.employee for g in goals})
 	for g in goals:
 		lead = lead_by_template.get(g.task_template, 0)
 		if not lead:
@@ -1113,7 +1167,7 @@ def send_upcoming_task_reminders():
 		if add_days(getdate(g.due_date), -lead) > today_d:
 			continue  # lead window not open yet
 
-		emp_user = frappe.db.get_value("Employee", g.employee, "user_id")
+		emp_user = logins.get(g.employee)
 		if emp_user:
 			days_left = (getdate(g.due_date) - today_d).days
 			when = _("due today") if days_left <= 0 else _("due {0} (in {1} day(s))").format(
@@ -1141,14 +1195,14 @@ def send_overdue_task_reminders():
 	# NULL-safe overdue filter: rows where last_reminder_sent_on is NULL OR != today.
 	# get_all's filters dict ANDs items; equality vs NULL needs explicit OR via raw SQL.
 	overdue_names = frappe.db.sql(
-		"""
+		f"""
 		SELECT name FROM `tabGoal`
 		WHERE goal_type = 'Task Instance'
 		  AND status IN ('Pending', 'In Progress')
-		  AND due_date < %s
-		  AND (last_reminder_sent_on IS NULL OR last_reminder_sent_on != %s)
+		  AND {MISSED_SQL}
+		  AND (last_reminder_sent_on IS NULL OR last_reminder_sent_on != %(today_d)s)
 		""",
-		(today_d, today_d),
+		{"today_d": today_d},
 		as_dict=False,
 	)
 	if not overdue_names:
@@ -1156,6 +1210,7 @@ def send_overdue_task_reminders():
 	overdue = frappe.get_all(
 		"Goal",
 		filters={"name": ("in", [r[0] for r in overdue_names])},
+		order_by="due_date asc, name asc",
 		fields=[
 			"name",
 			"employee",
@@ -1175,18 +1230,13 @@ def send_overdue_task_reminders():
 	if not overdue:
 		return
 
-	# (a) Per-Employee PWA Notification + stamp reminder
+	# (a) one message a person, and the stamp
+	logins = _logins({g.employee for g in overdue})
+	late, late_for_creator = defaultdict(list), defaultdict(list)
 	for g in overdue:
-		emp_user = frappe.db.get_value("Employee", g.employee, "user_id")
+		emp_user = logins.get(g.employee)
 		if emp_user:
-			_safe_pwa_notification(
-				to_user=emp_user,
-				message=_("Overdue task: {0} — was due on {1}.").format(
-					g.goal_name, g.due_date
-				),
-				ref_type="Goal",
-				ref_name=g.name,
-			)
+			late[emp_user].append(g)
 
 		# Ad-hoc tasks (no template) also notify the creator. Skip if the
 		# creator IS the assignee (self-assigned tasks shouldn't double-ping).
@@ -1198,31 +1248,40 @@ def send_overdue_task_reminders():
 			and creator not in ("Administrator", "Guest")
 			and creator != emp_user
 		):
-			_safe_pwa_notification(
-				to_user=creator,
-				message=_("Ad-hoc task you assigned is overdue: {0} → {1} (was due {2}).").format(
-					g.goal_name, g.employee_name or g.employee, g.due_date
-				),
-				ref_type="Goal",
-				ref_name=g.name,
-			)
+			late_for_creator[creator].append(g)
 
+	for user, tasks in late.items():
+		_tell_of_tasks(
+			user,
+			tasks,
+			lambda g: _("Overdue task: {0} — was due on {1}.").format(g.goal_name, formatdate(g.due_date)),
+			_("{0} of your tasks are overdue: {1}."),
+		)
+	for user, tasks in late_for_creator.items():
+		_tell_of_tasks(
+			user,
+			tasks,
+			lambda g: _("A task you gave out is overdue: {0}, {1} (was due {2}).").format(
+				g.goal_name, g.employee_name or g.employee, formatdate(g.due_date)
+			),
+			_("{0} tasks you gave out are overdue: {1}."),
+		)
+	for names in create_batch([g.name for g in overdue], 500):
 		frappe.db.set_value(
-			"Goal", g.name, "last_reminder_sent_on", today_d, update_modified=False
+			"Goal", {"name": ("in", names)}, "last_reminder_sent_on", today_d, update_modified=False
 		)
 
 	# (b) HR digest email grouped by Company + KRA — gated by HR Settings
 	if not int(frappe.db.get_single_value("HR Settings", "send_overdue_task_hr_digest") or 0):
 		return
-	from indian_hrms_compliance.hr.utils import get_users_with_roles
+	from indian_hrms_compliance.hr.utils import rows_for_hr
 	from indian_hrms_compliance.utils.settings import hr_alerts_role
 
-	recipients_role = hr_alerts_role()
+	for users, rows in rows_for_hr(overdue, hr_alerts_role()):
+		_mail_overdue_digest(users, rows, today_d)
 
-	hr_users = get_users_with_roles(recipients_role)
-	if not hr_users:
-		return
 
+def _mail_overdue_digest(hr_users, overdue, today_d):
 	by_company = defaultdict(list)
 	for g in overdue:
 		by_company[g.company].append(g)

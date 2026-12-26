@@ -30,7 +30,7 @@
 						:policy="policy"
 					/>
 					<EmptyState
-						v-if="!acknowledgedPolicies.data?.length"
+						v-if="!acknowledgedPolicies.loading && !acknowledgedPolicies.data?.length"
 						:message="__('No acknowledged policies yet')"
 					/>
 				</div>
@@ -40,7 +40,7 @@
 </template>
 
 <script setup>
-import { ref } from "vue"
+import { ref, watch } from "vue"
 import { IonSegment, IonSegmentButton, IonLabel } from "@ionic/vue"
 
 import BaseLayout from "@/components/BaseLayout.vue"
@@ -50,4 +50,5 @@ import PolicyCard from "@/components/PolicyCard.vue"
 import { pendingPolicies, acknowledgedPolicies } from "@/data/policies"
 
 const activeTab = ref("pending")
+watch(activeTab, (tab) => tab === "acknowledged" && acknowledgedPolicies.reload())
 </script>

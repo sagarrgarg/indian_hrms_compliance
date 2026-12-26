@@ -17,7 +17,6 @@ from indian_hrms_compliance.api import (
 	_REQUESTER_CACHE_KEYS_BY_DOCTYPE,
 	_broadcast_hr_inbox_refresh,
 	_pwa_refetch,
-	get_approvals_summary,
 	get_pending_approvals,
 	publish_org_attendance_refetch,
 )
@@ -44,24 +43,18 @@ class TestInboxProviders(FrappeTestCase):
 				)
 				self.assertIn(row["category"], _APPROVAL_CATEGORIES)
 
-	def test_summary_includes_every_category(self):
-		summary = get_approvals_summary()
-		for cat in _APPROVAL_CATEGORIES:
-			self.assertIn(cat, summary, f"summary missing category {cat}")
-		self.assertIn("total", summary)
-
 	def test_get_pending_approvals_sorts_newest_first(self):
 		items = get_pending_approvals()
 		dates = [(i.get("date") or "") for i in items]
 		# Sort is reverse; verify by comparing each pair.
-		for a, b in zip(dates, dates[1:]):
+		for a, b in zip(dates, dates[1:], strict=False):
 			self.assertGreaterEqual(a, b, "items not in date desc order")
 
 
 class TestRealtimeHelpers(FrappeTestCase):
 	def test_inbox_cache_keys_constants(self):
-		"""The two inbox cache keys must match what socket.js looks for."""
-		self.assertEqual(len(_INBOX_CACHE_KEYS), 2)
+		"""The inbox cache key must match what socket.js looks for."""
+		self.assertEqual(len(_INBOX_CACHE_KEYS), 1)
 		for k in _INBOX_CACHE_KEYS:
 			self.assertTrue(k.startswith("indian_hrms_compliance:"))
 

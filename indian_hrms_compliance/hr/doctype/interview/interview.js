@@ -169,11 +169,12 @@ frappe.ui.form.on("Interview", {
 							interviewer: frappe.session.user,
 							job_applicant: frm.doc.job_applicant,
 						},
+						freeze: true, // one click, one feedback
 					})
 					.then(() => {
+						d.hide(); // what was written stays until it is saved
 						frm.refresh();
 					});
-				d.hide();
 			},
 		});
 		d.show();
@@ -232,7 +233,7 @@ frappe.ui.form.on("Interview", {
 	},
 
 	load_skills_average_rating(frm) {
-		frappe
+		return frappe
 			.call({
 				method: "indian_hrms_compliance.hr.doctype.interview.interview.get_skill_wise_average_rating",
 				args: { interview: frm.doc.name },
@@ -243,7 +244,7 @@ frappe.ui.form.on("Interview", {
 	},
 
 	load_feedback(frm) {
-		frappe
+		return frappe
 			.call({
 				method: "indian_hrms_compliance.hr.doctype.interview.interview.get_feedback",
 				args: { interview: frm.doc.name },

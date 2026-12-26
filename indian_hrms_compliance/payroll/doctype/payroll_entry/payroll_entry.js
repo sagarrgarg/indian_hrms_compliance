@@ -213,12 +213,16 @@ frappe.ui.form.on("Payroll Entry", {
 	},
 
 	add_context_buttons: function (frm) {
-		if (
-			frm.doc.salary_slips_submitted ||
-			(frm.doc.__onload && frm.doc.__onload.submitted_ss)
-		) {
+		// Both kinds may be there: a slip that could not be submitted stays a draft, while
+		// the others wait to be paid.
+		const slips = frm.doc.__onload || {
+			submitted_ss: frm.doc.salary_slips_submitted,
+			draft_ss: frm.doc.salary_slips_created && !frm.doc.salary_slips_submitted,
+		};
+		if (slips.submitted_ss) {
 			frm.events.add_bank_entry_button(frm);
-		} else if (frm.doc.salary_slips_created && frm.doc.status !== "Queued") {
+		}
+		if (slips.draft_ss && frm.doc.status !== "Queued") {
 			frm.add_custom_button(__("Submit Salary Slip"), function () {
 				submit_salary_slip(frm);
 			}).addClass("btn-primary").each(indian_hrms_compliance.es_button_style);
@@ -244,7 +248,7 @@ frappe.ui.form.on("Payroll Entry", {
 					},
 				);
 			});
-		} else if (!frm.doc.salary_slips_created && frm.doc.status === "Failed") {
+		} else if (!slips.submitted_ss && !slips.draft_ss && frm.doc.status === "Failed") {
 			frm.add_custom_button(__("Create Salary Slips"), function () {
 				frm.trigger("create_salary_slip");
 			}).addClass("btn-primary").each(indian_hrms_compliance.es_button_style);

@@ -20,7 +20,7 @@ The rest of this document is the audit and the plan that came before. What the c
 | One opening per requisition. Its company, designation and department are the requisition's. | `job_opening.py` |
 | Closing the opening, or its last date, stops new applicants. The requisition is **Filled** only when as many people have joined as it asked for. | `job_opening.py`, `job_requisition.py` |
 | The pay band is the expected pay approved on the requisition, or the opening's upper range where that is lower. Above it, the HR Head and then the MD approve. | `offer_flow.band_ceiling` |
-| An offer's status, answer and approvals are written by the flow. A save never moves them. | `job_offer.py`, `kept_fields.py` |
+| An offer's status, answer and approvals are written by the flow. A save never moves them. The band is checked again when the offer is sent, on the pay it is sent with. | `job_offer.py`, `kept_fields.py`, `offer_flow.py` |
 | An applicant is Accepted only through an accepted offer. A cleared interview makes them Shortlisted. | `job_applicant.py`, `interview.py` |
 | Every task required before joining is completed before the employee is made. A cancelled one is not done. | `onboarding_hub.py` |
 | An ID, a bank account or a photo changed after HR checked it is checked again. | `employee_onboarding_application.py` |

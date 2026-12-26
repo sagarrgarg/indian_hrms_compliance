@@ -13,7 +13,11 @@ class PWANotification(Document):
 		indian_hrms_compliance.refetch_resource("indian_hrms_compliance:notifications", self.to_user)
 
 	def after_insert(self):
-		self.send_push_notification()
+		from indian_hrms_compliance.api import are_push_notifications_enabled
+
+		# a call to another server: neither the request nor the night's jobs wait for it
+		if are_push_notifications_enabled():
+			frappe.enqueue(push, queue="short", enqueue_after_commit=True, notification=self.name)
 
 	def send_push_notification(self):
 		try:
@@ -53,7 +57,7 @@ class PWANotification(Document):
 			return f"{base_url}/attendance-requests/{self.reference_document_name or 'new'}"
 		elif self.reference_document_type == "Goal":
 			# Task Instances are Goals under the hood; the PWA routes them at /tasks.
-			return f"{base_url}/tasks/{self.reference_document_name}"
+			return f"{base_url}/tasks/{self.reference_document_name or ''}".rstrip("/")
 		elif self.reference_document_type in ("KRA Assignment", "Monthly Score"):
 			return f"{base_url}/tasks"
 		elif self.reference_document_type == "Compliance Filing":
@@ -65,3 +69,8 @@ class PWANotification(Document):
 			return f"{base_url}/training/{quote(self.reference_document_name, safe='')}"
 
 		return base_url
+
+
+def push(notification: int | str):
+	if frappe.db.exists("PWA Notification", notification):
+		frappe.get_doc("PWA Notification", notification).send_push_notification()

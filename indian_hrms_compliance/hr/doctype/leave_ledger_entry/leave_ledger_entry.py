@@ -113,7 +113,9 @@ def get_previous_expiry_ledger_entry(ledger):
 		fieldname=["creation"],
 	)
 
-	creation_date = creation_date.strftime(DATE_FORMAT) if creation_date else ""
+	if not creation_date:
+		return None  # not an allocation: no expiry entry belongs to it
+	creation_date = creation_date.strftime(DATE_FORMAT)
 
 	return frappe.db.get_value(
 		"Leave Ledger Entry",

@@ -30,8 +30,9 @@ from frappe.utils import (
 from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
 	get_mapping_for_company,
 )
-from indian_hrms_compliance.overrides._state_resolver import resolve_employee_state
+from indian_hrms_compliance.overrides._state_resolver import resolve_slip_state
 from indian_hrms_compliance.overrides.filed_returns import save_step
+from indian_hrms_compliance.overrides.salary_slips import slips_with_rows
 
 
 # ---------------------------------------------------------------------------
@@ -39,7 +40,7 @@ from indian_hrms_compliance.overrides.filed_returns import save_step
 # ---------------------------------------------------------------------------
 
 
-def _compute_expected_pt(state_doc, gross_wages, gender, period_month_int):
+def _compute_expected_pt(state_doc, gross_wages, gender, period_month_int, on=None):
 	"""Return the expected PT amount for one employee for one slip's worth
 	of wages.
 
@@ -49,35 +50,93 @@ def _compute_expected_pt(state_doc, gross_wages, gender, period_month_int):
 	  gender: 'Male' / 'Female' / 'Other' / None.
 	  period_month_int: 1..12 — used to apply the 'special_month' bump in
 	                    February for states like KA/MH.
+	  on: the day the slabs have to be in force on (today when not given).
 
 	Returns 0 if no slab matches (state has PT disabled OR wages below the
 	first slab)."""
 	if not state_doc or not state_doc.pt_applicable:
 		return 0
-	if not state_doc.pt_slabs:
+
+	# The highest slab the wages reach. Slabs are in whole rupees (up to 25,000, from
+	# 25,001), so the wages are too: 25,000.40 would otherwise be in neither.
+	gross = flt(gross_wages, 0)
+	reached = [s for s in _slabs_for(state_doc, gender, on) if gross >= flt(s.from_amount)]
+	if not reached or gross <= 0:
 		return 0
+	slab = max(reached, key=lambda s: flt(s.from_amount))
+	if flt(slab.to_amount) and gross > flt(slab.to_amount):
+		return 0
+	# Apply special-month bump (February for KA / MH).
+	if period_month_int == 2 and flt(slab.special_month_amount) > 0:
+		return flt(slab.special_month_amount)
+	return flt(slab.amount)
 
-	gross = flt(gross_wages)
-	gender = (gender or "Any").title()
 
-	# Filter slabs by gender — prefer specific gender over 'Any'.
-	matching_gender_slabs = [s for s in state_doc.pt_slabs if (s.gender or "Any") == gender]
-	if not matching_gender_slabs:
-		matching_gender_slabs = [s for s in state_doc.pt_slabs if (s.gender or "Any") == "Any"]
+def _slabs_for(state_doc, gender, on=None):
+	"""The slabs of the employee's gender, else those for anybody. Where a state has slabs for
+	men and for women only (Maharashtra), the women's are the exception: whoever is neither
+	pays by the men's. A rate can be revised for one gender only, so the rows in force on the
+	day are looked up for each; those with an Effective To before it are over. Before the first
+	start there are no older rates to go by: the first ones count."""
+	day = getdate(on)
 
-	for slab in matching_gender_slabs:
-		from_amount = flt(slab.from_amount)
-		to_amount = flt(slab.to_amount)
-		# to_amount = 0 means 'and above'.
-		matched = (gross >= from_amount) and (to_amount == 0 or gross <= to_amount)
-		if not matched:
-			continue
-		# Apply special-month bump (February for KA / MH).
-		is_feb = period_month_int == 2
-		if is_feb and flt(slab.special_month_amount) > 0:
-			return flt(slab.special_month_amount)
-		return flt(slab.amount)
-	return 0
+	def start(slab):
+		return getdate(slab.effective_from) if slab.effective_from else getdate("1900-01-01")
+
+	slabs = [s for s in state_doc.pt_slabs or [] if not (s.effective_to and getdate(s.effective_to) < day)]
+	for of_the_day, latest in (([s for s in slabs if start(s) <= day], max), (slabs, min)):
+		for wanted in ((gender or "Any").title(), "Any", "Male"):
+			of_gender = [s for s in of_the_day if (s.gender or "Any") == wanted]
+			if of_gender:
+				day_of_rates = latest(map(start, of_gender))
+				return [s for s in of_gender if start(s) == day_of_rates]
+	return []
+
+
+def has_half_yearly_slabs(state_doc, gender=None, on=None):
+	"""Tamil Nadu, Kerala: the slabs are for the pay of a half year, not of a month."""
+	return any(slab.period == "Half-yearly" for slab in _slabs_for(state_doc, gender, on))
+
+
+def half_year_of(day):
+	"""1 for April to September, 2 for October to March."""
+	return 1 if 4 <= getdate(day).month <= 9 else 2
+
+
+def half_year_end(day):
+	day = getdate(day)
+	if half_year_of(day) == 1:
+		return day.replace(month=9, day=30)
+	return day.replace(year=day.year + (day.month > 9), month=3, day=31)
+
+
+def yearly_pt(state_doc, monthly_gross, gender):
+	"""The tax of a year of the same pay every month."""
+	if has_half_yearly_slabs(state_doc, gender):
+		return 2 * flt(_compute_expected_pt(state_doc, flt(monthly_gross) * 6, gender, 0))
+	return sum(flt(_compute_expected_pt(state_doc, monthly_gross, gender, month)) for month in range(1, 13))
+
+
+def expected_for_slips(state_doc, slips, gender, period_end):
+	"""The tax the slabs give on ``slips`` ({start_date, gross, pt}), month by month, or for a
+	half year at once. A half year that goes on after the return ends has no figure yet: what
+	was deducted stands."""
+	half_yearly = has_half_yearly_slabs(state_doc, gender, period_end)
+	groups = {}
+	for slip in slips:
+		day = getdate(slip["start_date"])
+		groups.setdefault(half_year_end(day) if half_yearly else day.replace(day=1), []).append(slip)
+	expected = 0
+	for day, group in groups.items():
+		if half_yearly and day > getdate(period_end):
+			expected += sum(flt(slip["pt"]) for slip in group)
+		else:
+			expected += flt(
+				_compute_expected_pt(
+					state_doc, sum(flt(slip["gross"]) for slip in group), gender, day.month, on=day
+				)
+			)
+	return expected
 
 
 # ---------------------------------------------------------------------------
@@ -93,28 +152,21 @@ def _slips_in_period(company, period_start, period_end):
 			"docstatus": 1,
 			"start_date": ("between", [period_start, period_end]),
 		},
-		fields=["name", "employee", "employee_name", "start_date", "end_date"],
+		fields=["name", "employee", "employee_name", "start_date", "end_date", "branch"],
 		order_by="employee, start_date",
 	)
 
 
 def _slip_pt_amount(slip, mapping):
-	comp = mapping.pt_component if mapping else None
-	if comp:
-		for r in slip.get("deductions") or []:
-			if r.salary_component == comp:
-				return flt(r.amount)
-		return 0
-	# Substring fallback.
-	for r in slip.get("deductions") or []:
-		lower = (r.salary_component or "").lower()
-		if "professional tax" in lower or lower == "pt":
-			return flt(r.amount)
-	return 0
+	"""Every row of the tax: the state's, and an Additional Salary next to it."""
 
+	def is_pt(component):
+		if mapping and mapping.pt_component:
+			return component == mapping.pt_component
+		lower = (component or "").lower()
+		return "professional tax" in lower or lower == "pt"
 
-def _slip_gross_earnings(slip):
-	return sum(flt(r.amount) for r in (slip.get("earnings") or []))
+	return sum(flt(r.amount) for r in slip.get("deductions") or [] if is_pt(r.salary_component))
 
 
 # ---------------------------------------------------------------------------
@@ -214,9 +266,10 @@ def generate_pt_return(pt_return_name):
 	exceptions = []
 	skipped_other_state = 0
 	skipped_no_state = 0
+	of_state = []
 
 	for slip_meta in slips:
-		emp_state = resolve_employee_state(slip_meta.employee)
+		emp_state = resolve_slip_state(slip_meta)
 		if not emp_state:
 			# We don't immediately fail — we add to exceptions and skip
 			# (employee has no resolvable state at all). HR fixes data.
@@ -228,40 +281,44 @@ def generate_pt_return(pt_return_name):
 		if emp_state != doc.state:
 			skipped_other_state += 1
 			continue
+		of_state.append(slip_meta.name)
 
-		slip = frappe.get_doc("Salary Slip", slip_meta.name)
+	people = {
+		row.name: row
+		for row in frappe.get_all(
+			"Employee",
+			filters={"name": ("in", list({row.employee for row in slips}) or [""])},
+			fields=["name", "pan_number", "gender"],
+		)
+	}
+	for slip in slips_with_rows(of_state):
 		pt = _slip_pt_amount(slip, mapping)
-		gross = _slip_gross_earnings(slip)
+		# what the tax was worked out on: rows that are for information only are not in it
+		gross = flt(slip.gross_pay)
 
 		bucket = employee_aggregate.setdefault(
 			slip.employee,
 			{
 				"employee": slip.employee,
 				"employee_name": slip.employee_name,
-				"pan": (frappe.db.get_value("Employee", slip.employee, "pan_number") or "").upper(),
-				"gender": frappe.db.get_value("Employee", slip.employee, "gender") or "",
+				"pan": (people[slip.employee].pan_number or "").upper(),
+				"gender": people[slip.employee].gender or "",
 				"gross_wages": 0,
 				"pt_deducted": 0,
-				"slip_dates": [],
+				"slips": [],
 				"salary_slip": slip.name,  # last slip in the period
 			},
 		)
 		bucket["gross_wages"] += gross
 		bucket["pt_deducted"] += pt
-		bucket["slip_dates"].append(getdate(slip.start_date))
+		bucket["slips"].append({"start_date": slip.start_date, "gross": gross, "pt": pt})
 		bucket["salary_slip"] = slip.name
 
 	# Compute expected_pt + variance per aggregated employee row.
 	for bucket in employee_aggregate.values():
-		# Period month for special-month logic — use the first slip's month
-		# (PT special month applies to that specific month's slip).
-		first_month = min(bucket["slip_dates"]).month if bucket["slip_dates"] else 0
-		expected = _compute_expected_pt(
-			state_doc, bucket["gross_wages"], bucket["gender"], first_month
-		)
+		expected = expected_for_slips(state_doc, bucket.pop("slips"), bucket["gender"], doc.period_end)
 		bucket["expected_pt"] = expected
 		bucket["variance"] = flt(bucket["pt_deducted"]) - flt(expected)
-		bucket.pop("slip_dates", None)
 
 	rows = sorted(employee_aggregate.values(), key=lambda r: r["employee"])
 	for r in rows:

@@ -32,6 +32,21 @@ class Appraisal(Document, AppraisalMixin):
 		self.calculate_avg_feedback_score()
 		self.calculate_final_score()
 
+	def after_insert(self):
+		if self.amended_from:
+			# feedback is about the person, and stays when the appraisal is done again
+			frappe.db.set_value(
+				"Employee Performance Feedback",
+				{"appraisal": self.amended_from, "docstatus": ("<", 2)},
+				"appraisal",
+				self.name,
+			)
+			self.calculate_avg_feedback_score(update=True)
+
+	def on_cancel(self):
+		# feedback on a submitted appraisal cannot be cancelled, so it must not hold it either
+		self.ignore_linked_doctypes = ("Employee Performance Feedback",)
+
 	def validate_duplicate(self):
 		Appraisal = frappe.qb.DocType("Appraisal")
 		duplicate = (

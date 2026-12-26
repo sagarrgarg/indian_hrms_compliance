@@ -14,6 +14,9 @@ Consumed by:
 
 import frappe
 from frappe import _
+from frappe.utils import escape_html
+
+from indian_hrms_compliance.hr.onboarding_hub import hr_managers
 from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
 
@@ -31,13 +34,7 @@ def _worker_count(company):
 def _has_active(doctype, filters):
 	"""Return True if at least one matching row exists. Tolerant of
 	missing doctypes (returns False)."""
-	try:
-		if not frappe.db.table_exists(doctype.replace(" ", "")):
-			# table_exists takes the actual table name without spaces
-			pass
-		return frappe.db.exists(doctype, filters) is not None
-	except Exception:
-		return False
+	return bool(frappe.db.table_exists(doctype) and frappe.db.exists(doctype, filters))
 
 
 @frappe.whitelist()
@@ -46,6 +43,8 @@ def get_labour_code_applicability(company):
 	current status for the given Company."""
 	if not company:
 		frappe.throw(_("Company is required."))
+	frappe.only_for(("HR Manager", "HR User", "System Manager"))
+	frappe.has_permission("Company", "read", doc=company, throw=True)
 
 	worker_count = _worker_count(company)
 
@@ -126,7 +125,7 @@ def get_labour_code_applicability(company):
 def _has_current_fy_form_26(company):
 	"""True if an OSH 26 filing exists for the current Fiscal Year on this Co."""
 	try:
-		from frappe.utils import getdate, today
+		from frappe.utils import today
 
 		fy = frappe.db.sql(
 			"""SELECT name FROM `tabFiscal Year`
@@ -145,63 +144,33 @@ def _has_current_fy_form_26(company):
 
 
 def monthly_labour_code_compliance_check():
-	"""Scheduler — for each Company, compute applicability; if required but
-	missing, notify HR Manager via PWA + write to error log."""
+	"""Scheduler: tells the HR Managers of a company in the app what it has to have and lacks.
+	One message a person, whatever the number of their companies."""
 	if not int(_hr_setting("enable_monthly_labour_code_compliance_check", 1)):
 		return
 
-	for company in frappe.get_all("Company", pluck="name"):
-		try:
-			app = get_labour_code_applicability(company)
-		except Exception:
-			frappe.log_error(
-				frappe.get_traceback(),
-				f"Labour Code applicability check failed for {company}",
-			)
+	gaps = {}  # HR Manager: [(company, what is missing)]
+	for company in frappe.get_all("Company", pluck="name", order_by="name"):
+		if not _worker_count(company):
 			continue
-
 		missing = [
 			row["requirement"]
-			for row in app.get("checklist", [])
+			for row in get_labour_code_applicability(company)["checklist"]
 			if row["status"] == "Missing"
 		]
-		if not missing:
-			continue
+		if missing:
+			for user in hr_managers(company):
+				gaps.setdefault(user, []).append((company, missing))
 
-		_notify_hr_managers(company, missing)
-		frappe.log_error(
-			"\n".join(missing),
-			f"Labour Code compliance gaps — {company}",
+	for user, companies in gaps.items():
+		lines = "".join(
+			f"<li>{escape_html(company)}: {', '.join(map(_, missing))}</li>" for company, missing in companies
 		)
-
-
-def _notify_hr_managers(company, missing):
-	"""PWA-notify HR Managers about labour-code gaps. Tolerant of missing
-	PWA Notification doctype (no-op then)."""
-	if not frappe.db.table_exists("tabPWA Notification"):
-		return
-	hr_managers = frappe.get_all(
-		"Has Role",
-		filters={"role": "HR Manager", "parenttype": "User"},
-		pluck="parent",
-	)
-	if not hr_managers:
-		return
-	body = (
-		f"Company {company} is missing the following Labour Code obligations:\n• "
-		+ "\n• ".join(missing)
-	)
-	for user in set(hr_managers):
-		try:
-			frappe.get_doc(
-				{
-					"doctype": "PWA Notification",
-					"to_user": user,
-					"from_user": "Administrator",
-					"subject": f"[Labour Code] Gaps for {company}",
-					"message": body,
-					"category": "Compliance",
-				}
-			).insert(ignore_permissions=True)
-		except Exception:
-			continue
+		frappe.get_doc(
+			{
+				"doctype": "PWA Notification",
+				"to_user": user,
+				"from_user": "Administrator",
+				"message": f"{_('Needed under the Labour Codes and not in the system yet:')}<ul>{lines}</ul>",
+			}
+		).insert(ignore_permissions=True)

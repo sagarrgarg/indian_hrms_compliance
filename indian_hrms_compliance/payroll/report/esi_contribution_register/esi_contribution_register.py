@@ -17,9 +17,11 @@ import frappe
 from frappe import _
 from frappe.utils import flt, get_first_day, getdate
 
+from indian_hrms_compliance.hr.employee_access import within_companies
 from indian_hrms_compliance.overrides.esi_generator import build_esi_rows
 
 
+@within_companies
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
 	if not filters.get("company"):

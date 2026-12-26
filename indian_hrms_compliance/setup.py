@@ -23,6 +23,7 @@ def after_install():
 	seed_backdated_attendance_role()
 	add_default_hr_permissions()
 	run_post_install_patches()
+	add_indexes()
 
 
 def add_default_hr_permissions():
@@ -426,6 +427,56 @@ def apply_property_setters():
 	make_property_setter(
 		"Employee", "salary_currency", "hidden", 1, "Check", validate_fields_for_doctype=False
 	)
+
+	# A person is shown by name, not by the login, which is an email address (hr/people.py).
+	make_property_setter(
+		"User",
+		None,
+		"show_title_field_in_link",
+		1,
+		"Check",
+		for_doctype=True,
+		validate_fields_for_doctype=False,
+	)
+	# An employee is found by name or designation, and the list shows both. A site's own choice stays.
+	if not frappe.db.exists("Property Setter", {"doc_type": "Employee", "property": "search_fields"}):
+		make_property_setter(
+			"Employee",
+			None,
+			"search_fields",
+			"employee_name,designation",
+			"Data",
+			for_doctype=True,
+			validate_fields_for_doctype=False,
+		)
+
+
+# What is asked all day of tables that grow: every request looks up the employee of its login,
+# every task made, listed or finished goes through Goal. Two columns each, because Frappe drops
+# an index on a single one that the doctype does not name.
+INDEXES = {
+	"Employee": [["user_id", "status"], ["reports_to", "status"]],
+	"Employee Checkin": [["employee", "time"], ["time", "employee"]],
+	"Goal": [
+		["employee", "goal_type", "status"],
+		["task_template", "period_label"],
+		["goal_type", "status", "due_date"],
+		["parent_goal", "status"],
+	],
+	"KRA Assignment": [["employee", "from_date"]],
+	"KRA Assignment Item": [["kra", "parent"]],
+}
+
+
+def add_indexes():
+	"""after_migrate, once the custom fields are there: add those that are missing."""
+	for doctype, indexes in INDEXES.items():
+		if not frappe.db.table_exists(doctype):
+			continue
+		columns = set(frappe.db.get_table_columns(doctype))
+		for fields in indexes:
+			if columns.issuperset(fields):
+				frappe.db.add_index(doctype, fields)
 
 
 def get_custom_fields():

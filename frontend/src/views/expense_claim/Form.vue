@@ -115,7 +115,7 @@ formFields.reload()
 const advances = createResource({
 	url: "indian_hrms_compliance.hr.doctype.expense_claim.expense_claim.get_advances",
 	params: { employee: currEmployee.value },
-	auto: true,
+	auto: !props.id,
 	onSuccess(data) {
 		// set advances
 		if (props.id) {
@@ -169,7 +169,7 @@ const companyDetails = createResource({
 watch(
 	() => expenseClaim.value.employee,
 	(employee_id) => {
-		if (props.id && employee_id !== currEmployee.value) {
+		if (props.id && employee_id !== sessionEmployee.data.name) {
 			// if employee is not the current user, set form as read only
 			setFormReadOnly()
 		}
@@ -187,8 +187,12 @@ watch(
 watch(
 	() => props.id && expenseClaim.value.expenses,
 	(_) => {
-		if (expenseClaim.value.docstatus === 0) {
-			advances.reload()
+		if (expenseClaim.value.docstatus !== 0) return
+		if (expenseClaim.value.employee === sessionEmployee.data.name) {
+			advances.fetch({ employee: expenseClaim.value.employee })
+		} else {
+			// whoever approves it decides on the advances that are on it
+			expenseClaim.value.advances?.forEach((advance) => (advance.selected = true))
 		}
 	}
 )
@@ -394,7 +398,7 @@ function calculateTotalAdvance() {
 }
 
 function setFormReadOnly() {
-	if (props.id && expenseClaim.value.expense_approver !== currEmployee.value) return
+	if (expenseClaim.value.expense_approver === sessionEmployee.data.user_id) return
 	formFields.data.map((field) => (field.read_only = true))
 	isReadOnly.value = true
 }

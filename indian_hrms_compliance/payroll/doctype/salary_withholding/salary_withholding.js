@@ -30,8 +30,10 @@ frappe.ui.form.on("Salary Withholding", {
 	},
 
 	from_date(frm) {
-		if (!frm.doc.from_date || !frm.doc.payroll_frequency)
+		if (!frm.doc.from_date || !frm.doc.payroll_frequency) {
 			frappe.msgprint(__("Please select From Date and Payroll Frequency first"));
+			return;
+		}
 
 		frm.call({
 			method: "set_withholding_cycles_and_to_date",

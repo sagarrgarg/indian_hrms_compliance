@@ -98,7 +98,8 @@ def holders(kra: str, day=None) -> list:
 	held = _rows_of(assignments)
 	doing = [e for e, rows in held.items() if any(r.kra == kra for r in rows)]
 	if len(doing) > 1:
-		doing.sort(key=lambda e: (_since(e, kra, assignments[e].from_date), e))
+		since = _since({e: assignments[e].from_date for e in doing}, kra)
+		doing.sort(key=lambda e: (since[e], e))
 	return doing
 
 
@@ -145,18 +146,32 @@ def held_between(employees, start, end) -> dict:
 	return held
 
 
-def _since(employee, kra, upto):
-	"""The day from which the employee has held the KRA without a break."""
-	since = getdate(upto)
-	for row in frappe.get_all(
+def _since(employees: dict, kra) -> dict:
+	"""{employee: the day from which they have held the KRA without a break}, for
+	{employee: the day their assignment in force began}."""
+	since = {employee: getdate(day) for employee, day in employees.items()}
+	rows = frappe.get_all(
 		ASSIGNMENT,
-		filters={"employee": employee, "docstatus": 1, "from_date": ("<=", upto)},
-		fields=["name", "from_date"],
+		filters={"employee": ("in", list(employees)), "docstatus": 1, "from_date": ("<=", max(since.values()))},
+		fields=["name", "employee", "from_date"],
 		order_by="from_date desc, creation desc",
-	):
-		if not frappe.db.exists("KRA Assignment Item", {"parent": row.name, "kra": kra}):
-			break
-		since = getdate(row.from_date)
+	)
+	with_it = set(
+		frappe.get_all(
+			"KRA Assignment Item",
+			filters={"parent": ("in", [r.name for r in rows] or [""]), "parenttype": ASSIGNMENT, "kra": kra},
+			pluck="parent",
+		)
+	)
+	broken = set()
+	for row in rows:
+		began = getdate(row.from_date)
+		if row.employee in broken or began > getdate(employees[row.employee]):
+			continue
+		if row.name in with_it:
+			since[row.employee] = began
+		else:
+			broken.add(row.employee)
 	return since
 
 

@@ -113,6 +113,8 @@ class ShiftRequest(Document, PWANotificationsMixin):
 				(shift.employee == self.employee)
 				& (shift.docstatus < 2)
 				& (shift.name != self.name)
+				# a refused request is dead: the employee may ask again for the same dates
+				& (shift.status.isnull() | (shift.status != "Rejected"))
 				& ((shift.to_date >= self.from_date) | (shift.to_date.isnull()))
 			)
 		)

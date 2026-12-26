@@ -93,7 +93,9 @@ class TestStateRules(HiringFixtures):
 		)
 		doc.flags.ignore_validate = True
 		doc.flags.ignore_links = True
-		return doc.insert(ignore_permissions=True)
+		doc.insert(ignore_permissions=True)
+		doc.submit()
+		return doc
 
 	def row(self, employee, **filters):
 		rows = register({"company": self.company, "employee": employee, **PERIOD, **filters})[1]

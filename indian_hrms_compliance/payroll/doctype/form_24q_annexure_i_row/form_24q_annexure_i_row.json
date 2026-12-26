@@ -71,11 +71,10 @@
    "description": "Must match a Challan row's challan_serial_no. RPU rejects orphan deductees."
   },
   {
-   "default": "192A",
    "fieldname": "section_code",
    "fieldtype": "Data",
    "label": "Section",
-   "description": "192A in 24Q context = Salary (the deductee section is 192A in Annexure I)."
+   "description": "92B in Form 24Q: salary paid by an employer other than the government. In Form 138: 1002."
   },
   {
    "fieldname": "reason_for_lower_no_deduction",

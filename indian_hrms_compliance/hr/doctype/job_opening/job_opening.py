@@ -237,8 +237,14 @@ def close_expired_job_openings():
 	).run(pluck=True)
 
 	for d in openings:
-		doc = frappe.get_doc("Job Opening", d)
-		doc.status = "Closed"
-		doc.flags.ignore_permissions = True
-		doc.flags.ignore_mandatory = True
-		doc.save()
+		# one that cannot be saved does not keep the others open
+		frappe.db.savepoint("close_opening")
+		try:
+			doc = frappe.get_doc("Job Opening", d)
+			doc.status = "Closed"
+			doc.flags.ignore_permissions = True
+			doc.flags.ignore_mandatory = True
+			doc.save()
+		except Exception:
+			frappe.db.rollback(save_point="close_opening")
+			frappe.log_error(title=f"Job Opening not closed: {d}")

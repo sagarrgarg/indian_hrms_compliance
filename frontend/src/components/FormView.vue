@@ -684,15 +684,18 @@ function validateMandatoryFields() {
 
 async function handleDocUpdate(action) {
 	if (documentResource.doc) {
-		let params = { ...formModel.value }
+		if (action != "cancel" && !validateMandatoryFields()) return
 
-		if (!validateMandatoryFields()) return
-
-		if (action == "submit") {
-			params.docstatus = 1
-		} else if (action == "cancel") {
-			params.docstatus = 2
-		}
+		// Submit and cancel change nothing but the state. A form that is only read holds its
+		// amounts as text ("₹ 1,000"), which the server would save as 0. `modified` lets it
+		// refuse when somebody changed the document after it was opened here.
+		const { modified } = formModel.value
+		const params =
+			action == "submit"
+				? { docstatus: 1, modified }
+				: action == "cancel"
+				? { docstatus: 2, modified }
+				: { ...formModel.value }
 
 		await documentResource.setValue.submit(params)
 		await documentResource.get.promise

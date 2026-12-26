@@ -13,11 +13,12 @@ import frappe
 from frappe import _
 from frappe.query_builder import Case
 from frappe.query_builder.functions import Coalesce, Count, Extract, Sum
-from frappe.utils import add_days, cint, cstr, formatdate, getdate
+from frappe.utils import cint, cstr, getdate
 from frappe.utils.nestedset import get_descendants_of
 
 from erpnext.accounts.utils import build_qb_match_conditions
 
+from indian_hrms_compliance.hr.employee_access import within_companies
 from indian_hrms_compliance.utils import date_diff, get_date_range
 from indian_hrms_compliance.utils.holiday_list import get_holiday_list_ranges_for_employees, get_holidays_in_ranges_map
 
@@ -51,6 +52,7 @@ status_colors = {
 day_abbr = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 
+@within_companies
 def execute(filters: Filters | None = None) -> tuple:
 	filters = frappe._dict(filters or {})
 

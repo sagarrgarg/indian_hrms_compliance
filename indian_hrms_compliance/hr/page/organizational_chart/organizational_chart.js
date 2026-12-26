@@ -270,7 +270,9 @@ class OrgChart {
 		const company = this.company_field.get_value() || null;
 		if (!this.data) this.$canvas.html(`<div class="oc-empty">${__("Loading the chart...")}</div>`);
 		const chart = frappe.call({ method: OC_METHOD, args: { company } });
+		const asked = (this.asked = (this.asked || 0) + 1);
 		return Promise.all([chart, this.fetch_attendance(company)]).then(([r, att]) => {
+			if (asked !== this.asked) return; // another company was chosen meanwhile
 			const first = !this.data || this.data.company !== r.message.company;
 			this.data = r.message;
 			this.att = att;
@@ -281,10 +283,12 @@ class OrgChart {
 	}
 
 	fetch_attendance(company) {
+		const asked = (this.att_asked = (this.att_asked || 0) + 1);
 		if (!this.att_on) return Promise.resolve(null);
 		return frappe
 			.call({ method: OC_ATT_METHOD, args: { company, for_date: this.att_date } })
-			.then((r) => r.message);
+			.then((r) => (asked === this.att_asked ? r.message : this.att)) // the last day asked for wins
+			.catch(() => null); // Frappe has shown why; the chart itself does not need it
 	}
 
 	reload_attendance() {
@@ -867,6 +871,7 @@ class OrgChart {
 			let d = this.depts[key.slice(2)];
 			while (d && d.parent_department) {
 				this.collapsed.delete(`d:${d.parent_department}`);
+				this.leaves_shown.add(`d:${d.parent_department}`);
 				d = this.depts[d.parent_department];
 			}
 		}
@@ -954,7 +959,7 @@ class OrgChart {
 			contact.push(`<dt>${__("Mobile")}</dt><dd><a href="tel:${esc(p.cell_number.replace(/[^\d+]/g, ""))}">${esc(p.cell_number)}</a></dd>`);
 		}
 		if (p.company_email) {
-			contact.push(`<dt>${__("Email")}</dt><dd><a href="mailto:${esc(p.company_email)}">${esc(p.company_email)}</a></dd>`);
+			contact.push(`<dt>${__("Email")}</dt><dd><a href="mailto:${esc(p.company_email)}">${__("Write an email")}</a></dd>`);
 		}
 		if (p.date_of_joining) {
 			contact.push(

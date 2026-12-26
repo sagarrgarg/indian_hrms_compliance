@@ -6,11 +6,13 @@ from frappe import _, scrub
 from frappe.query_builder.functions import Sum
 from frappe.utils import add_days, flt, getdate, rounded
 
+from indian_hrms_compliance.hr.employee_access import within_companies
 from indian_hrms_compliance.compat import agg
 from indian_hrms_compliance.payroll.doctype.payroll_entry.payroll_entry import get_start_end_dates
 from indian_hrms_compliance.payroll.doctype.salary_slip.salary_slip import calculate_tax_by_tax_slab
 
 
+@within_companies
 def execute(filters=None):
 	return IncomeTaxComputationReport(filters).run()
 
@@ -394,7 +396,10 @@ class IncomeTaxComputationReport:
 		standard_exemptions_per_slab = dict(
 			frappe.get_all(
 				"Income Tax Slab",
-				filters={"company": self.filters.company, "docstatus": 1, "disabled": 0},
+				# by name: a slab for all companies has none, and one assigned earlier may be disabled
+				filters={
+					"name": ("in", [e.get("income_tax_slab") for e in self.employees.values()] or [""])
+				},
 				fields=["name", "standard_tax_exemption_amount"],
 				as_list=1,
 			)

@@ -3,9 +3,6 @@ import { reactive } from "vue"
 import { employeeResource } from "./employee"
 import { forgetCachedData } from "./cache"
 
-let employeesByID = reactive({})
-let employeesByUserID = reactive({})
-
 // All Active Employee records linked to the logged-in user (multi-employment).
 // Drives the company/employee switcher in the header.
 export const myEmployees = createResource({
@@ -28,31 +25,31 @@ export async function setActiveEmployee(employeeName) {
 	window.location.reload()
 }
 
-export const employees = createResource({
-	url: "indian_hrms_compliance.api.get_all_employees",
-	auto: true,
-	transform(data) {
-		return data.map((employee) => {
-			employee.isActive = employee.status === "Active"
-			employeesByID[employee.name] = employee
-			employeesByUserID[employee.user_id] = employee
+// Name and photo by employee, asked for those that are on the page: {name: {employee_name, image}}
+const cards = reactive({})
+const asked = new Set()
+let wanted = []
+let timer = null
 
-			return employee
-		})
-	},
-	onError(error) {
-		if (error && error.exc_type === "AuthenticationError") {
-			router.push({ name: "Login" })
-		}
-	},
-})
-
-export function getEmployeeInfo(employeeID) {
-	if (!employeeID) employeeID = employeeResource.data.name
-
-	return employeesByID[employeeID]
+async function fetchCards() {
+	const employees = wanted
+	wanted = []
+	timer = null
+	try {
+		const rows = await call("indian_hrms_compliance.api.get_employee_cards", { employees })
+		rows.forEach((row) => (cards[row.name] = row))
+	} catch (error) {
+		employees.forEach((name) => asked.delete(name)) // the next page asks again
+	}
 }
 
-export function getEmployeeInfoByUserID(userID) {
-	return employeesByUserID[userID]
+/** Undefined until the server has answered, and for whom the user may not see. */
+export function getEmployeeInfo(employeeID) {
+	const name = employeeID || employeeResource.data?.name
+	if (name && !asked.has(name)) {
+		asked.add(name)
+		wanted.push(name)
+		timer = timer || setTimeout(fetchCards, 50)
+	}
+	return cards[name]
 }

@@ -26,7 +26,6 @@ from frappe.utils import (
 	get_last_day,
 	get_link_to_form,
 	getdate,
-	money_in_words,
 	rounded,
 )
 from frappe.utils.background_jobs import enqueue
@@ -46,7 +45,11 @@ from indian_hrms_compliance.payroll.doctype.employee_benefit_ledger.employee_ben
 	create_employee_benefit_ledger_entry,
 	delete_employee_benefit_ledger_entry,
 )
-from indian_hrms_compliance.payroll.doctype.payroll_entry.payroll_entry import get_salary_withholdings, get_start_end_dates
+from indian_hrms_compliance.payroll.doctype.payroll_entry.payroll_entry import (
+	get_salary_withholdings,
+	get_start_end_dates,
+	same_pay_period,
+)
 from indian_hrms_compliance.payroll.doctype.payroll_period.payroll_period import (
 	get_payroll_period,
 	get_period_factor,
@@ -828,26 +831,23 @@ class SalarySlip(AccountsController):
 	def check_existing(self):
 		if not self.salary_slip_based_on_timesheet:
 			ss = frappe.qb.DocType("Salary Slip")
-			query = (
+			ret_exist = (
 				frappe.qb.from_(ss)
 				.select(ss.name)
 				.where(
-					(ss.start_date == self.start_date)
-					& (ss.end_date == self.end_date)
+					same_pay_period(ss, self.start_date, self.end_date, self.payroll_frequency)
 					& (ss.docstatus != 2)
 					& (ss.employee == self.employee)
-					& (ss.name != self.name)
+					& (ss.name != (self.name or ""))
 				)
-			)
-
-			if self.payroll_entry:
-				query = query.where(ss.payroll_entry == self.payroll_entry)
-
-			ret_exist = query.run()
+				.limit(1)
+			).run()
 
 			if ret_exist:
 				frappe.throw(
 					_("Salary Slip of employee {0} already created for this period").format(self.employee)
+					+ ": "
+					+ get_link_to_form("Salary Slip", ret_exist[0][0])
 				)
 		else:
 			for data in self.timesheets:
@@ -950,11 +950,9 @@ class SalarySlip(AccountsController):
 				& (ss.docstatus == 1)
 				& (ss.is_active == "Yes")
 				& (ssa.employee == self.employee)
-				& (
-					(ssa.from_date <= self.start_date)
-					| (ssa.from_date <= self.end_date)
-					| (ssa.from_date <= self.joining_date)
-				)
+				# the one the slip is worked out with (``set_salary_structure_assignment``): a
+				# raise that begins inside the period counts from the next slip
+				& (ssa.from_date <= self.actual_start_date)
 			)
 			.orderby(ssa.from_date, order=Order.desc)
 			.limit(1)
@@ -1596,7 +1594,7 @@ class SalarySlip(AccountsController):
 		for holiday_list_range in get_holiday_list_ranges_for_employee(self.employee, start_date, end_date):
 			key = "{holiday_list}:{from_date}:{to_date}".format(**holiday_list_range)
 			holidays_by_range[key] = frappe.cache().hget(HOLIDAYS_BETWEEN_DATES, key)
-			if not holidays_by_range[key]:
+			if holidays_by_range[key] is None:  # an empty list is an answer too
 				uncached_ranges[key] = [holiday_list_range]
 
 		if uncached_ranges:
@@ -1718,17 +1716,14 @@ class SalarySlip(AccountsController):
 				equivalent_lwp = 1 - daily_wages_fraction_for_half_day
 
 				if leave_type_map[d.leave_type]["is_ppl"]:
-					equivalent_lwp *= (
-						fraction_of_daily_salary_per_leave if fraction_of_daily_salary_per_leave else 1
-					)
+					# the fraction is what is paid; the rest is not
+					equivalent_lwp *= 1 - flt(fraction_of_daily_salary_per_leave)
 				lwp += equivalent_lwp
 
 			elif d.status == "On Leave" and d.leave_type and d.leave_type in leave_type_map.keys():
 				equivalent_lwp = 1
 				if leave_type_map[d.leave_type]["is_ppl"]:
-					equivalent_lwp *= (
-						fraction_of_daily_salary_per_leave if fraction_of_daily_salary_per_leave else 1
-					)
+					equivalent_lwp *= 1 - flt(fraction_of_daily_salary_per_leave)
 				lwp += equivalent_lwp
 
 			elif d.status == "Absent":
@@ -2311,13 +2306,13 @@ class SalarySlip(AccountsController):
 		else:
 			days_to_add = 0
 			if self.payroll_frequency == "Weekly":
-				days_to_add = sub_period * 6
+				days_to_add = sub_period * 7
 
 			if self.payroll_frequency == "Fortnightly":
-				days_to_add = sub_period * 13
+				days_to_add = sub_period * 14
 
 			if self.payroll_frequency == "Daily":
-				days_to_add = start_date
+				days_to_add = sub_period
 
 			start_date = frappe.utils.add_days(self.start_date, days_to_add)
 			end_date = frappe.utils.add_days(self.end_date, days_to_add)
@@ -3636,7 +3631,6 @@ class SalarySlip(AccountsController):
 		parentfield,
 		salary_component=None,
 		is_tax_applicable=None,
-		is_flexible_benefit=0,
 		exempted_from_income_tax=0,
 		variable_based_on_taxable_salary=0,
 		field_to_select="amount",
@@ -3655,7 +3649,6 @@ class SalarySlip(AccountsController):
 			.on(sd.parent == ss.name)
 			.select(Sum(field))
 			.where(sd.parentfield == parentfield)
-			.where(sd.is_flexible_benefit == is_flexible_benefit)
 			.where(ss.docstatus == 1)
 			.where(ss.employee == self.employee)
 			.where(ss.company == self.company)
@@ -3750,16 +3743,19 @@ class SalarySlip(AccountsController):
 		self,
 		additional_salary,
 	):
-		to_date = None
-
-		if self.relieving_date:
-			to_date = self.relieving_date
-
-		if not to_date:
-			to_date = frappe.db.get_value("Additional Salary", additional_salary, "to_date", cache=True)
+		# the row's own last day, or the employee's where that is earlier
+		to_date = min(
+			getdate(day)
+			for day in (
+				frappe.db.get_value("Additional Salary", additional_salary, "to_date", cache=True)
+				or self.end_date,
+				self.relieving_date,
+			)
+			if day
+		)
 
 		# future month count excluding current
-		from_date, to_date = getdate(self.start_date), getdate(to_date)
+		from_date = getdate(self.start_date)
 
 		# If recurring period end date is beyond the payroll period,
 		# last day of payroll period should be considered for recurring period calculation
@@ -4212,8 +4208,14 @@ def mark_salary_slips_paid_on_payment(doc, method=None):
 	if doc.get("voucher_type") not in ("Bank Entry", "Cash Entry"):
 		return
 	runs, emps_by_run = _payroll_payment_refs(doc)
+	# an entry that releases withheld salaries pays those slips, not the rest of the run
+	released = frappe.get_all(
+		"Salary Withholding Cycle", filters={"journal_entry": doc.name, "docstatus": 1}, pluck="name"
+	)
 	for run in runs:
 		filters = {"payroll_entry": run, "docstatus": 1, "status": "Submitted"}
+		if released:
+			filters["salary_withholding_cycle"] = ("in", released)
 		emps = emps_by_run.get(run)
 		if emps:
 			filters["employee"] = ["in", list(emps)]
@@ -4253,9 +4255,12 @@ def validate_payroll_payment_not_exceeding_net(doc, method=None):
 	"""Before submitting a payroll Bank/Cash Entry, refuse to pay any employee more
 	than their salary slip's net pay. Cumulative payroll-payable debits across all
 	submitted payment entries for the run + this one must not exceed the net —
-	guards split payments and hand-edited entries against over-disbursement."""
+	guards split payments and hand-edited entries against over-disbursement.
+	The same for the run as a whole: an entry with one payable line names nobody."""
 	if doc.get("voucher_type") not in ("Bank Entry", "Cash Entry"):
 		return
+
+	_refuse_more_than_the_run(doc)
 
 	# This entry's payable debit per (run, employee).
 	this_pay = {}
@@ -4274,12 +4279,12 @@ def validate_payroll_payment_not_exceeding_net(doc, method=None):
 		slip = frappe.db.get_value(
 			"Salary Slip",
 			{"payroll_entry": run, "employee": employee, "docstatus": 1},
-			["net_pay", "rounded_total", "employee_name"],
+			["base_net_pay", "base_rounded_total", "employee_name"],
 			as_dict=True,
 		)
 		if not slip:
 			continue
-		net = flt(slip.rounded_total) or flt(slip.net_pay)
+		net = flt(slip.base_rounded_total) or flt(slip.base_net_pay)
 		prior = _prior_payroll_payments(run, employee, doc.name)
 		# ₹1 tolerance absorbs rounding differences.
 		if flt(prior + pay, 2) > flt(net, 2) + 1.0:
@@ -4292,14 +4297,42 @@ def validate_payroll_payment_not_exceeding_net(doc, method=None):
 			)
 
 
+def _refuse_more_than_the_run(doc):
+	"""All the submitted payments of a run together, against the net pay of its slips."""
+	this_pay = {}
+	for a in doc.get("accounts") or []:
+		if a.get("reference_type") == "Payroll Entry" and a.get("reference_name"):
+			this_pay[a.reference_name] = this_pay.get(a.reference_name, 0.0) + flt(a.debit) - flt(a.credit)
+
+	for run, pay in this_pay.items():
+		slips = frappe.get_all(
+			"Salary Slip",
+			filters={"payroll_entry": run, "docstatus": 1},
+			fields=["base_net_pay", "base_rounded_total"],
+		)
+		if pay <= 0 or not slips:
+			continue
+		net = sum(flt(slip.base_rounded_total) or flt(slip.base_net_pay) for slip in slips)
+		prior = _prior_payroll_payments(run, None, doc.name)
+		# a rupee a slip, for what rounding takes off or adds
+		if flt(prior + pay, 2) > flt(net, 2) + len(slips):
+			frappe.throw(
+				_(
+					"The payments of {0} would come to {1}, more than the net pay of its salary slips ({2}). "
+					"Already paid: {3}."
+				).format(run, flt(prior + pay, 2), flt(net, 2), flt(prior, 2)),
+				title=_("Over-payment blocked"),
+			)
+
+
 def _prior_payroll_payments(run, employee, exclude_je):
 	"""Total payroll-payable debit already booked for (run, employee) across other
-	SUBMITTED Bank/Cash Entries."""
+	SUBMITTED Bank/Cash Entries; for the whole run when no employee is given."""
 	from frappe.query_builder.functions import Sum
 
 	je = frappe.qb.DocType("Journal Entry")
 	jea = frappe.qb.DocType("Journal Entry Account")
-	res = (
+	query = (
 		frappe.qb.from_(jea)
 		.join(je)
 		.on(jea.parent == je.name)
@@ -4310,10 +4343,11 @@ def _prior_payroll_payments(run, employee, exclude_je):
 			& (je.name != exclude_je)
 			& (jea.reference_type == "Payroll Entry")
 			& (jea.reference_name == run)
-			& (jea.party_type == "Employee")
-			& (jea.party == employee)
 		)
-	).run()
+	)
+	if employee:
+		query = query.where((jea.party_type == "Employee") & (jea.party == employee))
+	res = query.run()
 	return flt(res[0][0]) if res and res[0] and res[0][0] else 0.0
 
 

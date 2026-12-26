@@ -13,6 +13,8 @@ most-senior-active), the `set_reports_to` head-edit endpoint with its server-sid
 guards, department-scoped Designation validation, and the reports_to backfill.
 """
 
+from collections import defaultdict
+
 import frappe
 from frappe import _
 from frappe.utils import getdate, today
@@ -57,10 +59,16 @@ def department_head_of(department: str) -> str | None:
 	)
 	if not row:
 		return None
+	return _head_among(row, {e for e in (row.acting_head, row.department_head) if _active(e)})
+
+
+def _head_among(row, active: set) -> str | None:
+	"""The head of a department row: whoever acts for them while that lasts. ``active``: the
+	employees who still work here."""
 	acting, until = row.acting_head, row.acting_until
-	if acting and (not until or getdate(until) >= getdate(today())) and _active(acting):
+	if acting in active and (not until or getdate(until) >= getdate(today())):
 		return acting
-	return row.department_head if _active(row.department_head) else None
+	return row.department_head if row.department_head in active else None
 
 
 def _parent_department(department: str) -> str | None:
@@ -72,7 +80,7 @@ def _walk_heads(department: str, employee_name: str, head_fn) -> str | None:
 	isn't the employee themselves. Bounded + cycle-guarded."""
 	dept = department
 	seen = set()
-	for _ in range(20):
+	for _level in range(20):
 		if not dept or dept in seen:
 			break
 		seen.add(dept)
@@ -153,7 +161,7 @@ def _would_cycle(employee_name: str, candidate_manager: str) -> bool:
 	otherwise, so this is mandatory."""
 	cur = candidate_manager
 	seen = set()
-	for _ in range(50):
+	for _level in range(50):
 		if not cur or cur in seen:
 			return False
 		if cur == employee_name:
@@ -283,13 +291,17 @@ def propagate_department_head(doc, method=None):
 # --------------------------------------------------------------------------- #
 # Head-edit endpoint — the head keeps their own team's tree accurate
 # --------------------------------------------------------------------------- #
-def _caller_employee() -> str | None:
-	return frappe.db.get_value("Employee", {"user_id": frappe.session.user, "status": "Active"}, "name")
+def _caller_records() -> list[str]:
+	"""Every active record of the caller: the head of a department in one company can have a
+	virtual record in another."""
+	return frappe.get_all(
+		"Employee", filters={"user_id": frappe.session.user, "status": "Active"}, pluck="name"
+	)
 
 
-def _heads_department(caller_emp: str, department: str) -> bool:
+def _heads_department(caller_records: list[str], department: str) -> bool:
 	"""Is the caller the (acting) head of this department right now?"""
-	return bool(caller_emp) and department_head_of(department) == caller_emp
+	return department_head_of(department) in caller_records
 
 
 @frappe.whitelist()
@@ -308,7 +320,7 @@ def set_reports_to(employee: str, new_manager: str) -> dict:
 	  5. A head cannot change their OWN reports_to.
 	"""
 	is_hr = bool(_HR_ROLES & set(frappe.get_roles()))
-	caller = _caller_employee()
+	mine = _caller_records()
 	target = frappe.db.get_value(
 		"Employee", employee, ["name", "department", "company", "reports_to"], as_dict=True
 	)
@@ -316,12 +328,12 @@ def set_reports_to(employee: str, new_manager: str) -> dict:
 		frappe.throw(_("Employee not found."))
 
 	if not is_hr:
-		if not _heads_department(caller, target.department):
+		if not _heads_department(mine, target.department):
 			frappe.throw(
 				_("Only the head of this department (or HR) can change its reporting lines."),
 				frappe.PermissionError,
 			)
-		if employee == caller:
+		if employee in mine:
 			frappe.throw(
 				_("You cannot change your own manager — that is your department's parent head or HR."),
 				frappe.PermissionError,
@@ -337,7 +349,7 @@ def set_reports_to(employee: str, new_manager: str) -> dict:
 			frappe.throw(_("The new manager must be in the same company."))
 		if not is_hr:
 			# A head reorganises inside their boundary; wiring to an outsider is HR's call.
-			if new_manager != caller and mgr.department != target.department:
+			if new_manager not in mine and mgr.department != target.department:
 				frappe.throw(
 					_("The new manager must be within your department, or yourself."),
 					frappe.PermissionError,
@@ -387,46 +399,73 @@ def _managers_asked_for(employees) -> dict:
 def get_my_department() -> dict:
 	"""PWA 'My Department': the caller's department, its members, and whether the
 	caller may re-point them (i.e. they are its head)."""
-	caller = _caller_employee()
-	if not caller:
+	mine = _caller_records()
+	if not mine:
 		return {"can_manage": False, "departments": []}
 	is_hr = bool(_HR_ROLES & set(frappe.get_roles()))
 	# Departments the caller heads (or, for HR, their own department).
 	headed = []
 	if frappe.get_meta("Department").has_field("department_head"):
-		for d in frappe.get_all(
+		departments = frappe.get_all(
 			"Department",
-			filters={"company": frappe.db.get_value("Employee", caller, "company")},
+			filters={
+				"company": (
+					"in",
+					frappe.get_all("Employee", filters={"name": ("in", mine)}, pluck="company", distinct=True),
+				)
+			},
 			fields=["name", "department_name", "department_head", "acting_head", "acting_until"],
-		):
-			if department_head_of(d.name) == caller or is_hr:
+		)
+		active = set(
+			frappe.get_all(
+				"Employee",
+				filters={
+					"name": ("in", [e for d in departments for e in (d.department_head, d.acting_head) if e]),
+					"status": "Active",
+				},
+				pluck="name",
+			)
+		)
+		for d in departments:
+			head = _head_among(d, active)
+			d.is_head = head in mine
+			d.head = head if d.is_head else None
+			if d.is_head or is_hr:
 				headed.append(d)
+	members_of = defaultdict(list)
+	for m in frappe.get_all(
+		"Employee",
+		filters={"department": ("in", [d.name for d in headed]), "status": "Active"},
+		fields=["name", "employee_name", "designation", "reports_to", "department"],
+		order_by="employee_name asc",
+	):
+		members_of[m.pop("department")].append(m)
+	asked_for = _managers_asked_for([m.name for members in members_of.values() for m in members])
+	names = dict(
+		frappe.get_all(
+			"Employee",
+			filters={"name": ("in", [e for e in asked_for.values() if e])},
+			fields=["name", "employee_name"],
+			as_list=True,
+		)
+	)
 	out = []
 	for d in headed:
-		members = frappe.get_all(
-			"Employee",
-			filters={"department": d.name, "status": "Active"},
-			fields=["name", "employee_name", "designation", "reports_to"],
-			order_by="employee_name asc",
-		)
-		asked_for = _managers_asked_for([m.name for m in members])
+		members = members_of[d.name]
 		for m in members:
 			if m.name in asked_for:
 				# the manager waiting for approval, by name ("" when none is asked for)
-				m["asked_for"] = (
-					frappe.db.get_value("Employee", asked_for[m.name], "employee_name")
-					if asked_for[m.name]
-					else _("no manager")
-				)
+				m["asked_for"] = names.get(asked_for[m.name]) if asked_for[m.name] else _("no manager")
 		out.append(
 			{
 				"department": d.name,
 				"label": d.department_name or d.name,
-				"is_head": department_head_of(d.name) == caller,
-				"members": [m for m in members if m.name != caller],
+				"is_head": d.is_head,
+				"head": d.head,  # the caller's own record there
+				"members": [m for m in members if m.name not in mine],
 			}
 		)
-	return {"can_manage": bool(out), "caller": caller, "departments": out}
+	return {"can_manage": bool(out), "departments": out}
 
 
 # --------------------------------------------------------------------------- #

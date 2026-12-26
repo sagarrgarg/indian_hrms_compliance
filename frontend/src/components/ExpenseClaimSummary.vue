@@ -77,6 +77,8 @@ import { expenseClaimSummary as summary } from "@/data/claims"
 
 import { formatCurrency } from "@/utils/formatters"
 
+summary.fetch()
+
 const total_claimed_amount = computed(() => {
 	return (
 		summary.data?.total_pending_amount +

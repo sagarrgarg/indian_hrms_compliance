@@ -104,15 +104,14 @@ const updateFilters = (newFilters: EmployeeFilters & ShiftFilters) => {
 	let employeeUpdated = false;
 	(Object.entries(newFilters) as [keyof EmployeeFilters | keyof ShiftFilters, string][]).forEach(
 		([key, value]) => {
-			if (["shift_type", "shift_location"].includes(key)) {
-				if (value) shiftFilters[key] = value;
-				else delete shiftFilters[key];
-				return;
-			}
+			const isShift = ["shift_type", "shift_location"].includes(key);
+			const target: Record<string, string> = isShift ? shiftFilters : employeeFilters;
+			// told of every list of options that arrives, not only of a choice
+			if ((target[key] || "") === (value || "")) return;
 
-			if (value) employeeFilters[key] = value;
-			else delete employeeFilters[key];
-			employeeUpdated = true;
+			if (value) target[key] = value;
+			else delete target[key];
+			if (!isShift) employeeUpdated = true;
 		},
 	);
 	if (employeeUpdated) employees.fetch();

@@ -335,6 +335,7 @@ def get_existing_half_day_attendance(employee, attendance_date):
 			"status": "Half Day",
 			"modify_half_day_status": 1,
 			"leave_type": ("is", "set"),
+			"docstatus": 1,
 		},
 	)
 
@@ -501,6 +502,7 @@ def get_checkins_for_date(employee, shift, attendance_date):
 			"shift_actual_start",
 			"shift_actual_end",
 			"device_id",
+			"attendance",
 		],
 		filters=[
 			["employee", "=", employee],
@@ -542,14 +544,16 @@ def heal_late_checkin(doc, method=None):
 	The nightly batch Absent-marks a day once its shift has ended (plus a 1-day
 	grace). If a biometric device only pushes its logs days later, that day is
 	already wrongly Absent. This enqueues a one-shot heal — but only for check-ins
-	belonging to an OLDER shift-day than today; today's punches are handled by the
-	normal hourly batch and must not be finalised early.
+	of an OLDER shift-day than today whose shift is over (a night shift runs on past
+	midnight); the others are handled by the normal hourly batch and must not be
+	finalised early.
 	"""
 	if not doc.shift or doc.offshift or not doc.shift_start:
 		return
 
+	now = get_datetime(frappe.flags.current_datetime or now_datetime())
 	attendance_date = getdate(doc.shift_start)
-	if attendance_date >= getdate(frappe.flags.current_datetime or now_datetime()):
+	if attendance_date >= getdate(now) or (doc.shift_actual_end and now <= get_datetime(doc.shift_actual_end)):
 		return
 
 	frappe.enqueue(
@@ -570,22 +574,42 @@ def heal_attendance_for_date(employee, shift, attendance_date):
 	Recomputes from the full set of check-ins; only reposts when the day now
 	qualifies as present (Present/Half Day). A still-Absent recompute is a no-op so
 	a single late punch never disturbs an existing Absent record.
+
+	Follows the rules of the hourly batch (Shift Type._process): nothing for people who are
+	not tracked, on holidays, or for a shift without auto attendance; and a day that a
+	submitted salary slip has paid stays as it is, with the reason on the check-in.
 	"""
+	from indian_hrms_compliance.hr.attendance_lock import check_not_paid
+	from indian_hrms_compliance.hr.doctype.attendance.attendance import repost_attendance
+	from indian_hrms_compliance.hr.untracked import untracked
+
+	shift_type = frappe.get_cached_doc("Shift Type", shift)
+	if (
+		shift_type.has_incorrect_shift_config()
+		or getdate(attendance_date) < getdate(shift_type.process_attendance_after)
+		or employee in untracked()
+		or not shift_type.should_mark_attendance(employee, getdate(attendance_date))
+	):
+		return
+
 	result = recompute_status_for_date(employee, shift, attendance_date)
 	if not result or result.status == "Absent":
 		return
 
-	from indian_hrms_compliance.hr.doctype.attendance.attendance import repost_attendance
-
-	repost_attendance(
-		employee,
-		attendance_date,
-		shift,
-		result.status,
-		working_hours=result.working_hours,
-		late_entry=result.late_entry,
-		early_exit=result.early_exit,
-		in_time=result.in_time,
-		out_time=result.out_time,
-		logs=result.logs,
-	)
+	try:
+		frappe.db.savepoint("attendance_creation")
+		check_not_paid(employee, attendance_date, attendance_date, _("attendance"))
+		repost_attendance(
+			employee,
+			attendance_date,
+			shift,
+			result.status,
+			working_hours=result.working_hours,
+			late_entry=result.late_entry,
+			early_exit=result.early_exit,
+			in_time=result.in_time,
+			out_time=result.out_time,
+			logs=result.logs,
+		)
+	except frappe.ValidationError as e:
+		handle_attendance_exception([log.name for log in result.logs if not log.attendance], e)

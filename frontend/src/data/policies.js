@@ -6,9 +6,9 @@ export const pendingPolicies = createResource({
 	cache: "indian_hrms_compliance:pending_policies",
 })
 
+// loaded by the page that shows them
 export const acknowledgedPolicies = createResource({
 	url: "indian_hrms_compliance.api.get_acknowledged_policies",
-	auto: true,
 	cache: "indian_hrms_compliance:acknowledged_policies",
 })
 

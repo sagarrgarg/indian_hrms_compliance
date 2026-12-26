@@ -294,7 +294,7 @@ class TestWhoGetsTheDigests(SettingsCase):
 		holders = set(
 			frappe.get_all("Has Role", filters={"role": "HR User", "parenttype": "User"}, pluck="parent")
 		)
-		self.assertTrue(set(compliance_calendar._hr_role_users()) <= holders)
+		self.assertTrue(set(compliance_calendar._hr_role_users(None)) <= holders)
 
 		store("missing_attendance_notify_hr", 0)
 		self.assertEqual(missing_attendance.get_settings().notify_hr, 0)

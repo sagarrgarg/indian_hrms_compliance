@@ -6,6 +6,8 @@
 The grievance lifecycle is:
   Open → Manager Review → HR Review → Skip-Level Review → Resolved
                                                         ↘ Invalid
+Whoever it waits for gets a ToDo and may finish it (let_reviewer_open). HR also takes it up
+or closes it from the app's Approvals (triage).
 
 SLA breach reminders are driven by sla_due_date — set on validate from
 the severity / Grievance Type defaults / HR Settings fallbacks.
@@ -84,19 +86,54 @@ def _severity_sla_days(severity):
 
 def route_grievance_todos(doc, method=None):
 	"""on_update: when workflow_state advances, route a ToDo to the right
-	approver. Idempotent — keyed on (reference, allocated_to, state).
+	approver and close the ones of the steps before. Idempotent — keyed on
+	(reference, allocated_to, state).
 
 	Open → Manager Review: ToDo to raised_by.reports_to
 	Manager Review → HR Review: ToDo to HR User role holders in Company
 	HR Review → Skip-Level: ToDo to manager's reports_to
 	"""
 	state = doc.workflow_state
-	if state not in ("Manager Review", "HR Review", "Skip-Level Review"):
-		return
-
-	recipients = _resolve_workflow_recipients(doc, state)
+	reviewing = state in ("Manager Review", "HR Review", "Skip-Level Review")
+	recipients = _resolve_workflow_recipients(doc, state) if reviewing else set()
+	_close_earlier_todos(doc, state, recipients)
 	for user in recipients:
 		_upsert_grievance_todo(doc, user, state)
+
+
+def _close_earlier_todos(doc, state, reviewers=()):
+	"""The reminders go to whoever holds an open ToDo: a step that is over holds none. Whoever
+	reviewed it then can still read the grievance, but no longer decide it."""
+	over = set()
+	for todo in frappe.get_all(
+		"ToDo",
+		filters={"reference_type": "Employee Grievance", "reference_name": doc.name},
+		fields=["name", "description", "status", "allocated_to"],
+	):
+		if any(f"[{step}]" in (todo.description or "") for step in WORKFLOW_TO_STATUS if step != state):
+			over.add(todo.allocated_to)
+			if todo.status == "Open":
+				frappe.db.set_value("ToDo", todo.name, "status", "Closed")
+	over -= set(reviewers)
+	if over:
+		frappe.db.set_value(
+			"DocShare",
+			{"share_doctype": "Employee Grievance", "share_name": doc.name, "user": ("in", list(over))},
+			{"write": 0, "submit": 0},
+		)
+
+
+def triage(doc, valid: bool, note: str):
+	"""HR's answer in the app's Approvals to a grievance nobody has taken up: HR looks into it,
+	or it is closed as Invalid. The state is what the status follows (compute_sla_due_date)."""
+	state = "HR Review" if valid else "Invalid"
+	values = {"status": WORKFLOW_TO_STATUS[state], "cause_of_grievance": doc.cause_of_grievance or note}
+	if doc.meta.has_field("workflow_state"):
+		# no step of the workflow leads there, so it is not left to the workflow to move it
+		values["workflow_state"] = state
+	doc.db_set(values)
+	doc.flags.ignore_permissions = True
+	doc.save() if valid else doc.submit()
 
 
 def _resolve_workflow_recipients(doc, state):
@@ -119,10 +156,10 @@ def _usual_recipients(doc, state):
 			if u:
 				recipients.add(u)
 	elif state == "HR Review":
-		# HR Users + HR Managers
-		from indian_hrms_compliance.hr.utils import get_users_with_roles
+		from indian_hrms_compliance.hr.utils import hr_of_company
 
-		recipients.update(get_users_with_roles("HR User", "HR Manager"))
+		company = doc.get("company") or frappe.db.get_value("Employee", doc.raised_by, "company")
+		recipients.update(hr_of_company(company, "HR User", "HR Manager"))
 	elif state == "Skip-Level Review":
 		# Skip-level = raised_by → reports_to → reports_to
 		mgr = frappe.db.get_value("Employee", doc.raised_by, "reports_to")
@@ -137,10 +174,18 @@ def _usual_recipients(doc, state):
 
 def let_reviewer_open(grievance, user):
 	"""A grievance is open to its raiser and HR (hr/employee_access.py), and to the manager it is
-	sent to for review."""
-	if not frappe.has_permission("Employee Grievance", "write", doc=grievance, user=user):
+	sent to for review. Resolving it submits it, which only the HR Manager's role allows."""
+	if not all(
+		frappe.has_permission("Employee Grievance", ptype, doc=grievance, user=user)
+		for ptype in ("write", "submit")
+	):
 		frappe.share.add_docshare(
-			"Employee Grievance", grievance, user, write=1, flags={"ignore_share_permission": True}
+			"Employee Grievance",
+			grievance,
+			user,
+			write=1,
+			submit=1,
+			flags={"ignore_share_permission": True},
 		)
 
 
@@ -259,12 +304,13 @@ def send_overdue_grievance_reminders():
 	if not int(_hr_setting("send_overdue_grievance_hr_digest", 1) or 0):
 		return
 	recipients_role = hr_alerts_role()
-	from indian_hrms_compliance.hr.utils import get_users_with_roles
+	from indian_hrms_compliance.hr.utils import rows_for_hr
 
-	hr_users = get_users_with_roles(recipients_role)
-	if not hr_users:
-		return
+	for users, rows in rows_for_hr(overdue, recipients_role):
+		_mail_overdue_digest(users, rows, today_d)
 
+
+def _mail_overdue_digest(hr_users, overdue, today_d):
 	by_company = defaultdict(list)
 	for g in overdue:
 		by_company[g.company].append(g)
@@ -314,6 +360,37 @@ def send_overdue_grievance_reminders():
 # ---- workflow setup ----
 
 
+# an HR Manager without the HR User role works on an HR Review too, and the manager one level up
+# finishes the one that was escalated to them (only they and HR can write to it)
+MORE_STATES = [
+	{"state": "HR Review", "doc_status": "0", "allow_edit": "HR Manager"},
+	{"state": "Skip-Level Review", "doc_status": "0", "allow_edit": "Employee"},
+]
+MORE_TRANSITIONS = [
+	{"state": state, "action": action, "next_state": to, "allowed": role, "allow_self_approval": 1}
+	for state, action, to, role in (
+		("HR Review", "Escalate to Skip-Level", "Skip-Level Review", "HR Manager"),
+		("HR Review", "Resolve", "Resolved", "HR Manager"),
+		("HR Review", "Mark Invalid", "Invalid", "HR Manager"),
+		("Skip-Level Review", "Resolve", "Resolved", "Employee"),
+		("Skip-Level Review", "Mark Invalid", "Invalid", "Employee"),
+	)
+]
+
+
+def let_reviewers_finish():
+	"""Add the steps above to a workflow made before them; one that somebody changed since
+	(another number of steps) stays as it is."""
+	if not frappe.db.exists("Workflow", GRIEVANCE_WORKFLOW):
+		return
+	workflow = frappe.get_doc("Workflow", GRIEVANCE_WORKFLOW)
+	if (len(workflow.states), len(workflow.transitions)) != (6, 8):
+		return
+	workflow.extend("states", MORE_STATES)
+	workflow.extend("transitions", MORE_TRANSITIONS)
+	workflow.save(ignore_permissions=True)
+
+
 def setup_grievance_workflow():
 	"""Idempotent — creates the Workflow, its States and Actions if missing."""
 	state_specs = [
@@ -353,6 +430,7 @@ def setup_grievance_workflow():
 				{"state": "Manager Review", "doc_status": "0", "allow_edit": "Employee"},
 				{"state": "HR Review", "doc_status": "0", "allow_edit": "HR User"},
 				{"state": "Skip-Level Review", "doc_status": "0", "allow_edit": "HR Manager"},
+				*MORE_STATES,
 				{"state": "Resolved", "doc_status": "1", "allow_edit": "HR Manager"},
 				{"state": "Invalid", "doc_status": "1", "allow_edit": "HR Manager"},
 			],
@@ -365,6 +443,7 @@ def setup_grievance_workflow():
 				{"state": "HR Review", "action": "Mark Invalid", "next_state": "Invalid", "allowed": "HR User", "allow_self_approval": 1},
 				{"state": "Skip-Level Review", "action": "Resolve", "next_state": "Resolved", "allowed": "HR Manager", "allow_self_approval": 1},
 				{"state": "Skip-Level Review", "action": "Mark Invalid", "next_state": "Invalid", "allowed": "HR Manager", "allow_self_approval": 1},
+				*MORE_TRANSITIONS,
 			],
 		}
 	).insert(ignore_permissions=True)

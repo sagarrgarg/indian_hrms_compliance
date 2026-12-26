@@ -91,8 +91,14 @@ def create_virtual_record(
 	"""Make the virtual record of a real, active employee in another company."""
 	from indian_hrms_compliance.hr.joiner_gate import approved_path
 
+	from indian_hrms_compliance.api import _hr_company_scope
+
 	_check_maker()
 	original = frappe.get_doc("Employee", employee)
+	original.check_permission("read")
+	scope = _hr_company_scope(frappe.session.user)
+	if scope is not None and company and company not in scope:
+		frappe.throw(_("You do not look after {0}.").format(company), frappe.PermissionError)
 	if original.status != "Active":
 		frappe.throw(_("Only an active employee can have a virtual record."))
 	if original.get("is_virtual_employee"):
@@ -153,7 +159,7 @@ def create_virtual_record(
 	doc.add_comment(
 		"Info",
 		_("Virtual record of {0} ({1}), made by {2}.").format(
-			original.employee_name, original.name, frappe.session.user
+			original.employee_name, original.name, frappe.utils.get_fullname(frappe.session.user)
 		),
 	)
 	return doc.name

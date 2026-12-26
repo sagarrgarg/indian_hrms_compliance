@@ -30,6 +30,7 @@
   "column_break_reco",
   "generate_confirmation_letter",
   "confirmation_letter",
+  "undo_details",
   "amended_from"
  ],
  "fields": [
@@ -177,6 +178,17 @@
    "read_only": 1
   },
   {
+   "description": "What cancelling this review puts back.",
+   "fieldname": "undo_details",
+   "fieldtype": "Long Text",
+   "hidden": 1,
+   "label": "Before the Review",
+   "no_copy": 1,
+   "print_hide": 1,
+   "read_only": 1,
+   "report_hide": 1
+  },
+  {
    "fieldname": "amended_from",
    "fieldtype": "Link",
    "label": "Amended From",
@@ -188,7 +200,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-05-28 12:00:00.000000",
+ "modified": "2026-12-27 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Probation Review",

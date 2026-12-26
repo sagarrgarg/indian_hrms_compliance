@@ -70,22 +70,18 @@ indian_hrms_compliance.PerformanceFeedback = class PerformanceFeedback {
 	}
 
 	get_feedback_criteria_data() {
-		let me = this;
+		// an appraisal made from the monthly scores may have no template: words only
+		const template = this.frm.doc.appraisal_template;
+		if (!template) return Promise.resolve([]);
 
-		return new Promise((resolve) => {
-			frappe.db
-				.get_doc("Appraisal Template", me.frm.doc.appraisal_template)
-				.then(({ rating_criteria }) => {
-					const criteria_list = [];
-					rating_criteria.forEach((entry) => {
-						criteria_list.push({
-							criteria: entry.criteria,
-							per_weightage: entry.per_weightage,
-						});
-					});
-					resolve(criteria_list);
-				});
-		});
+		return frappe.db
+			.get_doc("Appraisal Template", template)
+			.then(({ rating_criteria }) =>
+				(rating_criteria || []).map(({ criteria, per_weightage }) => ({
+					criteria,
+					per_weightage,
+				})),
+			);
 	}
 
 	show_add_feedback_dialog(criteria_data) {
@@ -105,7 +101,7 @@ indian_hrms_compliance.PerformanceFeedback = class PerformanceFeedback {
 					doc: me.frm.doc,
 					args: {
 						feedback: data.feedback,
-						feedback_ratings: data.feedback_ratings,
+						feedback_ratings: data.feedback_ratings || [],
 					},
 					freeze: true,
 					callback: function (r) {
@@ -144,6 +140,7 @@ indian_hrms_compliance.PerformanceFeedback = class PerformanceFeedback {
 				label: "Feedback Rating",
 				fieldtype: "Table",
 				fieldname: "feedback_ratings",
+				hidden: !criteria_data.length,
 				cannot_add_rows: true,
 				data: criteria_data,
 				fields: [
@@ -173,6 +170,7 @@ indian_hrms_compliance.PerformanceFeedback = class PerformanceFeedback {
 	}
 
 	async can_create() {
+		if (this.frm.doc.docstatus) return false; // submitted: the score stands
 		const is_employee =
 			(await frappe.db.get_value("Employee", { user_id: frappe.session.user }, "name"))
 				?.message?.name || false;

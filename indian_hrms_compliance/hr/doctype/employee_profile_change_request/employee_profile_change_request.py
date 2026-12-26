@@ -53,6 +53,7 @@ from indian_hrms_compliance.hr.employee_lock import (
 	plain,
 	table_rows,
 )
+from indian_hrms_compliance.utils.jobs import on_its_own
 
 DOCTYPE = "Employee Profile Change Request"
 HR_ROLES = ("HR Manager", "HR User", "System Manager")
@@ -1031,7 +1032,9 @@ def get_my_profile_change_requests(limit: int = 20) -> list[dict]:
 		r["fields"] = labels.get(r.name, [])
 		r["change_count"] = len(r["fields"])
 		r["mine"] = (r.raised_by or frappe.session.user) == frappe.session.user
-		r["raised_by"] = frappe.utils.get_fullname(r.raised_by) if r.raised_by else None
+		# people are shown by name, never by login
+		for field in ("raised_by", "reviewed_by"):
+			r[field] = frappe.utils.get_fullname(r[field]) if r[field] else None
 		# HR raised it and this login may decide: the card with Approve and Reject
 		if r.status == "Submitted" and not r["mine"]:
 			doc = frappe.get_doc(DOCTYPE, r.name)
@@ -1431,18 +1434,19 @@ def hand_over_open_requests():
 	for name in frappe.get_all(
 		DOCTYPE, filters={"status": "Submitted", "waits_for": THE_EMPLOYEE}, pluck="name"
 	):
-		doc = frappe.get_doc(DOCTYPE, name)
-		if decider(doc) == THE_EMPLOYEE:
-			continue
-		doc.db_set("waits_for", THE_APPROVER)
-		_tell(
-			[doc.raised_by, *approvers(doc.employee, doc.company)],
-			_("{0} cannot be approved in the app: {1}. It needs a letter signed by the employee.").format(
-				name, why_employee_cannot_decide(_employee(doc.employee), doc.submitted_at)
-			),
-			doc,
-			desk=True,
-		)
+		with on_its_own(f"Handing over {name}"):
+			doc = frappe.get_doc(DOCTYPE, name)
+			if decider(doc) == THE_EMPLOYEE:
+				continue
+			doc.db_set("waits_for", THE_APPROVER)
+			_tell(
+				[doc.raised_by, *approvers(doc.employee, doc.company)],
+				_("{0} cannot be approved in the app: {1}. It needs a letter signed by the employee.").format(
+					name, why_employee_cannot_decide(_employee(doc.employee), doc.submitted_at)
+				),
+				doc,
+				desk=True,
+			)
 
 
 def approvers(employee, company, but=()) -> list:

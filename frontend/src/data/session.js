@@ -24,6 +24,18 @@ function handleLogin(response) {
 	}
 }
 
+// While the session still stands: this phone gets no more messages of the person who leaves it.
+async function stopPush() {
+	const stopping = async () => {
+		const { teardownNativePush } = await import("@/composables/useNativePush")
+		await teardownNativePush()
+		await window.frappePushNotification?.disableNotification()
+	}
+	// without a network nobody waits longer than this to log out
+	const enough = new Promise((resolve) => setTimeout(resolve, 4000))
+	await Promise.race([stopping().catch(() => {}), enough])
+}
+
 export const session = reactive({
 	login: async (email, password) => {
 		const response = await call("login", { usr: email, pwd: password })
@@ -37,16 +49,8 @@ export const session = reactive({
 	},
 	logout: createResource({
 		url: "logout",
+		validate: stopPush, // awaited before the request
 		async onSuccess() {
-			// In the native shell, unhook this device from the site's push so the
-			// user stops getting this company's notifications after logout.
-			try {
-				const { teardownNativePush } = await import("@/composables/useNativePush")
-				await teardownNativePush()
-			} catch (e) {
-				/* best-effort */
-			}
-
 			userResource.reset()
 			employeeResource.reset()
 			await forgetCachedData()

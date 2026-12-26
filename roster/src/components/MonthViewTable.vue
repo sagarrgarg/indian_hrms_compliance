@@ -268,7 +268,7 @@
 <script setup lang="ts">
 import { ref, computed, watch } from "vue";
 import colors from "tailwindcss/colors";
-import { Avatar, Autocomplete, FeatherIcon, createResource } from "frappe-ui";
+import { Avatar, Autocomplete, FeatherIcon, createResource, frappeRequest } from "frappe-ui";
 import { Dayjs } from "dayjs";
 
 import { dayjs, raiseToast } from "../utils";
@@ -390,9 +390,22 @@ const hasSameShift = (employee: string, day: string) =>
 
 // RESOURCES
 
+// Whoever clicks through the months gets the month asked for last, however long the answers of
+// the others take.
+let latest: Promise<any>;
+const fetchLatest = (options: object): Promise<any> => {
+	const mine = (latest = frappeRequest(options));
+	const unlessNewer = (answer: any) => (mine === latest ? answer : latest);
+	return mine.then(unlessNewer, (error: any) => {
+		if (mine !== latest) return latest;
+		throw error;
+	});
+};
+
 const events = createResource({
 	url: "indian_hrms_compliance.api.roster.get_events",
 	auto: true,
+	resourceFetcher: fetchLatest,
 	makeParams() {
 		return {
 			month_start: props.firstOfMonth.format("YYYY-MM-DD"),
@@ -405,6 +418,7 @@ const events = createResource({
 		loading.value = false;
 	},
 	onError(error: { messages: string[] }) {
+		loading.value = false;
 		raiseToast("error", error.messages[0]);
 	},
 	transform: (data: Events) => {

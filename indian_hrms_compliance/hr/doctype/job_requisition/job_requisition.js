@@ -185,6 +185,15 @@ frappe.ui.form.on("Job Requisition", {
 		frm.trigger("handle_duplicate_check");
 	},
 
+	// the form is one for all requisitions: the answer was about this one
+	after_save(frm) {
+		frm.duplicate_confirmed = false;
+	},
+
+	onload(frm) {
+		frm.duplicate_confirmed = false;
+	},
+
 	handle_duplicate_check(frm) {
 		if (!frm.is_new() || frm.duplicate_confirmed) return;
 		frappe.validated = false;
@@ -199,7 +208,7 @@ frappe.ui.form.on("Job Requisition", {
 			frappe.confirm(
 				__(
 					"A Job Requisition already exists for {0} requested by {1} for the same department.<br> Do you want to continue?",
-					[frm.doc.designation.bold(), (frm.doc.requested_by || "").bold()],
+					[frm.doc.designation.bold(), (frm.doc.requested_by_name || frm.doc.requested_by || "").bold()],
 				),
 				() => {
 					frm.duplicate_confirmed = true;

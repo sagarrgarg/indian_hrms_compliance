@@ -3,6 +3,7 @@
 
 frappe.ui.form.on("Appraisal", {
 	refresh(frm) {
+		frm.ignore_doctypes_on_cancel_all = ["Employee Performance Feedback"];
 		if (!frm.doc.__islocal) {
 			frm.trigger("add_custom_buttons");
 			frm.trigger("show_feedback_history");

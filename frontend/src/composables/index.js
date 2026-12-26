@@ -44,6 +44,16 @@ export class FileAttachment {
 					fieldname: fieldName,
 				})
 			}
+			reader.onerror = () => {
+				toast({
+					title: "Error",
+					text: `Could not read the file ${this.fileName}. Choose it again.`,
+					icon: "alert-circle",
+					position: "bottom-center",
+					iconClasses: "text-red-500",
+				})
+				reject(reader.error)
+			}
 			reader.readAsDataURL(this.fileObj)
 		})
 	}

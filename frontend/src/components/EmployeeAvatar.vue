@@ -22,7 +22,8 @@
 <script setup>
 import { computed } from "vue"
 import { Avatar } from "frappe-ui"
-import { getEmployeeInfo, getEmployeeInfoByUserID } from "@/data/employees"
+import { getEmployeeInfo } from "@/data/employees"
+import { personOf } from "@/data/people"
 
 const props = defineProps({
 	employeeID: {
@@ -47,7 +48,8 @@ const employee = computed(() => {
 	if (props.employeeID) {
 		return getEmployeeInfo(props.employeeID)
 	} else if (props.userID) {
-		return getEmployeeInfoByUserID(props.userID)
+		const person = personOf(props.userID)
+		return { employee_name: person?.full_name, image: person?.image }
 	}
 })
 </script>

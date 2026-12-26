@@ -8,9 +8,11 @@ from frappe.query_builder import DocType
 
 import erpnext
 
+from indian_hrms_compliance.hr.employee_access import within_companies
 from indian_hrms_compliance.payroll.utils import get_conditions
 
 
+@within_companies
 def execute(filters=None):
 	mode_of_payments = get_payment_modes()
 

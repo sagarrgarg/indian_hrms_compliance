@@ -315,7 +315,7 @@ def _check_task_owner_inactive() -> list[dict]:
 			"detail": _(
 				"The owner (DRI) {0} of Active task '{1}' is a disabled user account. "
 				"Reassign the task."
-			).format(r.task_owner, r.task_name or r.name),
+			).format(frappe.utils.get_fullname(r.task_owner), r.task_name or r.name),
 			"escalate_to": None,
 		}
 		for r in rows

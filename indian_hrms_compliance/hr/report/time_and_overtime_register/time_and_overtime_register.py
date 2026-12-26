@@ -22,6 +22,8 @@ Each day is ONE of:
         (hr/state_rules.py), else HR Settings (9h and 48h).
         OT per week = GREATER of the two (never both).
     Permitted = net - OT.
+    A week that began before From Date is counted from its Monday, and the period gets what its
+    own days added: the overtime of a week over two months is neither lost nor booked twice.
 
 Comp-off suggestion:
     Comp-Off Given = comp-offs already raised (Compensatory Leave Request)
@@ -46,9 +48,11 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, add_months, cint, escape_html, flt, get_first_day, getdate
 
+from indian_hrms_compliance.hr.employee_access import within_companies
 from indian_hrms_compliance.hr.state_rules import work_rules
 
 
+@within_companies
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
 	if not filters.get("company"):
@@ -58,10 +62,14 @@ def execute(filters=None):
 
 
 def _data(filters, weekly=False):
-	rows = _attendance_rows(filters)
-	holidays = _holiday_dates(list({r.employee for r in rows}), filters, rows)
+	first = getdate(filters.from_date) if filters.get("from_date") else None
+	read = frappe._dict(filters)
+	if first:
+		read.from_date = add_days(first, -first.weekday())
+	rows = _attendance_rows(read)
+	holidays = _holiday_dates(list({r.employee for r in rows}), read, rows)
 	rules = work_rules([r.employee for r in rows])
-	return _compute(rows, _ot_settings(), holidays, _compoff_dates(filters), weekly, rules)
+	return _compute(rows, _ot_settings(), holidays, _compoff_dates(read), weekly, rules, first)
 
 
 def pays_overtime() -> bool:
@@ -214,7 +222,7 @@ def _compoff_dates(filters):
 
 def _attendance_rows(filters):
 	conds = [
-		["docstatus", "<", 2],
+		["docstatus", "=", 1],
 		["company", "=", filters.company],
 		["status", "in", ["Present", "Half Day", "Work From Home"]],
 	]
@@ -242,7 +250,8 @@ def _attendance_rows(filters):
 	)
 
 
-def _compute(rows, s, holidays, compoff, weekly=False, rules=None):
+def _compute(rows, s, holidays, compoff, weekly=False, rules=None, first=None):
+	"""``first``: the period starts here; the rows before it only open its first week."""
 	from datetime import date
 
 	rules = rules or {}
@@ -254,6 +263,8 @@ def _compute(rows, s, holidays, compoff, weekly=False, rules=None):
 	comp_emp = defaultdict(int)
 	comp_emp_week = defaultdict(int)
 	for emp, dstr in compoff:
+		if first and getdate(dstr) < first:
+			continue
 		comp_emp[emp] += 1
 		iso = getdate(dstr).isocalendar()
 		comp_emp_week[(emp, (iso[0], iso[1]))] += 1
@@ -262,7 +273,18 @@ def _compute(rows, s, holidays, compoff, weekly=False, rules=None):
 	wk = defaultdict(
 		lambda: {"net": 0.0, "ot_net": 0.0, "dot": 0.0, "days": 0, "wo": 0, "wo_pay": 0.0, "wo_unclocked": 0}
 	)
+	before = defaultdict(lambda: {"ot_net": 0.0, "dot": 0.0})
 	for r in rows:
+		if first and getdate(r.attendance_date) < first:
+			dstr = str(r.attendance_date)
+			if dstr in holidays.get(r.employee, ()) or (r.employee, dstr) in compoff:
+				continue
+			iso = getdate(r.attendance_date).isocalendar()
+			net = max(0.0, flt(r.working_hours) - s.lunch_hours)
+			earlier = before[(r.employee, (iso[0], iso[1]))]
+			earlier["ot_net"] += net
+			earlier["dot"] += max(0.0, net - (rule(r.employee, "daily") or s.daily))
+			continue
 		emp_meta[r.employee] = (r.employee_name, r.department)
 		dstr = str(r.attendance_date)
 		iso = getdate(r.attendance_date).isocalendar()
@@ -292,10 +314,14 @@ def _compute(rows, s, holidays, compoff, weekly=False, rules=None):
 		bucket["net"] += net
 		bucket["days"] += 1
 
-	def split(emp, b):
+	def split(emp, week, b):
 		# Weekly OT is measured against clocked hours only (ot_net), never imputed.
-		w_ot = max(0.0, b["ot_net"] - (rule(emp, "weekly") or s.weekly))
-		return max(b["dot"], w_ot), b["dot"], w_ot
+		limit = rule(emp, "weekly") or s.weekly
+		earlier = before.get((emp, week)) or {"ot_net": 0.0, "dot": 0.0}
+		w_before = max(0.0, earlier["ot_net"] - limit)
+		w_ot = max(0.0, earlier["ot_net"] + b["ot_net"] - limit)
+		ot = max(earlier["dot"] + b["dot"], w_ot) - max(earlier["dot"], w_before)
+		return ot, b["dot"], w_ot - w_before
 
 	def row(emp, days, net, dot, wot, ot, wo, given, wo_pay, wo_unclocked, week=None):
 		d = {
@@ -323,7 +349,7 @@ def _compute(rows, s, holidays, compoff, weekly=False, rules=None):
 	if weekly:
 		data = []
 		for (emp, w), b in sorted(wk.items(), key=lambda kv: (kv[0][0], kv[0][1])):
-			ot, dot, wot = split(emp, b)
+			ot, dot, wot = split(emp, w, b)
 			data.append(
 				row(
 					emp,
@@ -354,7 +380,7 @@ def _compute(rows, s, holidays, compoff, weekly=False, rules=None):
 		}
 	)
 	for (emp, w), b in wk.items():
-		ot, dot, wot = split(emp, b)
+		ot, dot, wot = split(emp, w, b)
 		a = agg[emp]
 		a["days"] += b["days"]
 		a["net"] += b["net"]

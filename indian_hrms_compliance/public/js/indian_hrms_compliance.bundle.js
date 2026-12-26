@@ -6,6 +6,7 @@ import "./utils";
 import "./utils/payroll_utils";
 import "./utils/leave_utils";
 import "./utils/print_utils";
+import "./utils/people";
 import "./utils/salary_approval";
 import "./salary_slip_deductions_report_filters.js";
 import "./overdue_policy_popup.js";

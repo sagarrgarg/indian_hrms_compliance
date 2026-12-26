@@ -2,11 +2,15 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, date_diff
 
-from indian_hrms_compliance.utils.holiday_list import get_holiday_list_for_employee
-
 from indian_hrms_compliance.hr.doctype.shift_assignment.shift_assignment import ShiftAssignment
-from indian_hrms_compliance.hr.doctype.shift_assignment_tool.shift_assignment_tool import create_shift_assignment
+from indian_hrms_compliance.hr.doctype.shift_assignment_tool.shift_assignment_tool import (
+	create_shift_assignment,
+)
 from indian_hrms_compliance.hr.doctype.shift_schedule.shift_schedule import get_or_insert_shift_schedule
+from indian_hrms_compliance.utils.holiday_list import (
+	get_holiday_list_ranges_for_employees,
+	get_holidays_in_ranges_map,
+)
 
 
 @frappe.whitelist()
@@ -155,6 +159,7 @@ def break_shift(assignment: str | ShiftAssignment, date: str) -> None:
 	status = assignment.status
 	end_date = assignment.end_date
 	shift_location = assignment.shift_location
+	schedule = assignment.shift_schedule_assignment
 
 	if date_diff(date, assignment.start_date) == 0:
 		assignment.cancel()
@@ -165,7 +170,7 @@ def break_shift(assignment: str | ShiftAssignment, date: str) -> None:
 
 	if not end_date or date_diff(end_date, date) > 0:
 		create_shift_assignment(
-			employee, company, shift_type, add_days(date, 1), end_date, status, shift_location
+			employee, company, shift_type, add_days(date, 1), end_date, status, shift_location, schedule
 		)
 
 
@@ -186,11 +191,20 @@ def insert_shift(
 		"shift_type": shift_type,
 		"status": status,
 		"shift_location": shift_location,
+		"docstatus": 1,
 	}
 	prev_shift = frappe.db.exists(dict({"end_date": add_days(start_date, -1)}, **filters))
 	next_shift = (
 		frappe.db.exists(dict({"start_date": add_days(end_date, 1)}, **filters)) if end_date else None
 	)
+
+	if prev_shift or next_shift:
+		# the shift next to it is made longer: only by who may change it, and only over free days
+		for name in filter(None, (prev_shift, next_shift)):
+			frappe.get_doc("Shift Assignment", name).check_permission("write")
+		frappe.get_doc(
+			{**filters, "docstatus": 0, "start_date": start_date, "end_date": end_date}
+		).validate_overlapping_shifts()
 
 	if prev_shift:
 		if next_shift:
@@ -207,23 +221,24 @@ def insert_shift(
 
 
 def get_holidays(month_start: str, month_end: str, employee_filters: dict[str, str]) -> dict[str, list[dict]]:
-	holidays = {}
-	holiday_lists = {}
-
-	for employee in frappe.get_list("Employee", filters=employee_filters, pluck="name"):
-		if not (
-			holiday_list := get_holiday_list_for_employee(employee, raise_exception=False, as_on=month_end)
-		):
-			continue
-		if holiday_list not in holiday_lists:
-			holiday_lists[holiday_list] = frappe.get_all(
-				"Holiday",
-				filters={"parent": holiday_list, "holiday_date": ["between", [month_start, month_end]]},
-				fields=["name as holiday", "holiday_date", "description", "weekly_off"],
-			)
-		holidays[employee] = holiday_lists[holiday_list].copy()
-
-	return holidays
+	companies = dict(
+		frappe.get_list(
+			"Employee", filters=employee_filters, fields=["name", "company"], as_list=True, limit=0
+		)
+	)
+	ranges = get_holiday_list_ranges_for_employees(companies, month_start, month_end)
+	return {
+		employee: [
+			{
+				"holiday": row.name,
+				"holiday_date": row.holiday_date,
+				"description": row.description,
+				"weekly_off": row.weekly_off,
+			}
+			for row in rows
+		]
+		for employee, rows in get_holidays_in_ranges_map(ranges).items()
+	}
 
 
 def get_leaves(month_start: str, month_end: str, employee_filters: dict[str, str]) -> dict[str, list[dict]]:

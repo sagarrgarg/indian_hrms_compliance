@@ -109,9 +109,11 @@ const getFilterOptions = (field: FilterField, listFilters: { company?: string } 
 		doctype: toTitleCase(field),
 		fields: ["name"],
 		filters: listFilters,
-		pageLength: 100,
+		pageLength: 99999,
 		auto: true,
 		onSuccess: (data: { name: string }[]) => {
+			// the departments of a company that is no longer the chosen one
+			if (listFilters.company && listFilters.company !== filters.company.model?.value) return;
 			const value = field === "company" ? defaultCompany.data : "";
 			filters[field].model = { value };
 			filters[field].options = data.map((item) => item.name);

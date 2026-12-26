@@ -176,7 +176,7 @@ class TestBuildRows(unittest.TestCase):
 		by_name = {s.name: s for s in slips}
 		with (
 			patch.object(pfg, "_get_eligible_salary_slips", return_value=slips),
-			patch.object(pfg, "_load_slip", side_effect=lambda name: by_name[name]),
+			patch.object(pfg, "slips_with_rows", side_effect=lambda names: [by_name[n] for n in names]),
 			patch.object(pfg, "_employee_uan", side_effect=lambda emp: uans.get(emp, "")),
 			patch.object(pfg, "eps_eligible", return_value=True),
 		):
