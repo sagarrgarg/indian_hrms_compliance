@@ -52,8 +52,13 @@ frappe.pages["payroll-control"].on_page_load = function (wrapper) {
 	});
 	fg.make();
 
+	// Setting the value fires this as well, also when it is the same one, and
+	// loadOverview sets it: without the check the page loads itself for ever.
 	fg.get_field("company").df.onchange = () => {
-		state.company = fg.get_value("company");
+		const company = fg.get_value("company");
+		if (!company || company === state.company) return;
+		state.company = company;
+		state.preview = null; // it was the other company's
 		loadOverview();
 	};
 
