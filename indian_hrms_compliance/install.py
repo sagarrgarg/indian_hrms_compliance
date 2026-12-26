@@ -1,8 +1,10 @@
 import click
+
 import frappe
 
 from indian_hrms_compliance import compat
 from indian_hrms_compliance.hr import approvers, employee_access
+from indian_hrms_compliance.hr.doctype.compliance_type import compliance_type
 from indian_hrms_compliance.setup import after_install as setup
 from indian_hrms_compliance.setup import seed_hiring_roles, sync_india_compliance_fields
 from indian_hrms_compliance.utils.settings import seed_missing_defaults
@@ -24,6 +26,8 @@ def after_install():
 	try:
 		print("Setting up Frappe HR...")
 		setup()
+		# the first company gets its return definitions from these
+		compliance_type.seed()
 		run_setup_patches()
 		seed_missing_defaults()
 		sync_india_compliance_fields()

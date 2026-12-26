@@ -19,6 +19,8 @@
   "description",
   "success_criteria",
   "detailed_description",
+  "compliance_section",
+  "compliance_types",
   "cover_section",
   "acting_dri",
   "col_break_cover",
@@ -113,6 +115,20 @@
    "depends_on": "detailed_description"
   },
   {
+   "fieldname": "compliance_section",
+   "fieldtype": "Section Break",
+   "label": "Returns and Documents",
+   "collapsible": 1,
+   "collapsible_depends_on": "eval:(doc.compliance_types || []).length || doc.__islocal"
+  },
+  {
+   "fieldname": "compliance_types",
+   "fieldtype": "Table",
+   "label": "Returns and Documents",
+   "options": "KRA Compliance Type",
+   "description": "Whoever holds this KRA files these returns and renews these documents. Give the KRA to somebody else and everything open goes with it."
+  },
+  {
    "fieldname": "cover_section",
    "fieldtype": "Section Break",
    "label": "Stand-in for the Accountable Person",
@@ -139,7 +155,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-26 19:10:00.000000",
+ "modified": "2026-12-26 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "KRA",

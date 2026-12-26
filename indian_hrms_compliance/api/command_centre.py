@@ -772,6 +772,32 @@ def _actions(scope):
 		),
 		money="amount_filed",
 	)
+	add(
+		_("Company documents expired"),
+		"Company Document",
+		where({"status": "Expired"}, employee=None),
+		tone="red",
+	)
+	add(
+		_("Company documents to renew"),
+		"Company Document",
+		where({"status": "Renewal Due"}, employee=None),
+		tone="amber",
+	)
+	add(
+		_("Returns and renewals nobody looks after"),
+		"Compliance Filing",
+		where(
+			{
+				"filing_status": ("in", OPEN_FILING),
+				"responsible_person": ("is", "not set"),
+				"due_date": ("<=", add_days(scope.today, 30)),
+			},
+			employee=None,
+		),
+		tone="blue",
+		hint=_("Due within 30 days. Put the kind in a KRA, or name a person on the row."),
+	)
 
 	_checks_not_enforced(actions)
 

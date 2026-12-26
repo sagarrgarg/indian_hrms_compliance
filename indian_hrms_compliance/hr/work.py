@@ -171,6 +171,26 @@ def target_for(task, employee: str | None, day=None) -> float:
 	return flt(task.get("target_value") if own is None else own)
 
 
+def kras_around(employee: str) -> set:
+	"""The KRAs the employee does, is the backup for, or answers for as the accountable person."""
+	company = frappe.db.get_value("Employee", employee, "company")
+	kras = {
+		row.kra
+		for holder, rows in _rows_of(in_force(companies=[company])).items()
+		for row in rows
+		if employee in (holder, row.backup)
+	}
+	for row in frappe.get_all(
+		"KRA",
+		filters={"status": "Active"},
+		or_filters={"dri": employee, "acting_dri": employee},
+		fields=["name", "dri", "acting_dri", "acting_until"],
+	):
+		if employee in (row.dri, effective_dri(row)):
+			kras.add(row.name)
+	return kras
+
+
 # ------------------------------------------------------------- the work of a designation
 
 
@@ -335,9 +355,11 @@ def _draft(employee, from_date, rows) -> str:
 def pass_on(kras=None):
 	"""What hangs on these KRAs goes to whoever holds them now. Runs after an assignment is
 	approved or cancelled; the nightly jobs do the same for those that start that day."""
+	from indian_hrms_compliance.hr import compliance_owner
 	from indian_hrms_compliance.hr.doctype.hrms_task.hrms_task import instantiate_due_tasks
 
 	instantiate_due_tasks(kras=kras)
+	compliance_owner.refresh(compliance_owner.companies_of(kras) if kras else None)
 
 
 # ---------------------------------------------------------------------- the employee's part

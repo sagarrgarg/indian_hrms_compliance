@@ -154,6 +154,7 @@ after_migrate = [
 	"indian_hrms_compliance.setup.seed_governance_profile",
 	"indian_hrms_compliance.setup.seed_backdated_attendance_role",
 	"indian_hrms_compliance.setup.seed_hiring_roles",
+	"indian_hrms_compliance.hr.doctype.compliance_type.compliance_type.seed",
 	# the roles above exist: HR Settings names who approves what
 	"indian_hrms_compliance.hr.approvers.seed",
 	# old virtual records get their link to the real employee (needs sync_custom_fields first)
@@ -213,6 +214,9 @@ permission_query_conditions = {
 	"Job Applicant": "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.applicant_query_conditions",
 	"Employee Profile Change Request": "indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request.get_permission_query_conditions",
 	"PWA Notification": "indian_hrms_compliance.hr.employee_access.notification_conditions",
+	# HR, and whoever looks after it
+	"Compliance Filing": "indian_hrms_compliance.hr.compliance_owner.filing_conditions",
+	"Company Document": "indian_hrms_compliance.hr.compliance_owner.document_conditions",
 	# their own, or their team's, whatever User Permissions the login has
 	**{doctype: "indian_hrms_compliance.hr.employee_access.query_conditions" for doctype in (*_OWN, *_TEAM)},
 	# an exit HR raised is kept from the person until it is approved
@@ -233,6 +237,8 @@ has_permission = {
 	"Job Applicant": "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.applicant_has_permission",
 	"Employee Profile Change Request": "indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request.has_permission",
 	"PWA Notification": "indian_hrms_compliance.hr.employee_access.notification_permission",
+	"Compliance Filing": "indian_hrms_compliance.hr.compliance_owner.has_permission",
+	"Company Document": "indian_hrms_compliance.hr.compliance_owner.has_permission",
 	**{doctype: "indian_hrms_compliance.hr.employee_access.has_permission" for doctype in (*_OWN, *_TEAM)},
 	"Exit Request": "indian_hrms_compliance.hr.doctype.exit_request.exit_request.has_permission",
 	# the papers on an Employee record are as private as its private fields

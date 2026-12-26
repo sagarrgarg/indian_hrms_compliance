@@ -1,0 +1,286 @@
+{
+ "actions": [],
+ "creation": "2026-12-26 18:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "editable_grid": 1,
+ "field_order": [
+  "document_type",
+  "title",
+  "company",
+  "column_break_what",
+  "status",
+  "branch",
+  "closed_on",
+  "closed_reason",
+  "validity_section",
+  "document_number",
+  "issued_by",
+  "file",
+  "original_kept_at",
+  "column_break_validity",
+  "no_expiry",
+  "valid_from",
+  "valid_till",
+  "renew_before_days",
+  "owner_section",
+  "kra",
+  "employee",
+  "employee_name",
+  "column_break_owner",
+  "responsible_person",
+  "named_by_hand",
+  "renewals_section",
+  "renewals",
+  "notes_section",
+  "notes"
+ ],
+ "fields": [
+  {
+   "fieldname": "document_type",
+   "fieldtype": "Link",
+   "label": "Kind",
+   "options": "Compliance Type",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "title",
+   "fieldtype": "Data",
+   "label": "Name",
+   "in_global_search": 1,
+   "description": "Only where there are several of the kind, as in: Fire certificate, second godown."
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "column_break_what",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "\nValid\nRenewal Due\nExpired\nClosed",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch",
+   "options": "Branch",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "closed_on",
+   "fieldtype": "Date",
+   "label": "Closed On",
+   "read_only": 1,
+   "no_copy": 1,
+   "depends_on": "closed_on"
+  },
+  {
+   "fieldname": "closed_reason",
+   "fieldtype": "Small Text",
+   "label": "Why It Was Closed",
+   "read_only": 1,
+   "no_copy": 1,
+   "depends_on": "closed_reason"
+  },
+  {
+   "fieldname": "validity_section",
+   "fieldtype": "Section Break",
+   "label": "Number and Validity"
+  },
+  {
+   "fieldname": "document_number",
+   "fieldtype": "Data",
+   "label": "Number",
+   "in_global_search": 1
+  },
+  {
+   "fieldname": "issued_by",
+   "fieldtype": "Data",
+   "label": "Issued By"
+  },
+  {
+   "fieldname": "file",
+   "fieldtype": "Attach",
+   "label": "Copy",
+   "no_copy": 1
+  },
+  {
+   "fieldname": "original_kept_at",
+   "fieldtype": "Data",
+   "label": "Original Is Kept At"
+  },
+  {
+   "fieldname": "column_break_validity",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "no_expiry",
+   "fieldtype": "Check",
+   "label": "No Expiry",
+   "default": "0"
+  },
+  {
+   "fieldname": "valid_from",
+   "fieldtype": "Date",
+   "label": "Valid From"
+  },
+  {
+   "fieldname": "valid_till",
+   "fieldtype": "Date",
+   "label": "Valid Till",
+   "in_list_view": 1,
+   "depends_on": "eval:!doc.no_expiry",
+   "mandatory_depends_on": "eval:!doc.no_expiry"
+  },
+  {
+   "fieldname": "renew_before_days",
+   "fieldtype": "Int",
+   "label": "Start Renewal Before (Days)",
+   "non_negative": 1,
+   "depends_on": "eval:!doc.no_expiry",
+   "description": "Empty on a new document: the usual days of its kind."
+  },
+  {
+   "fieldname": "owner_section",
+   "fieldtype": "Section Break",
+   "label": "Who Looks After It"
+  },
+  {
+   "fieldname": "kra",
+   "fieldtype": "Link",
+   "label": "KRA",
+   "options": "KRA",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_standard_filter": 1,
+   "description": "The KRA of the company that handles this kind. Whoever holds it looks after the document."
+  },
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "label": "Employee",
+   "options": "Employee",
+   "read_only": 1,
+   "no_copy": 1,
+   "ignore_user_permissions": 1
+  },
+  {
+   "fieldname": "employee_name",
+   "fieldtype": "Data",
+   "label": "Employee Name",
+   "fetch_from": "employee.employee_name",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "column_break_owner",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "responsible_person",
+   "fieldtype": "Link",
+   "label": "Responsible Person",
+   "options": "User",
+   "no_copy": 1,
+   "ignore_user_permissions": 1,
+   "description": "Comes from the KRA. Write another person to overrule it for this document; empty it to go back."
+  },
+  {
+   "fieldname": "named_by_hand",
+   "fieldtype": "Check",
+   "label": "Named by Hand",
+   "default": "0",
+   "read_only": 1,
+   "no_copy": 1,
+   "depends_on": "named_by_hand"
+  },
+  {
+   "fieldname": "renewals_section",
+   "fieldtype": "Section Break",
+   "label": "Earlier Versions",
+   "depends_on": "eval:(doc.renewals || []).length"
+  },
+  {
+   "fieldname": "renewals",
+   "fieldtype": "Table",
+   "label": "Earlier Versions",
+   "options": "Company Document Version",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "notes_section",
+   "fieldtype": "Section Break",
+   "label": "Notes",
+   "collapsible": 1,
+   "collapsible_depends_on": "notes"
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Notes"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-26 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "HR",
+ "name": "Company Document",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "report": 1,
+   "share": 1,
+   "read": 1,
+   "role": "HR Manager",
+   "create": 1,
+   "write": 1
+  },
+  {
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "report": 1,
+   "share": 1,
+   "read": 1,
+   "role": "HR User",
+   "create": 1,
+   "write": 1
+  },
+  {
+   "role": "Employee",
+   "read": 1
+  }
+ ],
+ "sort_field": "valid_till",
+ "sort_order": "ASC",
+ "states": [],
+ "autoname": "format:CDOC-{#####}",
+ "naming_rule": "Expression",
+ "title_field": "title",
+ "track_changes": 1,
+ "show_title_field_in_link": 1,
+ "search_fields": "title,document_number,company"
+}

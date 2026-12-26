@@ -8,6 +8,12 @@ frappe.ui.form.on("KRA", {
 		);
 	},
 
+	// the returns and documents are those of the KRA's own company, unless HR writes another
+	company(frm) {
+		(frm.doc.compliance_types || []).forEach((row) => (row.for_company = frm.doc.company));
+		frm.refresh_field("compliance_types");
+	},
+
 	refresh(frm) {
 		if (frm.is_new()) return;
 		frm.trigger("show_work");
@@ -64,7 +70,35 @@ frappe.ui.form.on("KRA", {
 				__("No jobs yet."),
 			),
 		];
-		frm.get_field("work_html").$wrapper.html(html.join(""));
+		if ((work.kinds || []).length) {
+			html.push(
+				table(
+					__("Returns and Documents"),
+					[__("What"), __("Company"), __("Open"), __("Next")],
+					work.kinds.map((row) => [
+						esc(row.kind),
+						esc(row.company),
+						row.no_dates
+							? `<a data-dates="${esc(row.kind)}" data-company="${esc(row.company)}">${__("Enter its due dates")}</a>`
+							: row.count,
+						row.next
+							? `${link(row.doctype, row.next.name, row.next.label)}${
+									row.next.day ? ` · ${frappe.datetime.str_to_user(row.next.day)}` : ""
+								}`
+							: "",
+					]),
+				),
+			);
+		}
+		frm.get_field("work_html")
+			.$wrapper.html(html.join(""))
+			.find("[data-dates]")
+			.on("click", (e) =>
+				frappe.new_doc("Compliance Return Definition", {
+					return_type: e.currentTarget.dataset.dates,
+					company: e.currentTarget.dataset.company,
+				}),
+			);
 	},
 
 	give(frm) {
@@ -117,5 +151,11 @@ frappe.ui.form.on("KRA", {
 			__("Give {0} to Somebody", [frm.doc.title]),
 			__("Make Drafts"),
 		);
+	},
+});
+
+frappe.ui.form.on("KRA Compliance Type", {
+	compliance_types_add(frm, cdt, cdn) {
+		frappe.model.set_value(cdt, cdn, "for_company", frm.doc.company);
 	},
 });

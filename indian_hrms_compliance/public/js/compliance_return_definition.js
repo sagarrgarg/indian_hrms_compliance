@@ -8,6 +8,21 @@
 //     for the current FY of the doc's Company.
 
 frappe.ui.form.on("Compliance Return Definition", {
+	setup(frm) {
+		frm.set_query("return_type", () => ({ filters: { kind: "Return" } }));
+		frm.set_query("responsible_person", () => ({ filters: { enabled: 1, user_type: "System User" } }));
+	},
+
+	// the usual dates, for HR to check
+	return_type(frm) {
+		if (!frm.is_new() || !frm.doc.return_type) return;
+		frappe.db
+			.get_value("Compliance Type", frm.doc.return_type, ["frequency", "due_offset_days", "due_offset_from"])
+			.then(({ message }) => {
+				if (message?.frequency) frm.set_value(message);
+			});
+	},
+
 	refresh(frm) {
 		if (frm.is_new()) return;
 		if (!frm.doc.applicable) return;

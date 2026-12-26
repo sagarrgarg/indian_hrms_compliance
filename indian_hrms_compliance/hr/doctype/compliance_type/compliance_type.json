@@ -1,0 +1,152 @@
+{
+ "actions": [],
+ "creation": "2026-12-26 18:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "editable_grid": 1,
+ "field_order": [
+  "type_name",
+  "kind",
+  "column_break_kind",
+  "area",
+  "built_in",
+  "return_section",
+  "frequency",
+  "state_needed",
+  "column_break_return",
+  "due_offset_days",
+  "due_offset_from",
+  "document_section",
+  "renew_before_days"
+ ],
+ "fields": [
+  {
+   "fieldname": "type_name",
+   "fieldtype": "Data",
+   "label": "Name",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1,
+   "description": "As in: GSTR-3B, PF ECR, Factory Licence."
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "Return\nDocument",
+   "default": "Return",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Return: something filed or paid for a period. Document: a paper with a number, often with an expiry date."
+  },
+  {
+   "fieldname": "column_break_kind",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "area",
+   "fieldtype": "Select",
+   "label": "Area",
+   "options": "\nProvident Fund\nESI\nIncome Tax\nGST\nLabour Law\nCompany Law\nFactory and Safety\nEnvironment\nTrade and Quality\nProperty and Insurance\nOther",
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "built_in",
+   "fieldtype": "Check",
+   "label": "Built In",
+   "default": "0",
+   "read_only": 1,
+   "depends_on": "built_in",
+   "description": "The program works with this kind by its name."
+  },
+  {
+   "fieldname": "return_section",
+   "fieldtype": "Section Break",
+   "label": "Usual Due Date",
+   "depends_on": "eval:doc.kind == 'Return'",
+   "description": "Where a company starts from. The dates that count are on its Compliance Return Definition."
+  },
+  {
+   "fieldname": "frequency",
+   "fieldtype": "Select",
+   "label": "How Often",
+   "options": "\nMonthly\nQuarterly\nHalf-yearly\nAnnual\nOne-time"
+  },
+  {
+   "fieldname": "state_needed",
+   "fieldtype": "Check",
+   "label": "One for Each State",
+   "default": "0"
+  },
+  {
+   "fieldname": "column_break_return",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "due_offset_days",
+   "fieldtype": "Int",
+   "label": "Due After (Days)",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "due_offset_from",
+   "fieldtype": "Select",
+   "label": "Counted From",
+   "options": "\nPeriod End\nPeriod Start\nFiscal Year End\nCalendar Year End"
+  },
+  {
+   "fieldname": "document_section",
+   "fieldtype": "Section Break",
+   "label": "Renewal",
+   "depends_on": "eval:doc.kind == 'Document'"
+  },
+  {
+   "fieldname": "renew_before_days",
+   "fieldtype": "Int",
+   "label": "Start Renewal Before (Days)",
+   "non_negative": 1,
+   "description": "Days before the expiry on which the renewal becomes due work."
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-26 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "HR",
+ "name": "Compliance Type",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "report": 1,
+   "share": 1,
+   "read": 1,
+   "role": "HR Manager",
+   "create": 1,
+   "write": 1,
+   "delete": 1
+  },
+  {
+   "role": "HR User",
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "field:type_name",
+ "allow_rename": 1,
+ "title_field": "type_name",
+ "track_changes": 1,
+ "search_fields": "kind,area"
+}

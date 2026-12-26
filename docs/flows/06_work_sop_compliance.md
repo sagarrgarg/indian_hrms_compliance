@@ -1,4 +1,4 @@
-# Flow 6 — Who does which work: KRA, jobs, targets
+# Flow 6 — Who does which work: KRA, jobs, returns and company documents
 
 **Status**: as built, December 2026.
 **Replaces**: the assignment part of [Flow 3 v2](03_daily_reporting_kpi_appraisal_v2.md). How a job is done, approved and measured is still described there.
@@ -56,6 +56,48 @@ When a KRA changes hands, what was given out and not yet touched moves to the ne
 
 Each piece of work keeps the target it was given out with, so a new target does not re-score old work.
 
+## Returns and company documents
+
+Statutory returns and the company's licences, registrations and agreements are work as well, so they hang on the KRA too (`hr/compliance_owner.py`).
+
+| Word | What it is | Where |
+|---|---|---|
+| Kind | GSTR-3B, PF ECR, Factory Licence, Trademark: a kind of return or of document | Compliance Type |
+| Due dates of a return | How often, and when it falls due, for one company | Compliance Return Definition |
+| A return to file | One period of one return, with its due date and the person | Compliance Filing |
+| A document | One licence or agreement with its number, validity and copy | Company Document |
+
+**To give somebody a kind**: add it to the table Returns and Documents on the KRA. Whoever holds the KRA looks after it from then on. Each kind of a company is in one KRA.
+
+- A KRA that takes on a return gets its due dates from the usual ones of the kind, and a row for every period still to be filed. Where the kind has no usual dates the KRA form shows **Enter its due dates**.
+- A return is for whoever holds the KRA on its due date. A late one is for whoever holds it now.
+- When the KRA changes hands, everything open moves to the new person, who gets the reminders afresh.
+- For one single row HR can write another **Responsible Person**. That stays until HR empties the field or the person loses the login.
+- With no KRA for the kind it is the person on the Compliance Return Definition, else HR.
+
+The person sees only what they look after. They cannot change it; they use the buttons:
+
+| Button | On | Who | What it needs |
+|---|---|---|---|
+| Mark as Filed | Compliance Filing | The person or HR | The acknowledgement number or its copy, and the date |
+| Waive | Compliance Filing | HR | The reason |
+| Reopen | Compliance Filing | The roles in HR Settings > Approvals > Reopening a Filed Return | The reason. The number and copy are entered again |
+| Renewed | Company Document | The person or HR | The new copy and until when it is valid |
+| Close | Company Document | The roles in HR Settings > Approvals > Work and Targets | The reason |
+
+### Renewals
+
+- Each kind of document says how many days before the expiry its renewal starts. On that day the document becomes Renewal Due and a row for it comes on the compliance calendar.
+- Reminders go out on that day, 60, 30 and 15 days before the expiry, then 7, 3 and 1. HR hears of it in the last week.
+- Renewed keeps the old number, dates and copy under Earlier Versions, and files the row.
+- A company document is not deleted. Its copy has to be a private file.
+
+### What the figures come from
+
+The usual due dates of the kinds are starting values. HR checks them once against the portals. Kinds without a date in the list, such as DPT-3, MSME-1 and the returns for tax collected at source, wait for HR to enter one.
+
+A late return costs what its Compliance Return Definition says: a rate per year, an amount per day, or both.
+
 ## What was there before
 
 The patch `work_by_kra`:
@@ -65,6 +107,8 @@ The patch `work_by_kra`:
 - lists on each designation the KRAs of its Appraisal Template and those it was named the owner of;
 - removes Department Default KRA, which nothing read. A site that has rows in it keeps them.
 
+The patch `compliance_and_documents` turns the fixed list of returns into Compliance Types with the same names, keeps the person written on an open return, and lets employees read the returns they look after.
+
 ## Setting it up
 
 1. One KRA for each piece of work, with its accountable person. Start with one department.
@@ -72,3 +116,4 @@ The patch `work_by_kra`:
 3. On the Designation, the KRAs its people may have. Give a weight only where everybody of the designation does that work.
 4. Draft KRA Assignments, correct each one, send, approve.
 5. The employees accept.
+6. On each KRA, the returns and documents it handles. Enter the documents with their dates.

@@ -43,6 +43,7 @@ CHECK_SEVERITY = {
 	"Critical Overdue": "High",
 	"Vacant Department Head": "Medium",
 	"KRA Without Holder": "Medium",
+	"Return Without Due Dates": "High",
 }
 
 _SYSTEM_USERS = ("Administrator", "Guest")
@@ -221,7 +222,8 @@ def _check_dri_missing() -> list[dict]:
 
 
 def _check_kra_without_holder() -> list[dict]:
-	"""An Active KRA with active jobs for its holders, and nobody who holds it today."""
+	"""An Active KRA with active jobs for its holders, or with returns and documents to look
+	after, and nobody who holds it today."""
 	from indian_hrms_compliance.hr import work
 
 	rows = frappe.get_all("KRA", filters={"status": "Active"}, fields=["name", "title", "company"])
@@ -234,6 +236,9 @@ def _check_kra_without_holder() -> list[dict]:
 			distinct=True,
 		)
 	}
+	handles = set(
+		frappe.get_all("KRA Compliance Type", filters={"parenttype": "KRA"}, pluck="parent", distinct=True)
+	)
 	return [
 		{
 			"check_type": "KRA Without Holder",
@@ -243,14 +248,47 @@ def _check_kra_without_holder() -> list[dict]:
 			"subject_label": r.title,
 			"detail": _("Nobody does the KRA {0}. {1}").format(
 				r.title,
-				_("Its jobs go to the accountable person. Give it to somebody on a KRA Assignment.")
-				if work.was_given(r.name)
+				_("Its work goes to the accountable person. Give it to somebody on a KRA Assignment.")
+				if r.name not in jobs or work.was_given(r.name)
 				else _("Its jobs are given to nobody until somebody has it on a KRA Assignment."),
 			),
 			"escalate_to": None,
 		}
 		for r in rows
-		if r.name in jobs and not work.holders(r.name)
+		if (r.name in jobs or r.name in handles) and not work.holders(r.name)
+	]
+
+
+def _check_return_without_due_dates() -> list[dict]:
+	"""A return in a KRA that has no Compliance Return Definition: it never comes on the
+	calendar, and nobody is reminded of it."""
+	rows = frappe.db.sql(
+		"""
+		SELECT k.name, k.title, t.for_company AS company, GROUP_CONCAT(t.compliance_type SEPARATOR ', ') AS kinds
+		FROM `tabKRA Compliance Type` t
+		JOIN `tabKRA` k ON k.name = t.parent AND t.parenttype = 'KRA' AND k.status = 'Active'
+		JOIN `tabCompliance Type` c ON c.name = t.compliance_type AND c.kind = 'Return'
+		WHERE NOT EXISTS (
+			SELECT 1 FROM `tabCompliance Return Definition` d
+			WHERE d.company = t.for_company AND d.return_type = t.compliance_type
+		)
+		GROUP BY k.name, k.title, t.for_company
+		""",
+		as_dict=True,
+	)
+	return [
+		{
+			"check_type": "Return Without Due Dates",
+			"company": r.company,
+			"reference_doctype": "KRA",
+			"reference_name": r.name,
+			"subject_label": r.title,
+			"detail": _("No due dates are entered for {0}. Make a Compliance Return Definition for each.").format(
+				r.kinds
+			),
+			"escalate_to": None,
+		}
+		for r in rows
 	]
 
 
@@ -503,6 +541,7 @@ _CHECKS = (
 	(_check_critical_unroutable, "Critical Unroutable"),
 	(_check_critical_overdue, "Critical Overdue"),
 	(_check_kra_without_holder, "KRA Without Holder"),
+	(_check_return_without_due_dates, "Return Without Due Dates"),
 )
 
 

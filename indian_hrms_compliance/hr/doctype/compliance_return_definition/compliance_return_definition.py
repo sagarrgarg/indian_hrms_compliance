@@ -14,13 +14,39 @@ rows to know which Compliance Filing entries to spawn for a given FY.
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import cint
 
 
 class ComplianceReturnDefinition(Document):
+	def before_insert(self):
+		self._take_usual_dates()
+
 	def validate(self):
-		self._validate_state_required_for_state_returns()
+		self._validate_kind()
 		self._enforce_unique_definition()
 		self._sync_cadence_schedule()
+		if not self.frequency and not self.use_cadence_schedule:
+			frappe.throw(_("Choose how often {0} is due, or enter its due dates.").format(self.return_type))
+
+	def on_update(self):
+		from indian_hrms_compliance.hr import compliance_owner
+
+		before = self.get_doc_before_save()
+		if (self.responsible_person or None) != ((before and before.responsible_person) or None):
+			compliance_owner.refresh({self.company})
+
+	def _take_usual_dates(self):
+		"""What HR left open comes from the kind. It counts from the first period still to be filed."""
+		if not self.frequency and not self.cadence_schedule:
+			usual = frappe.db.get_value(
+				"Compliance Type", self.return_type, ["frequency", "due_offset_days", "due_offset_from"], as_dict=True
+			)
+			if usual and usual.frequency:
+				self.update(usual)
+		if not self.effective_from:
+			from indian_hrms_compliance.overrides.compliance_calendar import first_open_period
+
+			self.effective_from = first_open_period(self)
 
 	def _sync_cadence_schedule(self):
 		"""Keep the 'use explicit schedule' flag honest and the rows sane.
@@ -44,13 +70,17 @@ class ComplianceReturnDefinition(Document):
 				)
 			seen.add(key)
 
-	def _validate_state_required_for_state_returns(self):
-		"""PT / LWF / S&E require a state. Federal returns must not have one."""
-		state_required = {"Professional Tax", "LWF", "S&E Annual Return"}
-		if self.return_type in state_required and not self.state:
+	def _validate_kind(self):
+		"""PT, LWF and S&E are due for each state."""
+		kind = frappe.db.get_value("Compliance Type", self.return_type, ["kind", "state_needed"], as_dict=True)
+		if kind and kind.kind != "Return":
 			frappe.throw(
-				_("State is required for {0}.").format(self.return_type)
+				_("{0} is a document. Enter it as a Company Document: its expiry is the due date.").format(
+					self.return_type
+				)
 			)
+		if kind and cint(kind.state_needed) and not self.state:
+			frappe.throw(_("State is required for {0}.").format(self.return_type))
 
 	def _enforce_unique_definition(self):
 		"""One definition per (company, return_type, state) — state may be

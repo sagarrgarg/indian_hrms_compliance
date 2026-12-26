@@ -1,0 +1,54 @@
+{
+ "actions": [],
+ "creation": "2026-12-26 18:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "editable_grid": 1,
+ "field_order": [
+  "compliance_type",
+  "kind",
+  "for_company"
+ ],
+ "fields": [
+  {
+   "fieldname": "compliance_type",
+   "fieldtype": "Link",
+   "label": "Return or Document",
+   "options": "Compliance Type",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 5
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Data",
+   "label": "Kind",
+   "fetch_from": "compliance_type.kind",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "for_company",
+   "fieldtype": "Link",
+   "label": "Of Company",
+   "options": "Company",
+   "in_list_view": 1,
+   "columns": 3,
+   "ignore_user_permissions": 1,
+   "description": "Another company of the group, where the same person does it there too. Empty: the company of the KRA."
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-26 21:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "HR",
+ "name": "KRA Compliance Type",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1
+}

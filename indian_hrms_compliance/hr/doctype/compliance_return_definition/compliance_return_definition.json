@@ -49,9 +49,9 @@
   },
   {
    "fieldname": "return_type",
-   "fieldtype": "Select",
-   "label": "Return Type",
-   "options": "PF ECR\nESI Monthly\nESI Half-Yearly\nTDS Deposit\nTDS Form 24Q\nTDS Form 138\nForm 16\nProfessional Tax\nLWF\nBonus Form D\nPOSH Annual Report\nS&E Annual Return\nOther",
+   "fieldtype": "Link",
+   "label": "Return",
+   "options": "Compliance Type",
    "reqd": 1,
    "in_list_view": 1,
    "in_standard_filter": 1
@@ -80,8 +80,9 @@
    "fieldname": "frequency",
    "fieldtype": "Select",
    "label": "Frequency",
-   "options": "Monthly\nQuarterly\nHalf-yearly\nAnnual\nOne-time",
-   "in_list_view": 1
+   "options": "\nMonthly\nQuarterly\nHalf-yearly\nAnnual\nOne-time",
+   "in_list_view": 1,
+   "description": "Left empty, the usual dates of the return are taken."
   },
   {
    "fieldname": "due_offset_days",
@@ -100,8 +101,9 @@
    "fieldname": "responsible_person",
    "fieldtype": "Link",
    "options": "User",
-   "label": "Default Responsible Person",
-   "description": "Pre-fills on each Compliance Filing row generated from this definition."
+   "label": "Responsible Person",
+   "description": "Only while no KRA handles this return. With a KRA it is whoever holds it.",
+   "ignore_user_permissions": 1
   },
   {
    "fieldname": "cadence_section",
@@ -168,7 +170,7 @@
    "fieldname": "effective_from",
    "fieldtype": "Date",
    "label": "Effective From",
-   "default": "Today"
+   "description": "Left empty: from the first period whose due date has not passed."
   },
   {
    "fieldname": "effective_to",
@@ -190,7 +192,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 0,
  "links": [],
- "modified": "2026-12-17 11:00:00.000000",
+ "modified": "2026-12-26 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Compliance Return Definition",

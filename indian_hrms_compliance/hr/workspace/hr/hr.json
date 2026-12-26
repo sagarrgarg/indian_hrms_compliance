@@ -16,7 +16,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Hire & Onboard",
-   "link_count": 8,
+   "link_count": 7,
    "onboard": 0,
    "type": "Card Break"
   },
@@ -366,7 +366,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Exit",
-   "link_count": 5,
+   "link_count": 4,
    "onboard": 0,
    "type": "Card Break"
   },
@@ -414,7 +414,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Conduct & Compliance",
-   "link_count": 9,
+   "link_count": 10,
    "onboard": 0,
    "type": "Card Break"
   },
@@ -424,6 +424,16 @@
    "label": "Compliance Filing",
    "link_count": 0,
    "link_to": "Compliance Filing",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Company Document",
+   "link_count": 0,
+   "link_to": "Company Document",
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"
@@ -512,7 +522,7 @@
    "hidden": 0,
    "is_query_report": 0,
    "label": "Setup",
-   "link_count": 17,
+   "link_count": 18,
    "onboard": 0,
    "type": "Card Break"
   },
@@ -662,6 +672,16 @@
    "label": "Compliance Return Definition",
    "link_count": 0,
    "link_to": "Compliance Return Definition",
+   "link_type": "DocType",
+   "onboard": 0,
+   "type": "Link"
+  },
+  {
+   "hidden": 0,
+   "is_query_report": 0,
+   "label": "Compliance Type",
+   "link_count": 0,
+   "link_to": "Compliance Type",
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"
@@ -845,7 +865,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-25 10:00:00.000000",
+ "modified": "2026-12-26 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HR",

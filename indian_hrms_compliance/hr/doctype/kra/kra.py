@@ -40,6 +40,29 @@ class KRA(Document):
 		self._validate_dri_company()
 		self._validate_acting_cover()
 		self._validate_archive()
+		self._validate_kinds()
+
+	def _validate_kinds(self):
+		"""Each return or document of a company is in one KRA, so that one person looks after it."""
+		seen = set()
+		for row in self.compliance_types:
+			row.for_company = row.for_company or self.company
+			if (row.compliance_type, row.for_company) in seen:
+				frappe.throw(_("{0} is listed twice.").format(row.compliance_type))
+			seen.add((row.compliance_type, row.for_company))
+			other = self.status == "Active" and frappe.db.sql(
+				"""SELECT k.name FROM `tabKRA Compliance Type` t
+				JOIN `tabKRA` k ON k.name = t.parent AND t.parenttype = 'KRA' AND k.status = 'Active'
+				WHERE t.compliance_type = %s AND t.for_company = %s AND k.name != %s LIMIT 1""",
+				(row.compliance_type, row.for_company, self.name or ""),
+			)
+			if other:
+				frappe.throw(
+					_("{0} of {1} is in the KRA {2} already. Take it off there first.").format(
+						row.compliance_type, row.for_company, get_link_to_form("KRA", other[0][0])
+					),
+					title=_("In Another KRA"),
+				)
 
 	def _validate_title(self):
 		self.title = " ".join(cstr(self.title).split())
@@ -103,7 +126,10 @@ class KRA(Document):
 		"""Everything that hangs on the KRA, for the form."""
 		if self.is_new():
 			return {}
+		from indian_hrms_compliance.hr import compliance_owner
+
 		return {
+			"kinds": compliance_owner.overview(self),
 			"holders": self._everybody_holding(),
 			"jobs": frappe.get_all(
 				"HRMS Task",
@@ -175,6 +201,18 @@ class KRA(Document):
 
 	def on_update(self):
 		self._warn_if_dri_inactive()
+		before = self.get_doc_before_save()
+		if self._looked_after() != (before._looked_after() if before else None):
+			from indian_hrms_compliance.hr import compliance_owner
+
+			compliance_owner.kinds_changed(self, before)
+
+	def _looked_after(self):
+		"""What decides who looks after the returns and documents."""
+		kinds = sorted((row.compliance_type, row.for_company or "") for row in self.compliance_types)
+		if not kinds:
+			return None
+		return [self.status, self.dri, self.acting_dri, cstr(self.acting_until), kinds]
 
 	def _warn_if_dri_inactive(self):
 		"""Surface a DRI who has left, rather than silently keeping a dead owner.

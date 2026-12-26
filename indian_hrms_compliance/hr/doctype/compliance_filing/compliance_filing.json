@@ -23,6 +23,7 @@
   "linked_filing_name",
   "filed_on",
   "acknowledgement_number",
+  "proof",
   "column_break_filing",
   "amount_filed",
   "penalty_section",
@@ -31,7 +32,12 @@
   "penalty_basis",
   "penalty_paid",
   "assignment_section",
+  "kra",
+  "employee",
+  "employee_name",
+  "column_break_assignment",
   "responsible_person",
+  "named_by_hand",
   "last_reminder_sent_on",
   "escalated",
   "notes_section",
@@ -54,9 +60,9 @@
   },
   {
    "fieldname": "return_type",
-   "fieldtype": "Select",
-   "label": "Return Type",
-   "options": "PF ECR\nESI Monthly\nESI Half-Yearly\nTDS Deposit\nTDS Form 24Q\nTDS Form 138\nForm 16\nProfessional Tax\nLWF\nBonus Form D\nPOSH Annual Report\nS&E Annual Return\nOther",
+   "fieldtype": "Link",
+   "label": "Return or Document",
+   "options": "Compliance Type",
    "reqd": 1,
    "in_list_view": 1,
    "in_standard_filter": 1
@@ -117,7 +123,9 @@
    "label": "Filing Status",
    "options": "Pending\nIn Progress\nFiled\nLate Filed\nWaived\nNot Applicable",
    "in_list_view": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "description": "Set by the buttons, or by the return itself."
   },
   {
    "fieldname": "filing_section",
@@ -142,13 +150,20 @@
   {
    "fieldname": "filed_on",
    "fieldtype": "Date",
-   "label": "Filed On"
+   "label": "Filed On",
+   "read_only": 1
   },
   {
    "fieldname": "acknowledgement_number",
    "fieldtype": "Data",
    "label": "Acknowledgement Number",
    "description": "Portal challan / ack number captured after filing."
+  },
+  {
+   "fieldname": "proof",
+   "fieldtype": "Attach",
+   "label": "Copy of the Acknowledgement",
+   "no_copy": 1
   },
   {
    "fieldname": "column_break_filing",
@@ -180,7 +195,6 @@
    "fieldtype": "Currency",
    "label": "Late Cost (estimate)",
    "read_only": 1,
-   "in_list_view": 1,
    "description": "Interest, damages and late fee for the delay. An estimate: the authority's order is final."
   },
   {
@@ -199,15 +213,58 @@
   {
    "fieldname": "assignment_section",
    "fieldtype": "Section Break",
-   "label": "Assignment",
-   "collapsible": 1
+   "label": "Who Looks After It"
+  },
+  {
+   "fieldname": "kra",
+   "fieldtype": "Link",
+   "options": "KRA",
+   "label": "KRA",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_standard_filter": 1,
+   "description": "The KRA that handles this kind for the company. Whoever holds it looks after the row."
+  },
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "options": "Employee",
+   "label": "Employee",
+   "read_only": 1,
+   "no_copy": 1,
+   "ignore_user_permissions": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "employee_name",
+   "fieldtype": "Data",
+   "label": "Employee Name",
+   "fetch_from": "employee.employee_name",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "column_break_assignment",
+   "fieldtype": "Column Break"
   },
   {
    "fieldname": "responsible_person",
    "fieldtype": "Link",
    "options": "User",
    "label": "Responsible Person",
-   "description": "Who is accountable for filing this return."
+   "description": "Comes from the KRA, or from the Compliance Return Definition. Write another person to overrule it for this row; empty it to go back.",
+   "ignore_user_permissions": 1,
+   "no_copy": 1
+  },
+  {
+   "default": "0",
+   "fieldname": "named_by_hand",
+   "fieldtype": "Check",
+   "label": "Named by Hand",
+   "read_only": 1,
+   "no_copy": 1,
+   "depends_on": "named_by_hand"
   },
   {
    "fieldname": "last_reminder_sent_on",
@@ -220,7 +277,8 @@
    "default": "0",
    "fieldname": "escalated",
    "fieldtype": "Check",
-   "label": "Escalated"
+   "label": "Escalated",
+   "read_only": 1
   },
   {
    "fieldname": "notes_section",
@@ -237,7 +295,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 0,
  "links": [],
- "modified": "2026-12-17 14:00:00.000000",
+ "modified": "2026-12-26 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Compliance Filing",
@@ -263,6 +321,10 @@
    "role": "HR User",
    "share": 1,
    "write": 1
+  },
+  {
+   "read": 1,
+   "role": "Employee"
   }
  ],
  "sort_field": "due_date",
