@@ -129,7 +129,10 @@ def warn_mover_accountability(doc, method=None):
 		return  # a warning, not a gate — never break a transfer save on a hiccup
 	bits = []
 	if lens.get("dri_kras"):
-		bits.append(_("{0} active KRA(s) as DRI").format(len(lens["dri_kras"])))
+		bits.append(_("accountable for {0} active KRA(s)").format(len(lens["dri_kras"])))
+	alone = [row["name"] for row in lens.get("held_kras") or [] if not row["others"]]
+	if alone:
+		bits.append(_("the only one who does {0}").format(", ".join(alone)))
 	if lens.get("headed_departments"):
 		bits.append(_("{0} department(s) headed").format(len(lens["headed_departments"])))
 	if lens.get("owned_playbooks"):

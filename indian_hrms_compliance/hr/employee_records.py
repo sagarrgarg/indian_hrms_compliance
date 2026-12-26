@@ -33,6 +33,7 @@ TEAM = {
 	"Employee Referral": "referrer",
 	"Employee Transfer": "employee",
 	"Expense Claim": "employee",
+	"KRA Assignment": "employee",
 	"Leave Application": "employee",
 	"Retention Bonus": "employee",
 	"Shift Assignment": "employee",

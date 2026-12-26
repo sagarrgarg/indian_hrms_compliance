@@ -7,49 +7,22 @@
  "editable_grid": 0,
  "engine": "InnoDB",
  "field_order": [
-  "naming_series",
   "identity_section",
   "task_name",
   "kra",
   "playbook",
-  "task_kind",
-  "risk_tier",
-  "is_statutory",
-  "color",
+  "company",
   "col_break_identity",
   "status",
-  "effective_from",
-  "effective_to",
-  "task_owner",
-  "company",
-  "schedule_section",
-  "use_cadence_schedule",
   "frequency",
-  "expected_count_per_period",
-  "col_break_schedule",
-  "weight",
-  "cadence_section",
-  "cadence_schedule",
-  "reminder_lead_days",
+  "done_by",
   "completion_section",
   "completion_type",
-  "col_break_completion",
-  "requires_attachment",
-  "attachment_label",
-  "accepted_file_types",
-  "approval_section",
   "requires_approval",
-  "approver_resolution",
-  "col_break_approval",
-  "approver_user",
-  "approver_role",
-  "measurement_section",
-  "measurement_unit",
+  "col_break_completion",
   "target_value",
+  "measurement_unit",
   "kpi_direction",
-  "col_break_measurement",
-  "kpi_rollup_method",
-  "target_period",
   "scope_section",
   "applicable_to_all_active",
   "assign_to_head",
@@ -62,33 +35,48 @@
   "assigned_to_employment_type",
   "assigned_to_employee_group",
   "description_section",
-  "description"
+  "description",
+  "schedule_section",
+  "effective_from",
+  "effective_to",
+  "col_break_schedule",
+  "reminder_lead_days",
+  "use_cadence_schedule",
+  "cadence_section",
+  "cadence_schedule",
+  "measurement_section",
+  "kpi_rollup_method",
+  "col_break_number",
+  "target_period",
+  "attachment_section",
+  "requires_attachment",
+  "attachment_label",
+  "col_break_file",
+  "accepted_file_types",
+  "approval_section",
+  "risk_tier",
+  "is_statutory",
+  "task_owner",
+  "col_break_approval",
+  "approver_resolution",
+  "approver_user",
+  "approver_role",
+  "naming_series"
  ],
  "fields": [
   {
-   "fieldname": "naming_series",
-   "fieldtype": "Select",
-   "label": "Series",
-   "options": "HR-TASK-.YYYY.-.####",
-   "default": "HR-TASK-.YYYY.-.####",
-   "reqd": 1,
-   "no_copy": 1,
-   "print_hide": 1,
-   "set_only_once": 1
-  },
-  {
    "fieldname": "identity_section",
-   "fieldtype": "Section Break",
-   "label": "Identity & Lifecycle"
+   "fieldtype": "Section Break"
   },
   {
    "fieldname": "task_name",
    "fieldtype": "Data",
-   "label": "Task Name",
+   "label": "Job",
    "reqd": 1,
    "in_list_view": 1,
    "in_global_search": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "description": "What is done, as in: File GSTR-1, Enter sales bills."
   },
   {
    "fieldname": "kra",
@@ -98,31 +86,25 @@
    "reqd": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "description": "Top-level Key Result Area this task rolls up to."
+   "description": "The piece of work this job belongs to. Whoever holds the KRA gets the job."
   },
   {
-   "fieldname": "task_kind",
-   "fieldtype": "Select",
-   "label": "Task Kind",
-   "options": "Individual Task\nKPI Metric",
-   "default": "Individual Task",
-   "in_list_view": 1,
+   "fieldname": "playbook",
+   "fieldtype": "Link",
+   "label": "SOP",
+   "options": "Playbook",
    "in_standard_filter": 1,
-   "description": "KPI Metric is a measurable outcome; Individual Task is a standalone action."
+   "description": "The steps, shown inside the job in the app."
   },
   {
-   "fieldname": "risk_tier",
-   "fieldtype": "Select",
-   "label": "Risk Tier",
-   "options": "Routine\nStandard\nCritical",
-   "in_list_view": 1,
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1,
    "in_standard_filter": 1,
-   "description": "How much assurance this task needs. Routine = just tick it done. Standard = capture evidence. Critical = evidence + approval by someone other than the doer. Left blank, it is derived from the completion/approval settings below."
-  },
-  {
-   "fieldname": "color",
-   "fieldtype": "Color",
-   "label": "Color"
+   "fetch_from": "kra.company",
+   "fetch_if_empty": 1
   },
   {
    "fieldname": "col_break_identity",
@@ -137,56 +119,13 @@
    "reqd": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "description": "Only Active tasks are instantiated by the scheduler."
-  },
-  {
-   "fieldname": "effective_from",
-   "fieldtype": "Date",
-   "label": "Effective From",
-   "mandatory_depends_on": "eval:doc.status=='Active'",
-   "description": "Earliest date this task can be assigned. Required when status is Active."
-  },
-  {
-   "fieldname": "effective_to",
-   "fieldtype": "Date",
-   "label": "Effective To",
-   "description": "Optional. If set, scheduler stops instantiating after this date."
-  },
-  {
-   "fieldname": "task_owner",
-   "fieldtype": "Link",
-   "label": "DRI (Accountable Owner)",
-   "options": "User",
-   "default": "__user",
-   "description": "The single Directly Responsible Individual answerable for this task existing and being done. Exactly one person \u2014 not a team."
-  },
-  {
-   "fieldname": "company",
-   "fieldtype": "Link",
-   "label": "Company",
-   "options": "Company",
-   "reqd": 1,
-   "in_standard_filter": 1,
-   "description": "Each Task lives in one Company. Tasks are not shared across Companies."
-  },
-  {
-   "fieldname": "schedule_section",
-   "fieldtype": "Section Break",
-   "label": "Schedule"
-  },
-  {
-   "default": "0",
-   "fieldname": "use_cadence_schedule",
-   "fieldtype": "Check",
-   "label": "Use Explicit Due Schedule (Cadence)",
-   "description": "Scheduling mode switch. OFF = plain Frequency (due = period end). ON = explicit Cadence Schedule with exact due dates \u2014 the Frequency and Weight fields are then hidden. Auto-ticks when you add schedule rows."
+   "description": "Only an Active job is given out. The HR Head activates it and changes an active one."
   },
   {
    "fieldname": "frequency",
    "fieldtype": "Select",
-   "label": "Frequency",
+   "label": "How Often",
    "options": "Daily\nWeekly\nMonthly\nQuarterly\nYearly\nOn-demand",
-   "description": "Recurring schedule. For a single one-off task, assign it directly as a team task (Goal) instead of creating a template here.",
    "mandatory_depends_on": "eval:!doc.use_cadence_schedule",
    "depends_on": "eval:!doc.use_cadence_schedule",
    "default": "Daily",
@@ -194,143 +133,52 @@
    "in_standard_filter": 1
   },
   {
-   "fieldname": "expected_count_per_period",
-   "fieldtype": "Int",
-   "label": "Expected Count per Period",
-   "default": "1",
-   "depends_on": "eval:!doc.use_cadence_schedule && !in_list(['One-time','On-demand'], doc.frequency)",
-   "description": "How many times this task should be executed per period (e.g., 5 line inspections per day)."
-  },
-  {
-   "fieldname": "col_break_schedule",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "weight",
-   "fieldtype": "Float",
-   "label": "Weight",
-   "default": "1",
-   "depends_on": "eval:!doc.use_cadence_schedule",
-   "description": "Relative scoring weight for KRA aggregation (0-100). Higher = bigger contribution to KRA score."
-  },
-  {
-   "fieldname": "cadence_section",
-   "fieldtype": "Section Break",
-   "label": "Explicit Due Schedule (Cadence)",
-   "depends_on": "eval:doc.use_cadence_schedule",
-   "description": "One row = one occurrence per fiscal year. Use the Generate rows / Preview dates buttons above."
-  },
-  {
-   "fieldname": "cadence_schedule",
-   "fieldtype": "Table",
-   "label": "Cadence Schedule",
-   "options": "Cadence Schedule",
-   "depends_on": "eval:doc.use_cadence_schedule"
-  },
-  {
-   "fieldname": "reminder_lead_days",
-   "fieldtype": "Int",
-   "label": "Reminder Lead (Days Before Due)",
-   "default": "0",
-   "description": "Send a one-time heads-up this many days before the due date, for work that needs a running start. 0 = only due-date/overdue reminders. Presets: 1 = 1 day, 7 = 1 week. Caps by frequency \u2014 Weekly \u2264 6, Monthly \u2264 15, Quarterly \u2264 45, Yearly \u2264 180; not applicable to Daily / On-demand."
+   "fieldname": "done_by",
+   "fieldtype": "Select",
+   "label": "Who Does It",
+   "options": "\nKRA Holders\nBy Rule",
+   "in_standard_filter": 1,
+   "description": "KRA Holders: whoever has the KRA on the day the job is due. By Rule: everybody a rule below matches, for work that belongs to no person's KRA."
   },
   {
    "fieldname": "completion_section",
    "fieldtype": "Section Break",
-   "label": "How is it completed?"
+   "label": "Proof"
   },
   {
    "fieldname": "completion_type",
    "fieldtype": "Select",
-   "label": "Completion Type",
-   "options": "Checkbox\nDocument Upload\nNumeric Entry\nForm\nApproval Only",
+   "label": "Proof",
+   "options": "Checkbox\nDocument Upload\nNumeric Entry",
    "default": "Checkbox",
    "reqd": 1,
    "in_list_view": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "description": "Tick it, attach a photo or file, or enter a number."
+  },
+  {
+   "fieldname": "requires_approval",
+   "fieldtype": "Check",
+   "label": "Manager Checks It",
+   "description": "The job is done once the manager approves it."
   },
   {
    "fieldname": "col_break_completion",
    "fieldtype": "Column Break"
   },
   {
-   "fieldname": "requires_attachment",
-   "fieldtype": "Check",
-   "label": "Requires Attachment"
-  },
-  {
-   "fieldname": "attachment_label",
-   "fieldtype": "Data",
-   "label": "Attachment Label",
-   "depends_on": "eval:doc.requires_attachment",
-   "description": "Tells the employee what to upload, e.g. 'Defect log PDF'."
-  },
-  {
-   "fieldname": "accepted_file_types",
-   "fieldtype": "Data",
-   "label": "Accepted File Types",
-   "depends_on": "eval:doc.requires_attachment",
-   "description": "Comma-separated extensions e.g. pdf,jpg,png. Leave blank to accept anything."
-  },
-  {
-   "fieldname": "approval_section",
-   "fieldtype": "Section Break",
-   "label": "Approval Routing",
-   "collapsible": 1
-  },
-  {
-   "fieldname": "requires_approval",
-   "fieldtype": "Check",
-   "label": "Requires Approval",
-   "description": "If unchecked, submitted instances are auto-approved."
-  },
-  {
-   "fieldname": "approver_resolution",
-   "fieldtype": "Select",
-   "label": "Approver Resolution",
-   "options": "Reports To\nSpecific User\nSpecific Role",
-   "default": "Reports To",
-   "depends_on": "eval:doc.requires_approval",
-   "description": "How to find the approver for each Task Instance."
-  },
-  {
-   "fieldname": "col_break_approval",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "approver_user",
-   "fieldtype": "Link",
-   "label": "Approver User",
-   "options": "User",
-   "depends_on": "eval:doc.requires_approval && doc.approver_resolution=='Specific User'",
-   "mandatory_depends_on": "eval:doc.requires_approval && doc.approver_resolution=='Specific User'"
-  },
-  {
-   "fieldname": "approver_role",
-   "fieldtype": "Link",
-   "label": "Approver Role",
-   "options": "Role",
-   "depends_on": "eval:doc.requires_approval && doc.approver_resolution=='Specific Role'",
-   "mandatory_depends_on": "eval:doc.requires_approval && doc.approver_resolution=='Specific Role'"
-  },
-  {
-   "fieldname": "measurement_section",
-   "fieldtype": "Section Break",
-   "label": "Measurement (for KPI Metrics)",
-   "collapsible": 1,
+   "fieldname": "target_value",
+   "fieldtype": "Float",
+   "label": "Target",
+   "description": "Another target for one person is written on their KRA Assignment. A new target counts for jobs given out from now on.",
    "depends_on": "eval:doc.completion_type=='Numeric Entry'"
   },
   {
    "fieldname": "measurement_unit",
    "fieldtype": "Data",
-   "label": "Measurement Unit",
-   "description": "e.g. count, %, kg, \u20b9, hours, defect rate"
-  },
-  {
-   "fieldname": "target_value",
-   "fieldtype": "Float",
-   "label": "Target Value",
-   "description": "What value counts as meeting the target. With Lower is better it is the most that is allowed, and 0 means none."
+   "label": "Unit",
+   "description": "e.g. count, %, kg, ₹, hours, defect rate",
+   "depends_on": "eval:doc.completion_type=='Numeric Entry'"
   },
   {
    "fieldname": "kpi_direction",
@@ -338,34 +186,15 @@
    "label": "Better When",
    "options": "Higher is better\nLower is better",
    "default": "Higher is better",
-   "description": "Lower is better: for defects, complaints, delays or cost. At or under the target is 100%, twice the target is 50%."
-  },
-  {
-   "fieldname": "col_break_measurement",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "kpi_rollup_method",
-   "fieldtype": "Select",
-   "label": "KPI Rollup Method",
-   "options": "Sum\nAverage\nLatest\nMax\nMin",
-   "default": "Sum",
-   "description": "How values from multiple Task Instances aggregate into a single KPI score. A Sum is compared with the target of the same stretch of time, every other method with the target as it stands."
-  },
-  {
-   "fieldname": "target_period",
-   "fieldtype": "Select",
-   "label": "Target Period",
-   "options": "Per Period\nPer Year\nPer Quarter\nPer Month",
-   "default": "Per Period",
-   "description": "What period the target applies to. Per Period: every single task (a daily target, a weekly target). A year of monthly readings is compared with twelve monthly targets.",
-   "depends_on": "eval:doc.kpi_rollup_method=='Sum'"
+   "description": "Lower is better: for defects, complaints, delays or cost. At or under the target is 100%, twice the target is 50%.",
+   "depends_on": "eval:doc.completion_type=='Numeric Entry'"
   },
   {
    "fieldname": "scope_section",
    "fieldtype": "Section Break",
-   "label": "Who does this task? (Assignment Scope)",
-   "description": "An Employee is assigned if they match ANY of the rules below. Tick 'All Active Employees' to override and apply to everyone."
+   "label": "Rule",
+   "description": "Everybody any one of these matches.",
+   "depends_on": "eval:doc.done_by=='By Rule'"
   },
   {
    "fieldname": "applicable_to_all_active",
@@ -373,6 +202,13 @@
    "label": "Applicable to All Active Employees",
    "default": "0",
    "description": "If ticked, every Active Employee gets this task regardless of the rules below."
+  },
+  {
+   "fieldname": "assign_to_head",
+   "fieldtype": "Check",
+   "label": "Assign to Head (one Accountable instance)",
+   "in_standard_filter": 1,
+   "description": "Instead of fanning out to everyone in scope, materialise ONE instance for the head of the assigned Department (or the KRA's DRI). The head then distributes it to their reports, or does it solo."
   },
   {
    "fieldname": "col_break_scope",
@@ -428,7 +264,7 @@
   {
    "fieldname": "description_section",
    "fieldtype": "Section Break",
-   "label": "Description & Instructions",
+   "label": "Instructions",
    "collapsible": 1
   },
   {
@@ -437,32 +273,191 @@
    "label": "Description"
   },
   {
-   "fieldname": "is_statutory",
+   "fieldname": "schedule_section",
+   "fieldtype": "Section Break",
+   "label": "Dates and Reminders",
+   "collapsible": 1,
+   "collapsible_depends_on": "use_cadence_schedule"
+  },
+  {
+   "fieldname": "effective_from",
+   "fieldtype": "Date",
+   "label": "Effective From",
+   "mandatory_depends_on": "eval:doc.status=='Active'",
+   "description": "Earliest date this task can be assigned. Required when status is Active.",
+   "default": "Today"
+  },
+  {
+   "fieldname": "effective_to",
+   "fieldtype": "Date",
+   "label": "Effective To",
+   "description": "Optional. If set, scheduler stops instantiating after this date."
+  },
+  {
+   "fieldname": "col_break_schedule",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "reminder_lead_days",
+   "fieldtype": "Int",
+   "label": "Reminder Lead (Days Before Due)",
+   "default": "0",
+   "description": "Send a one-time heads-up this many days before the due date, for work that needs a running start. 0 = only due-date/overdue reminders. Presets: 1 = 1 day, 7 = 1 week. Caps by frequency — Weekly ≤ 6, Monthly ≤ 15, Quarterly ≤ 45, Yearly ≤ 180; not applicable to Daily / On-demand."
+  },
+  {
+   "default": "0",
+   "fieldname": "use_cadence_schedule",
    "fieldtype": "Check",
-   "label": "Statutory (born Critical)",
+   "label": "Exact Due Dates",
+   "description": "For work with a fixed date, as a monthly return due on the 20th."
+  },
+  {
+   "fieldname": "cadence_section",
+   "fieldtype": "Section Break",
+   "label": "Exact Due Dates",
+   "depends_on": "eval:doc.use_cadence_schedule",
+   "description": "One row = one occurrence per fiscal year. Use the Generate rows / Preview dates buttons above."
+  },
+  {
+   "fieldname": "cadence_schedule",
+   "fieldtype": "Table",
+   "label": "Cadence Schedule",
+   "options": "Cadence Schedule",
+   "depends_on": "eval:doc.use_cadence_schedule"
+  },
+  {
+   "fieldname": "measurement_section",
+   "fieldtype": "Section Break",
+   "label": "How the Number Counts",
+   "collapsible": 1,
+   "depends_on": "eval:doc.completion_type=='Numeric Entry'"
+  },
+  {
+   "fieldname": "kpi_rollup_method",
+   "fieldtype": "Select",
+   "label": "Add Up By",
+   "options": "Sum\nAverage\nLatest\nMax\nMin",
+   "default": "Sum",
+   "description": "How values from multiple Task Instances aggregate into a single KPI score. A Sum is compared with the target of the same stretch of time, every other method with the target as it stands."
+  },
+  {
+   "fieldname": "col_break_number",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "target_period",
+   "fieldtype": "Select",
+   "label": "Target Period",
+   "options": "Per Period\nPer Year\nPer Quarter\nPer Month",
+   "default": "Per Period",
+   "description": "What period the target applies to. Per Period: every single task (a daily target, a weekly target). A year of monthly readings is compared with twelve monthly targets.",
+   "depends_on": "eval:doc.kpi_rollup_method=='Sum'"
+  },
+  {
+   "fieldname": "attachment_section",
+   "fieldtype": "Section Break",
+   "label": "File",
+   "collapsible": 1,
+   "depends_on": "eval:doc.completion_type=='Document Upload' || doc.requires_attachment"
+  },
+  {
+   "fieldname": "requires_attachment",
+   "fieldtype": "Check",
+   "label": "Requires Attachment"
+  },
+  {
+   "fieldname": "attachment_label",
+   "fieldtype": "Data",
+   "label": "Attachment Label",
+   "depends_on": "eval:doc.requires_attachment",
+   "description": "Tells the employee what to upload, e.g. 'Defect log PDF'."
+  },
+  {
+   "fieldname": "col_break_file",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "accepted_file_types",
+   "fieldtype": "Data",
+   "label": "Accepted File Types",
+   "depends_on": "eval:doc.requires_attachment",
+   "description": "Comma-separated extensions e.g. pdf,jpg,png. Leave blank to accept anything."
+  },
+  {
+   "fieldname": "approval_section",
+   "fieldtype": "Section Break",
+   "label": "Check and Risk",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "risk_tier",
+   "fieldtype": "Select",
+   "label": "Risk Tier",
+   "options": "Routine\nStandard\nCritical",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "description": "A statutory obligation or money-movement task (PF/ESI/TDS/GST filing, payroll release, POSH/grievance SLA, DPDP). Born Critical and locked there \u2014 its risk tier can never be dialled down, in any Governance Profile."
+   "description": "How much assurance this task needs. Routine = just tick it done. Standard = capture evidence. Critical = evidence + approval by someone other than the doer. Left blank, it is derived from the completion/approval settings below."
   },
   {
-   "fieldname": "playbook",
-   "fieldtype": "Link",
-   "label": "Playbook",
-   "options": "Playbook",
-   "in_standard_filter": 1,
-   "description": "Optional documented 'how' \u2014 its steps render as a tick-through checklist on the task for the doer."
-  },
-  {
-   "fieldname": "assign_to_head",
+   "fieldname": "is_statutory",
    "fieldtype": "Check",
-   "label": "Assign to Head (one Accountable instance)",
+   "label": "Required by Law",
+   "in_list_view": 1,
    "in_standard_filter": 1,
-   "description": "Instead of fanning out to everyone in scope, materialise ONE instance for the head of the assigned Department (or the KRA's DRI). The head then distributes it to their reports, or does it solo."
+   "description": "A statutory obligation or money-movement task (PF/ESI/TDS/GST filing, payroll release, POSH/grievance SLA, DPDP). Born Critical and locked there — its risk tier can never be dialled down, in any Governance Profile."
+  },
+  {
+   "fieldname": "task_owner",
+   "fieldtype": "Link",
+   "label": "Accountable User",
+   "options": "User",
+   "default": "__user",
+   "description": "The single Directly Responsible Individual answerable for this task existing and being done. Exactly one person — not a team."
+  },
+  {
+   "fieldname": "col_break_approval",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "approver_resolution",
+   "fieldtype": "Select",
+   "label": "Checked By",
+   "options": "Reports To\nSpecific User\nSpecific Role",
+   "default": "Reports To",
+   "depends_on": "eval:doc.requires_approval",
+   "description": "How to find the approver for each Task Instance."
+  },
+  {
+   "fieldname": "approver_user",
+   "fieldtype": "Link",
+   "label": "Approver User",
+   "options": "User",
+   "depends_on": "eval:doc.requires_approval && doc.approver_resolution=='Specific User'",
+   "mandatory_depends_on": "eval:doc.requires_approval && doc.approver_resolution=='Specific User'"
+  },
+  {
+   "fieldname": "approver_role",
+   "fieldtype": "Link",
+   "label": "Approver Role",
+   "options": "Role",
+   "depends_on": "eval:doc.requires_approval && doc.approver_resolution=='Specific Role'",
+   "mandatory_depends_on": "eval:doc.requires_approval && doc.approver_resolution=='Specific Role'"
+  },
+  {
+   "fieldname": "naming_series",
+   "fieldtype": "Select",
+   "label": "Series",
+   "options": "HR-TASK-.YYYY.-.####",
+   "default": "HR-TASK-.YYYY.-.####",
+   "reqd": 1,
+   "no_copy": 1,
+   "print_hide": 1,
+   "set_only_once": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-26 12:00:00.000000",
+ "modified": "2026-12-26 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HRMS Task",

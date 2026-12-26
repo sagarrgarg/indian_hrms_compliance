@@ -1,0 +1,244 @@
+{
+ "actions": [],
+ "creation": "2026-12-26 18:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "editable_grid": 1,
+ "field_order": [
+  "employee",
+  "employee_name",
+  "designation",
+  "column_break_employee",
+  "from_date",
+  "company",
+  "department",
+  "accepted_on",
+  "approval_section",
+  "approval_status",
+  "approval_note",
+  "column_break_approval",
+  "sent_by",
+  "approved_by",
+  "approved_on",
+  "kras_section",
+  "kras",
+  "total_weight",
+  "targets_section",
+  "targets",
+  "amended_from"
+ ],
+ "fields": [
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "label": "Employee",
+   "options": "Employee",
+   "reqd": 1,
+   "in_standard_filter": 1,
+   "in_global_search": 1
+  },
+  {
+   "fieldname": "employee_name",
+   "fieldtype": "Data",
+   "label": "Employee Name",
+   "fetch_from": "employee.employee_name",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_global_search": 1
+  },
+  {
+   "fieldname": "designation",
+   "fieldtype": "Link",
+   "label": "Designation",
+   "options": "Designation",
+   "fetch_from": "employee.designation",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_employee",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "from_date",
+   "fieldtype": "Date",
+   "label": "From Date",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "The assignment before counts up to the day before.",
+   "default": "Today"
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "fetch_from": "employee.company",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "label": "Department",
+   "options": "Department",
+   "fetch_from": "employee.department",
+   "read_only": 1
+  },
+  {
+   "fieldname": "accepted_on",
+   "fieldtype": "Datetime",
+   "label": "Accepted by the Employee On",
+   "read_only": 1,
+   "no_copy": 1,
+   "depends_on": "eval:doc.docstatus == 1"
+  },
+  {
+   "fieldname": "approval_section",
+   "fieldtype": "Section Break",
+   "label": "Approval",
+   "depends_on": "approval_status"
+  },
+  {
+   "fieldname": "approval_status",
+   "fieldtype": "Select",
+   "label": "Approval Status",
+   "options": "\nDraft\nPending Approval\nApproved\nRejected",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_standard_filter": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "approval_note",
+   "fieldtype": "Small Text",
+   "label": "Approval Note",
+   "read_only": 1,
+   "no_copy": 1,
+   "depends_on": "approval_note"
+  },
+  {
+   "fieldname": "column_break_approval",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "sent_by",
+   "fieldtype": "Link",
+   "label": "Sent By",
+   "options": "User",
+   "read_only": 1,
+   "no_copy": 1,
+   "depends_on": "sent_by"
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "label": "Decided By",
+   "options": "User",
+   "read_only": 1,
+   "no_copy": 1,
+   "depends_on": "approved_by"
+  },
+  {
+   "fieldname": "approved_on",
+   "fieldtype": "Datetime",
+   "label": "Decided On",
+   "read_only": 1,
+   "no_copy": 1,
+   "depends_on": "approved_on"
+  },
+  {
+   "fieldname": "kras_section",
+   "fieldtype": "Section Break",
+   "label": "Work"
+  },
+  {
+   "fieldname": "kras",
+   "fieldtype": "Table",
+   "label": "KRAs",
+   "options": "KRA Assignment Item",
+   "description": "Only the pieces of work this person does, usually 4 to 6. The weights add up to 100. Leave the table empty to take all work away from them."
+  },
+  {
+   "fieldname": "total_weight",
+   "fieldtype": "Percent",
+   "label": "Total Weight %",
+   "read_only": 1
+  },
+  {
+   "fieldname": "targets_section",
+   "fieldtype": "Section Break",
+   "label": "Own Targets",
+   "collapsible": 1,
+   "collapsible_depends_on": "eval:(doc.targets || []).length"
+  },
+  {
+   "fieldname": "targets",
+   "fieldtype": "Table",
+   "label": "Own Targets",
+   "options": "KRA Assignment Target",
+   "description": "Only where this person's target differs from the standard target of the job."
+  },
+  {
+   "fieldname": "amended_from",
+   "fieldtype": "Link",
+   "label": "Amended From",
+   "options": "KRA Assignment",
+   "read_only": 1,
+   "no_copy": 1,
+   "print_hide": 1,
+   "search_index": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-26 19:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "HR",
+ "name": "KRA Assignment",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "report": 1,
+   "share": 1,
+   "read": 1,
+   "role": "HR Manager",
+   "create": 1,
+   "write": 1,
+   "submit": 1,
+   "cancel": 1,
+   "amend": 1,
+   "delete": 1
+  },
+  {
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "report": 1,
+   "share": 1,
+   "read": 1,
+   "role": "HR User",
+   "create": 1,
+   "write": 1,
+   "delete": 1
+  },
+  {
+   "role": "Employee",
+   "read": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "HR-KRA-.YYYY.-.#####",
+ "naming_rule": "Expression (old style)",
+ "is_submittable": 1,
+ "title_field": "employee_name",
+ "search_fields": "employee,employee_name,from_date",
+ "show_title_field_in_link": 0,
+ "track_changes": 1
+}

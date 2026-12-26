@@ -64,23 +64,28 @@ def snapshot_kpis() -> dict:
 	"""
 	if not frappe.db.table_exists("KPI Snapshot"):
 		return {"skipped": "doctype missing"}
-	from indian_hrms_compliance.hr.doctype.hrms_task.hrms_task import resolve_assigned_employees
-	from indian_hrms_compliance.hr.kpi import LOWER_IS_BETTER, compute_kpis
+	from indian_hrms_compliance.hr.kpi import compute_kpis
 
-	# KPI-measuring tasks: something to measure against. A limit may be 0.
 	tasks = frappe.get_all(
 		"HRMS Task",
 		filters={"status": "Active", "completion_type": "Numeric Entry"},
-		or_filters={"target_value": (">", 0), "kpi_direction": LOWER_IS_BETTER},
 		fields=["name", "frequency", "kpi_rollup_method", "target_period", "effective_from", "effective_to"],
 	)
 	written = 0
 	for t in tasks:
 		try:
-			employees = resolve_assigned_employees(frappe.get_doc("HRMS Task", t.name))
-			if not employees:
-				continue
 			for start, end, label in _windows_for(t):
+				# whoever had the job in the period, also when somebody else has it now
+				employees = frappe.get_all(
+					"Goal",
+					filters={
+						"goal_type": "Task Instance",
+						"task_template": t.name,
+						"due_date": ("between", [start, end]),
+					},
+					pluck="employee",
+					distinct=True,
+				)
 				# One SQL for all employees, one name preload — not N per employee.
 				kpis = {
 					employee: by_task[t.name]

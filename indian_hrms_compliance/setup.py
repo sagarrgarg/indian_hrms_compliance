@@ -52,7 +52,12 @@ def add_default_hr_permissions():
 	}
 	role_permissions = {
 		"HR User": common,
-		"HR Manager": {**common, "Email Account": {"read": 1}},
+		"HR Manager": {
+			**common,
+			"Email Account": {"read": 1},
+			# where the KRAs of a designation are listed; ERPNext's own rows, lost in the same way
+			"Designation": {"read": 1, "write": 1, "create": 1, "delete": 1},
+		},
 	}
 	for role, permissions in role_permissions.items():
 		if not frappe.db.exists("Role", role):
@@ -650,20 +655,9 @@ def get_custom_fields():
 				"insert_after": "acting_until",
 			},
 			{
-				"fieldname": "default_kras",
-				"fieldtype": "Table",
-				"label": _("Default KRAs (Growth+)"),
-				"options": "Department Default KRA",
-				"insert_after": "org_head_col_break",
-				"description": _(
-					"A new joiner in this department is suggested these KRAs' applicable tasks. "
-					"A convenience for Growth+ companies; Startup profiles can ignore it."
-				),
-			},
-			{
 				"fieldname": "section_break_4",
 				"fieldtype": "Section Break",
-				"insert_after": "default_kras",
+				"insert_after": "org_head_col_break",
 			},
 			{
 				"fieldname": "payroll_cost_center",
@@ -737,10 +731,28 @@ def get_custom_fields():
 				"allow_in_quick_entry": 1,
 			},
 			{
+				"fieldname": "kras_section",
+				"fieldtype": "Section Break",
+				"label": _("Work"),
+				"insert_after": "appraisal_template",
+			},
+			{
+				"fieldname": "kras",
+				"fieldtype": "Table",
+				"label": _("KRAs"),
+				"options": "Designation KRA",
+				"insert_after": "kras_section",
+				"description": _(
+					"The pieces of work somebody of this designation may do, of every company. A "
+					"weight marks the work all of them do: it is filled in for a joiner. What each "
+					"person really does is on their KRA Assignment."
+				),
+			},
+			{
 				"fieldname": "required_skills_section",
 				"fieldtype": "Section Break",
 				"label": _("Required Skills"),
-				"insert_after": "appraisal_template",
+				"insert_after": "kras",
 			},
 			{
 				"fieldname": "skills",
@@ -1633,10 +1645,20 @@ def get_custom_fields():
 				"depends_on": "eval:doc.goal_type=='Task Instance' && doc.completion_type=='Numeric Entry'",
 			},
 			{
+				"fieldname": "target_value",
+				"fieldtype": "Float",
+				"label": _("Target"),
+				"insert_after": "numeric_value",
+				"read_only": 1,
+				"no_copy": 1,
+				"depends_on": "eval:doc.goal_type=='Task Instance' && doc.completion_type=='Numeric Entry'",
+				"description": _("As it was when the task was given out."),
+			},
+			{
 				"fieldname": "task_notes",
 				"fieldtype": "Small Text",
 				"label": _("Notes"),
-				"insert_after": "numeric_value",
+				"insert_after": "target_value",
 				"depends_on": "eval:doc.goal_type=='Task Instance'",
 			},
 			{

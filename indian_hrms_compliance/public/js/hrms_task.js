@@ -37,11 +37,25 @@ function tierHelp(tier) {
 }
 
 frappe.ui.form.on("HRMS Task", {
+	setup(frm) {
+		frm.set_query("kra", () => ({ filters: { status: "Active" } }));
+	},
+
+	// a job belongs to the company of its KRA
+	kra(frm) {
+		if (!frm.doc.kra) return;
+		frappe.db.get_value("KRA", frm.doc.kra, "company").then(({ message }) => {
+			if (message?.company && message.company !== frm.doc.company) frm.set_value("company", message.company);
+		});
+	},
+
 	refresh(frm) {
 		frm.trigger("show_tier_help");
 
 		if (frm.is_new()) {
+			if (!frm.doc.done_by) frm.set_value("done_by", "KRA Holders");
 			if (!frm.doc.risk_tier) frm.set_value("risk_tier", "Routine");
+			if (frm.doc.kra && !frm.doc.company) frm.trigger("kra");
 			return;
 		}
 

@@ -1,7 +1,7 @@
 // Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 // License: GNU General Public License v3. See license.txt
 
-// Salary Structure and Salary Structure Assignment: one person prepares, another approves,
+// Salary Structure, Salary Structure Assignment, KRA Assignment: one prepares, another approves,
 // and submitting is the approval. The rules are on the server (hr/salary_approval.py).
 frappe.provide("indian_hrms_compliance.salary_approval");
 
@@ -48,7 +48,7 @@ Object.assign(indian_hrms_compliance.salary_approval, {
 		if (state.may_approve) {
 			frm.page.set_primary_action(__("Approve"), () =>
 				frappe.confirm(
-					[state.change && esc(state.change).replace("\n", "<br>"), __("Approve and submit {0}?", [esc(frm.doc.name)])]
+					[state.change && esc(state.change).replaceAll("\n", "<br>"), __("Approve and submit {0}?", [esc(frm.doc.name)])]
 						.filter(Boolean)
 						.join("<br><br>"),
 					() => act("approve", { modified: frm.doc.modified }),
@@ -80,7 +80,7 @@ Object.assign(indian_hrms_compliance.salary_approval, {
 				]),
 			);
 		} else if (!state.may_approve) {
-			lines.push(__("Counts for pay once approved by {0}.", [who]));
+			lines.push(esc(state.counts).replace("{0}", who));
 		}
 		if (state.change) lines.push(...state.change.split("\n").map(esc));
 		frm.dashboard.clear_headline();

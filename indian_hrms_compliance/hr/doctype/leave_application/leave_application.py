@@ -791,16 +791,12 @@ class LeaveApplication(Document, PWANotificationsMixin):
 			self.half_day_date = None
 
 	def delegate_tasks_for_leave_cover(self):
-		"""On approval, route the employee's open Task Instances due on/before the
-		leave end date to their reporting manager (leave cover). The manager
-		records who actually performed each task when completing it. Tasks made later
-		for the days of the leave go to the manager at once (hrms_task.py)."""
-		from indian_hrms_compliance.hr.doctype.hrms_task.hrms_task import cover_values
+		"""On approval, the employee's open tasks due up to the end of the leave go to the
+		backup of their KRA, or to the reporting manager. Whoever completes one records who
+		did it. Tasks made later for the days of the leave go there at once (hrms_task.py)."""
+		from indian_hrms_compliance.hr.doctype.hrms_task.hrms_task import cover_of, cover_values
 
 		if self.status != "Approved":
-			return
-		manager = frappe.db.get_value("Employee", self.employee, "reports_to")
-		if not manager:
 			return
 		tasks = frappe.get_all(
 			"Goal",
@@ -809,23 +805,26 @@ class LeaveApplication(Document, PWANotificationsMixin):
 				"employee": self.employee,
 				"status": ("in", ["Pending", "In Progress"]),
 				"due_date": ("<=", self.to_date),
+				"delegated_from": ("is", "not set"),
 			},
-			pluck="name",
+			fields=["name", "kra", "approver_user"],
 		)
+		covers = {}
 		moved = 0
-		for name in tasks:
-			delegated_from, approver_user = frappe.db.get_value(
-				"Goal", name, ["delegated_from", "approver_user"]
-			)
-			if delegated_from:
-				continue  # already delegated
+		for task in tasks:
+			if task.kra not in covers:
+				covers[task.kra] = cover_of(self.employee, task.kra, self.from_date, self.to_date)
+			if not covers[task.kra]:
+				continue
 			# Goal.employee is set-only-once; reassign at the DB level for cover.
-			values = cover_values(self.employee, manager, approver_user)
-			frappe.db.set_value("Goal", name, values, update_modified=False)
+			values = cover_values(self.employee, covers[task.kra], task.approver_user)
+			frappe.db.set_value("Goal", task.name, values, update_modified=False)
 			moved += 1
 		if moved:
 			frappe.msgprint(
-				_("{0} open task(s) routed to the reporting manager for leave cover.").format(moved),
+				_("{0} open task(s) routed to the backup or the reporting manager for leave cover.").format(
+					moved
+				),
 				alert=True,
 			)
 

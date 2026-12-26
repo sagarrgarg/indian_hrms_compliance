@@ -1,7 +1,6 @@
 {
  "actions": [],
  "allow_rename": 1,
- "autoname": "field:title",
  "creation": "2022-08-24 18:37:12.427640",
  "doctype": "DocType",
  "editable_grid": 1,
@@ -9,30 +8,26 @@
  "field_order": [
   "identity_section",
   "title",
+  "company",
   "kra_category",
-  "color",
   "col_break_identity",
   "status",
-  "owner_designation",
   "dri",
-  "acting_dri",
-  "acting_until",
-  "company",
+  "work_section",
+  "work_html",
   "description_section",
   "description",
-  "detailed_description",
   "success_criteria",
-  "stats_section",
-  "task_count",
-  "active_smart_goal_count",
-  "col_break_stats",
-  "open_task_instance_count"
+  "detailed_description",
+  "cover_section",
+  "acting_dri",
+  "col_break_cover",
+  "acting_until"
  ],
  "fields": [
   {
    "fieldname": "identity_section",
-   "fieldtype": "Section Break",
-   "label": "Identity"
+   "fieldtype": "Section Break"
   },
   {
    "fieldname": "title",
@@ -41,7 +36,17 @@
    "in_global_search": 1,
    "label": "Title",
    "reqd": 1,
-   "unique": 1
+   "description": "A piece of work, as in: GST, TDS, Billing, Bank Entry. Not a job title."
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Every company has its own KRAs."
   },
   {
    "fieldname": "kra_category",
@@ -49,14 +54,7 @@
    "label": "Category",
    "options": "\nOperational\nStrategic\nCompliance\nQuality\nFinancial\nCustomer\nPeople\nSafety\nOther",
    "in_list_view": 1,
-   "in_standard_filter": 1,
-   "description": "Grouping for reports and dashboards."
-  },
-  {
-   "fieldname": "color",
-   "fieldtype": "Color",
-   "label": "Color",
-   "description": "Used by charts and pills to make the KRA visually identifiable."
+   "in_standard_filter": 1
   },
   {
    "fieldname": "col_break_identity",
@@ -71,112 +69,81 @@
    "reqd": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "description": "Archived KRAs are hidden from default pickers but kept for historical references."
-  },
-  {
-   "fieldname": "owner_designation",
-   "fieldtype": "Link",
-   "label": "Owner Designation",
-   "options": "Designation",
-   "in_standard_filter": 1,
-   "description": "The role accountable for this KRA. Survives personnel changes \u2014 when someone in this Designation leaves, the next person inherits accountability automatically. Active Employees holding this Designation are the people the system notifies / surfaces this KRA to."
+   "description": "An archived KRA is kept for the record. Nobody may hold it any more."
   },
   {
    "fieldname": "dri",
    "fieldtype": "Link",
-   "label": "DRI (Accountable Owner)",
+   "label": "Accountable Person",
    "options": "Employee",
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "description": "The single named person answerable for this KRA \u2014 'who's the DRI on that?'. Exactly one, never a committee. Owner Designation says which role owns it; the DRI says who holds it today."
+   "description": "Answers for this work, usually the head of it. Who does the work is on the KRA Assignment of each person. What nobody holds comes back here."
   },
   {
-   "fieldname": "company",
-   "fieldtype": "Link",
-   "label": "Company",
-   "options": "Company",
-   "reqd": 1,
-   "in_list_view": 1,
-   "in_standard_filter": 1,
-   "description": "Each Company owns its own KRA library \u2014 KRAs are not shared across Companies."
+   "fieldname": "work_section",
+   "fieldtype": "Section Break",
+   "label": "Who and What",
+   "depends_on": "eval:!doc.__islocal"
+  },
+  {
+   "fieldname": "work_html",
+   "fieldtype": "HTML",
+   "label": "Who and What"
   },
   {
    "fieldname": "description_section",
    "fieldtype": "Section Break",
-   "label": "Description & Success Criteria"
+   "label": "What It Is"
   },
   {
    "fieldname": "description",
    "fieldtype": "Small Text",
-   "label": "Short Description",
-   "description": "One-line summary shown in lists and pickers."
-  },
-  {
-   "fieldname": "detailed_description",
-   "fieldtype": "Text Editor",
-   "label": "Detailed Description"
+   "label": "In One Line"
   },
   {
    "fieldname": "success_criteria",
    "fieldtype": "Text Editor",
-   "label": "Success Criteria",
-   "description": "What does 'meeting this KRA' look like? Used by HR/managers when authoring linked Tasks and Appraisal cycles."
+   "label": "What Good Work Looks Like"
   },
   {
-   "fieldname": "stats_section",
+   "fieldname": "detailed_description",
+   "fieldtype": "Text Editor",
+   "label": "Details",
+   "depends_on": "detailed_description"
+  },
+  {
+   "fieldname": "cover_section",
    "fieldtype": "Section Break",
-   "label": "Usage (Auto)",
-   "collapsible": 1
-  },
-  {
-   "fieldname": "task_count",
-   "fieldtype": "Int",
-   "label": "Active HRMS Tasks",
-   "read_only": 1,
-   "default": "0",
-   "description": "Count of Active HRMS Task records that roll up to this KRA. Refreshed on KRA save."
-  },
-  {
-   "fieldname": "active_smart_goal_count",
-   "fieldtype": "Int",
-   "label": "Active SMART Goals",
-   "read_only": 1,
-   "default": "0"
-  },
-  {
-   "fieldname": "col_break_stats",
-   "fieldtype": "Column Break"
-  },
-  {
-   "fieldname": "open_task_instance_count",
-   "fieldtype": "Int",
-   "label": "Open Task Instances",
-   "read_only": 1,
-   "default": "0",
-   "description": "Pending + In Progress Task Instances under this KRA right now."
+   "label": "Stand-in for the Accountable Person",
+   "collapsible": 1,
+   "collapsible_depends_on": "acting_dri"
   },
   {
    "fieldname": "acting_dri",
    "fieldtype": "Link",
-   "label": "Acting DRI",
+   "label": "Stand-in",
    "options": "Employee",
-   "description": "Effective-dated cover: while set and within 'Acting Until', this person is treated as the accountable owner (leave / interim vacancy) instead of the DRI. The integrity check honours this before flagging a departed DRI."
+   "description": "Answers for the KRA instead of the accountable person, up to the date."
+  },
+  {
+   "fieldname": "col_break_cover",
+   "fieldtype": "Column Break"
   },
   {
    "fieldname": "acting_until",
    "fieldtype": "Date",
-   "label": "Acting Until",
-   "depends_on": "acting_dri",
-   "description": "Last date the Acting DRI covers. After this the KRA reverts to its DRI."
+   "label": "Until",
+   "depends_on": "acting_dri"
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-07-31 10:00:00.000000",
+ "modified": "2026-12-26 19:10:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "KRA",
- "naming_rule": "By fieldname",
+ "naming_rule": "By script",
  "owner": "Administrator",
  "permissions": [
   {
@@ -211,7 +178,7 @@
    "role": "HR User"
   }
  ],
- "quick_entry": 1,
+ "quick_entry": 0,
  "search_fields": "title,description,kra_category",
  "sort_field": "modified",
  "sort_order": "DESC",

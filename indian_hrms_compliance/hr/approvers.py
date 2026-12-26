@@ -25,7 +25,8 @@ EMPLOYEE_CHANGE = "employee_change_approvers"
 PAY = "pay_approvers"
 SALARY_STRUCTURE = "salary_structure_approvers"
 SALARY_ASSIGNMENT = "salary_assignment_approvers"
-EXIT = "exit_approvers"
+WORK = "work_approvers"
+EXIT ="exit_approvers"
 HR_EXIT = "hr_exit_approvers"
 FILED_RETURNS = "filed_return_reopeners"
 OLD_ATTENDANCE = "backdated_attendance_approvers"
@@ -38,6 +39,8 @@ DEFAULTS = {
 	# the HR Head; the MD
 	SALARY_STRUCTURE: ("HR Manager",),
 	SALARY_ASSIGNMENT: ("Hiring Approver",),
+	# the HR Head: who does which KRA with which target, and the jobs themselves
+	WORK: ("HR Manager",),
 	EXIT: ("HR Manager", "HR User"),
 	# the HR Head or the MD, one of them
 	HR_EXIT: ("HR Manager", "Hiring Approver"),
@@ -48,12 +51,14 @@ DEFAULTS = {
 # what an approver has to be able to open
 READS = {
 	HIRING_FIRST: ("Job Requisition", "Job Offer"),
-	HIRING_FINAL: ("Job Requisition", "Job Offer"),
+	# the MD, who stands in for the HR Head on a KRA Assignment
+	HIRING_FINAL: ("Job Requisition", "Job Offer", "KRA Assignment"),
 	EMPLOYEE_CHANGE: ("Employee Profile Change Request", "Employee"),
 	PAY: ("Additional Salary", "Employee Advance"),
 	# each stands in for the other (salary_approval.deciders)
 	SALARY_STRUCTURE: ("Salary Structure", "Salary Structure Assignment"),
 	SALARY_ASSIGNMENT: ("Salary Structure", "Salary Structure Assignment"),
+	WORK: ("KRA Assignment", "KRA", "HRMS Task"),
 	EXIT: ("Exit Request",),
 	HR_EXIT: ("Exit Request",),
 }
@@ -141,7 +146,7 @@ def let_approvers_read(doc):
 	for approval, doctypes in READS.items():
 		known = {row.role for row in before.get(approval)} if before else set()
 		for role in [row.role for row in doc.get(approval) or [] if row.role not in known]:
-			given += [(role, doctype) for doctype in doctypes if _give_read(doctype, role)]
+			given += [(role, doctype) for doctype in doctypes if give_read(doctype, role)]
 	if given:
 		frappe.msgprint(
 			_("So that they can open what they approve, these roles can now read: {0}.").format(
@@ -151,7 +156,7 @@ def let_approvers_read(doc):
 		)
 
 
-def _give_read(doctype, role) -> bool:
+def give_read(doctype, role) -> bool:
 	table = "Custom DocPerm" if frappe.db.exists("Custom DocPerm", {"parent": doctype}) else "DocPerm"
 	row = {"parent": doctype, "role": role, "permlevel": 0, "if_owner": 0}
 	if frappe.db.exists(table, {**row, "read": 1}):
@@ -182,5 +187,5 @@ def seed():
 				}
 			).insert(ignore_permissions=True)
 			for doctype in READS.get(approval, ()):
-				_give_read(doctype, role)
+				give_read(doctype, role)
 	frappe.clear_document_cache(SETTINGS, SETTINGS)

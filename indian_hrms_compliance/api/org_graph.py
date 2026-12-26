@@ -53,26 +53,35 @@ def get_org_graph(company: str | None = None) -> dict:
 			{"goal_type": "Task Instance", "employee": e.name, "status": ("in", ("Pending", "In Progress")), "due_date": ("<", today)},
 		)
 
-	# KRAs / HRMS Tasks (SOPs) that apply to each employee, via designation or all-active.
+	# KRAs and jobs of each employee: by their KRA Assignment, designation or all-active.
 	tasks = frappe.get_all(
 		"HRMS Task",
 		filters={"status": "Active"} | ({"company": company} if company else {}),
 		fields=[
-			"name", "task_name", "kra", "task_kind", "risk_tier",
+			"name", "task_name", "kra", "completion_type", "risk_tier", "done_by",
 			"assigned_to_designation", "applicable_to_all_active",
 		],
 	)
 
+	from indian_hrms_compliance.hr import work
+
+	held = {e: {row.kra for row in rows} for e, rows in work.held_by(list(emp_set)).items()}
+
 	def tasks_for(emp):
 		out = []
 		for t in tasks:
-			if t.applicable_to_all_active or (t.assigned_to_designation and t.assigned_to_designation == emp.designation):
+			if (
+				t.kra in held.get(emp.name, ())
+				if t.done_by == "KRA Holders"
+				else t.applicable_to_all_active
+				or (t.assigned_to_designation and t.assigned_to_designation == emp.designation)
+			):
 				out.append(
 					{
 						"name": t.name,
 						"label": t.task_name,
 						"kra": t.kra,
-						"kind": t.task_kind,
+						"kind": "KPI Metric" if t.completion_type == "Numeric Entry" else "Individual Task",
 						# Risk tier drives the Z-axis colour — Critical work should be
 						# visible at a glance across the whole org.
 						"risk_tier": t.risk_tier or "Routine",
@@ -105,7 +114,7 @@ def get_org_graph(company: str | None = None) -> dict:
 				"image": e.image,
 				"open_tasks": open_tasks.get(e.name, 0),
 				"overdue_tasks": overdue_tasks.get(e.name, 0),
-				"kras": sorted({t["kra"] for t in z_items if t["kra"]}),
+				"kras": sorted({t["kra"] for t in z_items if t["kra"]} | held.get(e.name, set())),
 				"sops": z_items,  # Task / KPI items on the Z axis (key kept for API compat)
 			}
 		)

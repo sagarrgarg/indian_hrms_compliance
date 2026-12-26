@@ -90,6 +90,8 @@
   "salary_structure_approvers",
   "column_break_approvals_4",
   "salary_assignment_approvers",
+  "approvals_work_section",
+  "work_approvers",
   "approvals_records_section",
   "backdated_attendance_approvers",
   "column_break_approvals_3",
@@ -747,6 +749,18 @@
    "options": "HR Approver Role",
    "label": "Salary of an Employee",
    "description": "Approve and cancel a Salary Structure Assignment: every new salary and every raise. A joiner paid what the MD approved for the offer needs no second approval. Usually Hiring Approver: the MD."
+  },
+  {
+   "fieldname": "approvals_work_section",
+   "fieldtype": "Section Break",
+   "label": "Work"
+  },
+  {
+   "fieldname": "work_approvers",
+   "fieldtype": "Table MultiSelect",
+   "options": "HR Approver Role",
+   "label": "Work and Targets",
+   "description": "Approve who does which KRA with which target (KRA Assignment), and make a job active or change an active one. Nobody approves what they prepared or their own work. When these rules leave nobody, the MD approves. Usually HR Manager: the HR Head."
   },
   {
    "fieldname": "approvals_records_section",
@@ -1522,7 +1536,7 @@
  "idx": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-26 12:00:00.000000",
+ "modified": "2026-12-26 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HR Settings",

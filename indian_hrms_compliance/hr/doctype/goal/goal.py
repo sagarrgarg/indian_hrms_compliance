@@ -12,6 +12,7 @@ from frappe.utils.nestedset import NestedSet
 from indian_hrms_compliance.hr.doctype.appraisal_cycle.appraisal_cycle import validate_active_appraisal_cycle
 from indian_hrms_compliance.hr.kpi import is_done
 from indian_hrms_compliance.hr.utils import validate_active_employee
+from indian_hrms_compliance.hr.work import target_for
 
 
 class Goal(NestedSet):
@@ -20,6 +21,11 @@ class Goal(NestedSet):
 	def before_insert(self):
 		if cint(self.is_group):
 			self.progress = 0
+		if self.goal_type == "Task Instance" and self.get("task_template"):
+			# as it is that day: a target changed later does not change what was asked
+			self.target_value = target_for(
+				self.task_template, self.get("delegated_from") or self.employee, self.get("due_date")
+			)
 
 	def validate(self):
 		if self.appraisal_cycle:

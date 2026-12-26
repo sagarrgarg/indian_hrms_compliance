@@ -54,6 +54,17 @@ def _active_dri_kras(employee: str) -> list[dict]:
 	return out
 
 
+def _held_kras(employee: str) -> list[dict]:
+	"""The work on their KRA Assignment. It does not block an exit: with nobody else on it, it
+	goes to the accountable person of the KRA (hr/work.py)."""
+	from indian_hrms_compliance.hr import work
+
+	return [
+		{"name": row.kra, "weight": row.weight, "others": len(work.holders(row.kra)) - 1}
+		for row in work.held_by([employee]).get(employee, [])
+	]
+
+
 def _headed_departments(employee: str) -> list[dict]:
 	"""Departments this employee heads — only when Phase 3 added the field."""
 	if not frappe.get_meta("Department").has_field("department_head"):
@@ -138,6 +149,7 @@ def compute_accountability(employee: str) -> dict:
 	triggered the lifecycle event.
 	"""
 	dri_kras = _active_dri_kras(employee)
+	held = _held_kras(employee)
 	headed = _headed_departments(employee)
 	playbooks = _owned_playbooks(employee)
 	open_instances = _open_task_instances(employee)
@@ -154,6 +166,7 @@ def compute_accountability(employee: str) -> dict:
 		"employee": employee,
 		"employee_name": frappe.db.get_value("Employee", employee, "employee_name"),
 		"dri_kras": dri_kras,
+		"held_kras": held,
 		"headed_departments": headed,
 		"owned_playbooks": playbooks,
 		"open_task_instances": open_instances,
@@ -166,7 +179,7 @@ def compute_accountability(employee: str) -> dict:
 def _blocking_reasons(dri_kras, headed, open_instances) -> list[str]:
 	reasons = []
 	if dri_kras:
-		reasons.append(_("DRI of {0} active KRA(s)").format(len(dri_kras)))
+		reasons.append(_("Accountable for {0} active KRA(s)").format(len(dri_kras)))
 	if headed:
 		reasons.append(_("Head of {0} department(s)").format(len(headed)))
 	if open_instances:

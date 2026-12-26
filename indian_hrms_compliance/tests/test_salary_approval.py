@@ -366,7 +366,7 @@ class TestTheActions(SalaryFixtures):
 		self.refused(salary_approval.reject, ASSIGNMENT, doc.name, " ", says="reason")
 		told = []
 		with patch.object(
-			salary_approval, "_tell", side_effect=lambda user, text, d: told.append((user, text))
+			salary_approval, "tell", side_effect=lambda user, text, d: told.append((user, text))
 		):
 			salary_approval.reject(ASSIGNMENT, doc.name, "Above the band")
 		self.assertEqual([user for user, text in told], [HR_EXEC])
@@ -407,7 +407,7 @@ class TestTheActions(SalaryFixtures):
 		told = []
 		frappe.set_user(HR_EXEC)
 		with patch.object(
-			salary_approval, "_tell", side_effect=lambda user, text, d: told.append((user, text))
+			salary_approval, "tell", side_effect=lambda user, text, d: told.append((user, text))
 		):
 			salary_approval.send_for_approval(ASSIGNMENT, frappe.as_json(names))
 		self.assertEqual([user for user, text in told], [MD])
@@ -491,7 +491,7 @@ class TestAssignmentsMadeByCode(SalaryFixtures):
 		doc = self.make(HR_EXEC)
 		self.assertEqual(self.status(doc), (0, WAITING))
 		told = []
-		with patch.object(salary_approval, "_tell", side_effect=lambda user, text, d: told.append(user)):
+		with patch.object(salary_approval, "tell", side_effect=lambda user, text, d: told.append(user)):
 			salary_approval.tell_made([doc])
 		self.assertEqual(told, [MD])
 

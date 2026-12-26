@@ -555,10 +555,11 @@ class TestTaskScores(HiringFixtures):
 			[(r.period_label, getdate(r.snapshot_date), r.achievement_pct) for r in rows],
 			[("June 2025", date(2025, 6, 30), 200), ("July 2025", date(2025, 7, 6), 50)],
 		)
-		# long over: a target changed today does not rewrite it
+		# a changed target counts for the work given out from then on
 		frappe.db.set_value("HRMS Task", task.name, "target_value", 20)
+		self.goal(task, date(2025, 7, 2), 10)
 		rows = self.snapshots(task, "2025-07-20")
-		self.assertEqual([r.achievement_pct for r in rows], [200, 25])
+		self.assertEqual([(r.target_value, r.achievement_pct) for r in rows], [(30, 200), (30, 50)])
 
 	def test_the_scorecard_shows_a_limit_of_none(self):
 		task = self.task(target_value=0, kpi_direction=LOWER_IS_BETTER)

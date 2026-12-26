@@ -15,10 +15,15 @@ frappe.ui.form.on("Employee", {
 				const a = r.message;
 				if (!a) return;
 				const parts = [
-					__("DRI of <b>{0}</b> active KRA(s)", [a.dri_kras.length]),
+					__("Accountable for <b>{0}</b> active KRA(s)", [a.dri_kras.length]),
 				];
 				if (a.headed_departments.length)
 					parts.push(__("Head of <b>{0}</b> department(s)", [a.headed_departments.length]));
+				const alone = (a.held_kras || []).filter((row) => !row.others);
+				if (alone.length)
+					parts.push(
+						__("The only one who does {0}", [alone.map((row) => frappe.utils.escape_html(row.name)).join(", ")]),
+					);
 				if (a.owned_playbooks.length)
 					parts.push(__("Owns <b>{0}</b> playbook(s)", [a.owned_playbooks.length]));
 				parts.push(__("<b>{0}</b> open task instance(s)", [a.open_task_instances]));

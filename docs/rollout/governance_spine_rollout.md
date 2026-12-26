@@ -57,7 +57,7 @@ for dt, f in [("HRMS Task","is_statutory"), ("HRMS Task","risk_tier"),
 
 # New doctypes + report exist
 for dt in ["Playbook","Playbook Step","Org Integrity Finding","KPI Snapshot",
-           "Department Default KRA"]:
+           "KRA Assignment"]:
     assert frappe.db.exists("DocType", dt), f"MISSING {dt}"
 assert frappe.db.exists("Report", "Control Register")
 

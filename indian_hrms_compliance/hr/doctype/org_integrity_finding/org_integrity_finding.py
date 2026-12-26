@@ -42,6 +42,7 @@ CHECK_SEVERITY = {
 	"Critical Unroutable": "High",
 	"Critical Overdue": "High",
 	"Vacant Department Head": "Medium",
+	"KRA Without Holder": "Medium",
 }
 
 _SYSTEM_USERS = ("Administrator", "Guest")
@@ -216,6 +217,40 @@ def _check_dri_missing() -> list[dict]:
 			"escalate_to": None,
 		}
 		for r in rows
+	]
+
+
+def _check_kra_without_holder() -> list[dict]:
+	"""An Active KRA with active jobs for its holders, and nobody who holds it today."""
+	from indian_hrms_compliance.hr import work
+
+	rows = frappe.get_all("KRA", filters={"status": "Active"}, fields=["name", "title", "company"])
+	jobs = {
+		row.kra
+		for row in frappe.get_all(
+			"HRMS Task",
+			filters={"status": "Active", "done_by": "KRA Holders"},
+			fields=["kra"],
+			distinct=True,
+		)
+	}
+	return [
+		{
+			"check_type": "KRA Without Holder",
+			"company": r.company,
+			"reference_doctype": "KRA",
+			"reference_name": r.name,
+			"subject_label": r.title,
+			"detail": _("Nobody does the KRA {0}. {1}").format(
+				r.title,
+				_("Its jobs go to the accountable person. Give it to somebody on a KRA Assignment.")
+				if work.was_given(r.name)
+				else _("Its jobs are given to nobody until somebody has it on a KRA Assignment."),
+			),
+			"escalate_to": None,
+		}
+		for r in rows
+		if r.name in jobs and not work.holders(r.name)
 	]
 
 
@@ -467,6 +502,7 @@ _CHECKS = (
 	(_check_stranded_approvals, "Stranded Approval"),
 	(_check_critical_unroutable, "Critical Unroutable"),
 	(_check_critical_overdue, "Critical Overdue"),
+	(_check_kra_without_holder, "KRA Without Holder"),
 )
 
 

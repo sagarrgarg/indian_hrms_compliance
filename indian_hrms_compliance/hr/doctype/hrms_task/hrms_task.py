@@ -9,8 +9,13 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import add_days, add_months, flt, getdate, today
 
+from indian_hrms_compliance.hr import approvers, work
 from indian_hrms_compliance.hr.day_counts import get_employee_holidays
 from indian_hrms_compliance.hr.kpi import LOWER_IS_BETTER, employee_companies
+
+# who does a job (done_by): whoever holds its KRA, or everybody a rule matches
+KRA_HOLDERS = "KRA Holders"
+BY_RULE = "By Rule"
 
 SCOPE_FIELDS = (
 	"assigned_to_department",
@@ -46,7 +51,7 @@ TIER_RANK = {TIER_ROUTINE: 0, TIER_STANDARD: 1, TIER_CRITICAL: 2}
 
 # Completion types that inherently capture evidence (an artefact of doing the
 # work), as opposed to a bare "I did it" tick.
-EVIDENCE_COMPLETION_TYPES = ("Document Upload", "Numeric Entry", "Form")
+EVIDENCE_COMPLETION_TYPES = ("Document Upload", "Numeric Entry")
 
 
 def derive_risk_tier(source) -> str:
@@ -69,9 +74,10 @@ def derive_risk_tier(source) -> str:
 
 class HRMSTask(Document):
 	def validate(self):
+		self._guard_active()
+		self._follow_kra()
 		self._apply_risk_tier()
 		self._validate_dri()
-		self._validate_weight()
 		self._validate_dates()
 		self._validate_scope()
 		self._validate_playbook_company()
@@ -79,6 +85,41 @@ class HRMSTask(Document):
 		self._validate_kpi_fields()
 		self._validate_reminder_lead()
 		self._sync_cadence_schedule()
+
+	def _guard_active(self):
+		"""An active job is work and score of other people, so the HR Head decides on it."""
+		before = self.get_doc_before_save()
+		if "Active" not in (self.status, before and before.status):
+			return
+		if self.flags.ignore_permissions or approvers.holds(approvers.WORK):
+			return
+		frappe.throw(
+			_("Only the role {0} makes a job active or changes an active one. Save it as a Draft.").format(
+				approvers.named(approvers.WORK)
+			),
+			frappe.PermissionError,
+			title=_("Not Permitted"),
+		)
+
+	def _follow_kra(self):
+		"""Who does it: whoever holds the KRA, unless a rule was given. The first belongs to
+		the company of its KRA and has no rule beside it."""
+		if self.done_by not in (KRA_HOLDERS, BY_RULE):
+			ruled = any(self.get(f) for f in ("applicable_to_all_active", "assign_to_head", *SCOPE_FIELDS))
+			self.done_by = BY_RULE if ruled else KRA_HOLDERS
+		kra = frappe.db.get_value("KRA", self.kra, ["company", "status"], as_dict=True) if self.kra else None
+		if not kra:
+			return
+		if self.status == "Active" and kra.status != "Active":
+			frappe.throw(_("The KRA {0} is archived.").format(frappe.bold(self.kra)))
+		if self.done_by == KRA_HOLDERS:
+			self.company = kra.company
+			for field in ("applicable_to_all_active", "assign_to_head"):
+				self.set(field, 0)
+			for field in SCOPE_FIELDS:
+				self.set(field, None)
+		elif not self.company:
+			self.company = kra.company
 
 	def _validate_playbook_company(self):
 		"""An attached Playbook is OPTIONAL, but when set it must belong to the same
@@ -239,10 +280,6 @@ class HRMSTask(Document):
 				)
 			seen.add(key)
 
-	def _validate_weight(self):
-		if self.weight is not None and (self.weight < 0 or self.weight > 100):
-			frappe.throw(_("Weight must be between 0 and 100."))
-
 	def _validate_dates(self):
 		if self.effective_from and self.effective_to:
 			if getdate(self.effective_to) < getdate(self.effective_from):
@@ -251,8 +288,8 @@ class HRMSTask(Document):
 			frappe.throw(_("'Effective From' is required when status is Active."))
 
 	def _validate_scope(self):
-		"""At least one scope rule must be set, unless 'Applicable to All Active' is ticked."""
-		if self.applicable_to_all_active:
+		"""A job given out by rule needs one, unless 'Applicable to All Active' is ticked."""
+		if self.done_by == KRA_HOLDERS or self.applicable_to_all_active:
 			return
 		if self.get("assign_to_head"):
 			# The head is resolved from the assigned Department or the KRA's DRI —
@@ -265,9 +302,9 @@ class HRMSTask(Document):
 		if not any(self.get(f) for f in SCOPE_FIELDS):
 			frappe.throw(
 				_(
-					"Specify at least one assignment scope (Department / Designation / "
-					"Branch / Grade / Employment Type / Employee Group), or tick "
-					"'Applicable to All Active Employees'."
+					"Choose the rule: a department, designation, branch, grade, employment type or "
+					"employee group, or tick 'Applicable to All Active Employees'. Or give the job "
+					"to the KRA Holders."
 				)
 			)
 
@@ -292,18 +329,19 @@ class HRMSTask(Document):
 		if self.status != "Active":
 			frappe.throw(_("Set the task to Active before creating a test instance."))
 
-		assigned = resolve_assigned_employees(self)
-		if not assigned:
-			frappe.throw(
-				_("No active employees match this task's assignment scope, so no instance can be created.")
-			)
-		employee = employee if employee in assigned else assigned[0]
-
 		period_info = _pick_test_period(self)
 		if not period_info:
 			frappe.throw(
 				_("This task has no computable period (On-demand tasks are triggered manually).")
 			)
+		assigned = resolve_assigned_employees(self, period_info["due_date"])
+		if not assigned:
+			frappe.throw(
+				_("Nobody holds the KRA {0}. Give it to somebody on a KRA Assignment.").format(self.kra)
+				if self.done_by == KRA_HOLDERS
+				else _("No active employees match this task's assignment scope, so no instance can be created.")
+			)
+		employee = employee if employee in assigned else assigned[0]
 
 		emp_name = frappe.db.get_value("Employee", employee, "employee_name")
 		existing = frappe.db.exists(
@@ -354,11 +392,14 @@ def get_my_employees():
 	)
 
 
-def resolve_assigned_employees(task):
-	"""Return list of Employee names matching the Task's scope (any-of semantics).
+def resolve_assigned_employees(task, day=None):
+	"""Who does the task: the holders of its KRA on the day, or the active employees matching
+	any one of its rules.
 
 	Task.company is required — final result is always intersected with that
 	Company's Active Employees. Tasks never cross Company boundaries."""
+	if task.get("done_by") == KRA_HOLDERS:
+		return work.doers(task.kra, day)
 	if not task.company:
 		return []
 
@@ -565,7 +606,7 @@ def _pick_test_period(task):
 	return compute_period_for_today(task.frequency, today_d)
 
 
-def instantiate_due_tasks(target_date=None):
+def instantiate_due_tasks(target_date=None, kras=None):
 	"""Scheduler (daily): for each Active leaf HRMS Task whose frequency ticks
 	in the lookahead window, create a Goal record (goal_type='Task Instance')
 	per assigned Employee. Idempotent — skips (task, employee, period_label)
@@ -575,7 +616,8 @@ def instantiate_due_tasks(target_date=None):
 	the scheduler runs `today` through `today + lookahead` so HR can pre-publish
 	tomorrow's checklist tonight, etc.
 
-	target_date is for testing — defaults to today.
+	target_date is for testing — defaults to today. ``kras``: only the jobs of these, after
+	a KRA Assignment changed who does them (hr/work.py).
 	"""
 	base_date = getdate(target_date or today())
 	lookahead = int(frappe.db.get_single_value("HR Settings", "task_scheduler_lookahead_days") or 1)
@@ -585,29 +627,36 @@ def instantiate_due_tasks(target_date=None):
 	if lookahead > 14:
 		lookahead = 14
 
-	if remove_tasks_of_days_off():
+	removed = take_back_untouched(base_date, kras)
+	if not kras:
+		removed += remove_tasks_of_days_off()
+	if removed:
 		frappe.db.commit()
 
 	created_total = 0
 	for offset in range(lookahead + 1):
-		created_total += _instantiate_for_date(add_days(base_date, offset))
+		created_total += _instantiate_for_date(add_days(base_date, offset), kras)
 
 	if created_total:
 		frappe.db.commit()
 	return created_total
 
 
-def _instantiate_for_date(target_d):
+def _instantiate_for_date(target_d, kras=None):
 	tasks = frappe.get_all(
 		"HRMS Task",
 		filters={
 			"status": "Active",
 			"effective_from": ("<=", target_d),
+			**({"kra": ("in", list(kras))} if kras else {}),
 		},
 		fields=[
 			"name",
 			"task_name",
 			"kra",
+			"done_by",
+			"assign_to_head",
+			"task_owner",
 			"frequency",
 			"requires_approval",
 			"approver_resolution",
@@ -662,15 +711,16 @@ def _instantiate_for_date(target_d):
 		if not period_infos:
 			continue
 
-		assigned = resolve_assigned_employees(task)
 		of_the_day = task.frequency == "Daily" and not task.get("use_cadence_schedule")
-		if of_the_day:
-			_find_days_off(assigned, target_d, days_off)
-			assigned = [e for e in assigned if not days_off[e]]
+		by_rule = None if task.done_by == KRA_HOLDERS else resolve_assigned_employees(task)
 
 		for period_info in period_infos:
 			made = _employees_with_instance(task.name, period_info["label"])
-			covers = _leave_covers(assigned, period_info["start"], period_info["end"])
+			assigned = _holders_to_give(task, period_info, made) if by_rule is None else by_rule
+			if of_the_day:
+				_find_days_off(assigned, target_d, days_off)
+				assigned = [e for e in assigned if not days_off[e]]
+			covers = _leave_covers(assigned, period_info["start"], period_info["end"], task.kra)
 			for emp_name in assigned:
 				if emp_name in made:
 					continue
@@ -686,6 +736,18 @@ def _instantiate_for_date(target_d):
 						message=frappe.get_traceback(),
 					)
 	return created
+
+
+def _holders_to_give(task, period_info, made: set) -> list:
+	"""Whoever holds the KRA on the day the work is due. What somebody started before they
+	handed the KRA over stays with them, so whoever took it over does not get it as well."""
+	doing = work.doers(task.kra, period_info["due_date"])
+	kept = made - set(doing)
+	if not kept:
+		return doing
+	before = work.doers(task.kra, period_info["start"])
+	new = [e for e in doing if e not in made and e not in before]
+	return [e for e in doing if e not in new[: len(kept)]]
 
 
 def _find_days_off(employees, day, known: dict) -> None:
@@ -710,11 +772,10 @@ def _employees_with_instance(task: str, period_label: str) -> set:
 	return {r.delegated_from or r.employee for r in rows}
 
 
-def _leave_covers(employees, start, end) -> dict:
-	"""{employee: their active reporting manager, or None} for those on approved leave
-	through the whole period: they cannot do its work at all."""
+def _away(employees, start, end) -> set:
+	"""Those on approved leave through the whole period: they cannot do its work at all."""
 	if not employees:
-		return {}
+		return set()
 	leaves = frappe.get_all(
 		"Leave Application",
 		filters={
@@ -726,26 +787,67 @@ def _leave_covers(employees, start, end) -> dict:
 		},
 		fields=["employee", "half_day", "half_day_date"],
 	)
-	away = {
+	return {
 		r.employee
 		for r in leaves
 		if not (r.half_day and r.half_day_date and getdate(start) <= getdate(r.half_day_date) <= getdate(end))
 	}
-	if not away:
-		return {}
-	managers = dict(
-		frappe.get_all(
-			"Employee", filters={"name": ("in", list(away))}, fields=["name", "reports_to"], as_list=True
-		)
+
+
+def _leave_covers(employees, start, end, kra=None) -> dict:
+	"""{employee: who does their work, or None} for those away through the whole period."""
+	return {e: cover_of(e, kra, start, end) for e in _away(employees, start, end)}
+
+
+def cover_of(employee: str, kra: str | None, start, end) -> str | None:
+	"""Who does the work of somebody away: the backup on their KRA Assignment unless they are
+	away as well, or the reporting manager. None when neither is there."""
+	backup = work.backup(employee, kra, start)
+	if backup and not _away([backup], start, end):
+		return backup
+	manager = frappe.db.get_value("Employee", employee, "reports_to")
+	if manager and frappe.db.get_value("Employee", manager, "status") == "Active":
+		return manager
+	return None
+
+
+# a task of a job that nobody has done anything about; `g` is the Goal
+UNTOUCHED = """g.goal_type = 'Task Instance'
+		  AND g.status = 'Pending' AND g.progress = 0 AND g.numeric_value = 0
+		  AND g.due_date IS NOT NULL AND g.submitted_at IS NULL
+		  AND IFNULL(g.task_notes, '') = '' AND IFNULL(g.task_attachment, '') = ''
+		  AND IFNULL(g.approval_notes, '') = '' AND IFNULL(g.accountable_parent, '') = ''"""
+
+
+def take_back_untouched(day=None, kras=None) -> int:
+	"""Work belongs to whoever holds its KRA on the day it is due. A task still to come that
+	nobody has touched goes when that is somebody else by now; they get it when the work is
+	given out next. With nobody to give it to it stays. Returns how many went."""
+	rows = frappe.db.sql(
+		f"""
+		SELECT g.name, t.kra, g.due_date, IFNULL(NULLIF(g.delegated_from, ''), g.employee) AS holder
+		FROM `tabGoal` g
+		JOIN `tabHRMS Task` t ON t.name = g.task_template
+		WHERE {UNTOUCHED}
+		  AND t.done_by = %(holders)s AND g.due_date >= %(day)s
+		  {"AND t.kra IN %(kras)s" if kras else ""}
+		""",
+		{"holders": KRA_HOLDERS, "day": getdate(day or today()), "kras": tuple(kras or ())},
+		as_dict=True,
 	)
-	active = set(
-		frappe.get_all(
-			"Employee",
-			filters={"name": ("in", [m for m in managers.values() if m] or [""]), "status": "Active"},
-			pluck="name",
-		)
+	doing = {}
+	for row in rows:
+		key = (row.kra, getdate(row.due_date))
+		if key not in doing:
+			doing[key] = work.doers(*key)
+	return _remove_untouched(
+		[
+			row.name
+			for row in rows
+			if doing[(row.kra, getdate(row.due_date))]
+			and row.holder not in doing[(row.kra, getdate(row.due_date))]
+		]
 	)
-	return {e: managers.get(e) if managers.get(e) in active else None for e in away}
 
 
 def remove_tasks_of_days_off(limit: int = 2000) -> int:
@@ -754,16 +856,12 @@ def remove_tasks_of_days_off(limit: int = 2000) -> int:
 	or before the day was added to it. One handed on stays if either of the two works
 	that day. Returns how many went."""
 	rows = frappe.db.sql(
-		"""
+		f"""
 		SELECT g.name, g.due_date, g.employee, g.delegated_from
 		FROM `tabGoal` g
 		JOIN `tabHRMS Task` t ON t.name = g.task_template
-		WHERE g.goal_type = 'Task Instance'
+		WHERE {UNTOUCHED}
 		  AND t.frequency = 'Daily' AND t.use_cadence_schedule = 0
-		  AND g.status = 'Pending' AND g.progress = 0 AND g.numeric_value = 0
-		  AND g.due_date IS NOT NULL AND g.submitted_at IS NULL
-		  AND IFNULL(g.task_notes, '') = '' AND IFNULL(g.task_attachment, '') = ''
-		  AND IFNULL(g.approval_notes, '') = '' AND IFNULL(g.accountable_parent, '') = ''
 		ORDER BY g.due_date DESC
 		""",
 		as_dict=True,
@@ -780,18 +878,22 @@ def remove_tasks_of_days_off(limit: int = 2000) -> int:
 			getdate(r.due_date) in holidays.get(e, {}) for e in (r.employee, r.delegated_from) if e
 		)
 	][:limit]
+	return _remove_untouched(wrong)
+
+
+def _remove_untouched(names) -> int:
 	gone = 0
-	for name in wrong:
+	for name in names:
 		# one that cannot go must not keep the night's tasks from being made
-		frappe.db.savepoint("task_of_day_off")
+		frappe.db.savepoint("untouched_task")
 		try:
 			# a finding that the task is overdue goes with it
 			frappe.db.delete("Org Integrity Finding", {"reference_doctype": "Goal", "reference_name": name})
 			frappe.delete_doc("Goal", name, ignore_permissions=True)
 			gone += 1
 		except Exception:
-			frappe.db.rollback(save_point="task_of_day_off")
-			frappe.log_error(title=f"Task of a day off not removed: {name}")
+			frappe.db.rollback(save_point="untouched_task")
+			frappe.log_error(title=f"Task not removed: {name}")
 	return gone
 
 
@@ -870,22 +972,22 @@ def reconcile_risk_tiers() -> int:
 	return len(rows)
 
 
-def cover_values(employee: str, manager: str, approver_user: str | None) -> dict:
-	"""What changes on a task when the reporting manager covers for an employee on leave."""
-	values = {"delegated_from": employee, "employee": manager}
-	# The cover manager is very often ALSO the task's approver (approval
+def cover_values(employee: str, cover: str, approver_user: str | None) -> dict:
+	"""What changes on a task when somebody covers for an employee on leave."""
+	values = {"delegated_from": employee, "employee": cover}
+	# A manager who covers is very often ALSO the task's approver (approval
 	# resolves via "Reports To"). Handing them the work without clearing
 	# that would make them their own approver — which the approval gate
 	# refuses — stranding the task in the one inbox that cannot act on it.
 	# Clearing the route sends it to HR as the backstop instead.
-	if approver_user and approver_user == frappe.db.get_value("Employee", manager, "user_id"):
+	if approver_user and approver_user == frappe.db.get_value("Employee", cover, "user_id"):
 		values["approver_user"] = None
 	return values
 
 
 def _create_task_instance(task, employee, period_info, cover=None):
 	"""Helper: create one Goal (goal_type=Task Instance) for the (task, employee, period).
-	`cover`: the manager who holds it instead, the employee being on leave."""
+	`cover`: who holds it instead, the employee being on leave."""
 	emp = frappe.db.get_value(
 		"Employee",
 		employee,

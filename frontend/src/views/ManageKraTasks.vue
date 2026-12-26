@@ -18,7 +18,7 @@
 						@click="newRecord"
 					>
 						<FeatherIcon name="plus" class="h-4 w-4" />
-						{{ tab === "kra" ? __("New KRA") : __("New Task") }}
+						{{ tab === "kra" ? __("New KRA") : __("New Job") }}
 					</button>
 				</div>
 			</div>
@@ -78,7 +78,7 @@
 						<div v-else class="flex flex-col gap-2">
 							<p v-if="taskLoading" class="text-sm text-gray-400 text-center py-6">{{ __("Loading…") }}</p>
 							<p v-else-if="!hrmsTasks.length" class="text-sm text-gray-400 text-center py-6">
-								{{ __("No tasks yet. Create one and assign it to a designation or everyone.") }}
+								{{ __("No jobs yet. Add what this work asks for, and how often.") }}
 							</p>
 							<div
 								v-for="t in hrmsTasks"
@@ -126,22 +126,21 @@
 						<FormControl type="text" :label="__('Title')" v-model="kraForm.title" />
 						<FormControl type="select" :label="__('Category')" :options="categoryOptions" v-model="kraForm.kra_category" />
 						<FormControl type="select" :label="__('Status')" :options="kraStatusOptions" v-model="kraForm.status" />
-						<FormControl type="select" :label="__('Owner Designation')" :options="designationOptions" v-model="kraForm.owner_designation" />
 						<div class="flex flex-col gap-1">
 							<FormControl
 								type="select"
-								:label="__('DRI (Accountable Owner)')"
+								:label="__('Accountable Person')"
 								:options="employeeOptions"
 								v-model="kraForm.dri"
 							/>
 							<span class="text-xs text-gray-500">
-								{{ __("The one person answerable for this KRA. Required while the KRA is Active.") }}
+								{{ __("Answers for this work, also while nobody does it.") }}
 							</span>
 						</div>
 						<div class="flex flex-col gap-1">
 							<FormControl
 								type="select"
-								:label="__('Acting DRI (optional cover)')"
+								:label="__('Acting for Them (optional)')"
 								:options="employeeOptions"
 								v-model="kraForm.acting_dri"
 							/>
@@ -152,7 +151,7 @@
 								v-model="kraForm.acting_until"
 							/>
 							<span class="text-xs text-gray-500">
-								{{ __("Effective-dated stand-in while the DRI is on leave or the seat is interim-vacant.") }}
+								{{ __("While the accountable person is away or the post is empty.") }}
 							</span>
 						</div>
 						<FormControl type="textarea" :label="__('Short Description')" v-model="kraForm.description" />
@@ -167,13 +166,26 @@
 					<!-- ===================== EDIT MODE: TASK ===================== -->
 					<div v-else class="flex flex-col gap-4 bg-white rounded-xl border border-gray-100 p-4">
 						<h3 class="text-base font-semibold text-gray-900">
-							{{ taskForm.name ? __("Edit Task") : __("New Task") }}
+							{{ taskForm.name ? __("Edit Job") : __("New Job") }}
 						</h3>
-						<FormControl type="text" :label="__('Task Name')" v-model="taskForm.task_name" />
+						<FormControl type="text" :label="__('Job')" v-model="taskForm.task_name" />
 						<FormControl type="select" :label="__('KRA')" :options="kraOptions" v-model="taskForm.kra" />
 						<FormControl type="select" :label="__('Playbook (optional)')" :options="playbookOptions" v-model="taskForm.playbook" />
-						<FormControl type="select" :label="__('Frequency')" :options="frequencyOptions" v-model="taskForm.frequency" />
-						<FormControl type="select" :label="__('Completion Type')" :options="completionTypeOptions" v-model="taskForm.completion_type" />
+						<FormControl type="select" :label="__('How Often')" :options="frequencyOptions" v-model="taskForm.frequency" />
+						<FormControl type="select" :label="__('Proof')" :options="completionTypeOptions" v-model="taskForm.completion_type" />
+						<template v-if="taskForm.completion_type === 'Numeric Entry'">
+							<FormControl type="number" :label="__('Target')" v-model="taskForm.target_value" />
+							<FormControl type="text" :label="__('Unit')" v-model="taskForm.measurement_unit" />
+							<FormControl type="select" :label="__('Better When')" :options="directionOptions" v-model="taskForm.kpi_direction" />
+						</template>
+						<div class="flex flex-col gap-1">
+							<FormControl type="select" :label="__('Who Does It')" :options="doneByOptions" v-model="taskForm.done_by" />
+							<span class="text-xs text-gray-500">{{
+								taskForm.done_by === "By Rule"
+									? __("Everybody the rule below matches.")
+									: __("Whoever has the KRA on their KRA Assignment.")
+							}}</span>
+						</div>
 						<div class="flex flex-col gap-1">
 							<FormControl
 								type="select"
@@ -194,16 +206,6 @@
 								{{ __("Statutory / money-movement work is locked at Critical and can never be lowered.") }}
 							</span>
 						</div>
-						<div class="flex flex-col gap-1">
-							<FormControl
-								type="checkbox"
-								:label="__('Assign to Head (one Accountable instance)')"
-								v-model="taskForm.assign_to_head"
-							/>
-							<span class="text-xs text-gray-500">
-								{{ __("One instance for the head of the assigned Department (or the KRA's DRI); they distribute it to their reports.") }}
-							</span>
-						</div>
 						<FormControl type="select" :label="__('Status')" :options="taskStatusOptions" v-model="taskForm.status" />
 						<FormControl
 							v-if="taskForm.status === 'Active'"
@@ -211,25 +213,37 @@
 							:label="__('Effective From')"
 							v-model="taskForm.effective_from"
 						/>
-						<FormControl
-							type="checkbox"
-							:label="__('Applicable to All Active Employees')"
-							v-model="taskForm.applicable_to_all_active"
-						/>
-						<FormControl
-							v-if="!taskForm.applicable_to_all_active"
-							type="select"
-							:label="__('Assign to Designation')"
-							:options="designationOptions"
-							v-model="taskForm.assigned_to_designation"
-						/>
-						<FormControl
-							v-if="!taskForm.applicable_to_all_active"
-							type="select"
-							:label="__('Assign to Department')"
-							:options="departmentOptions"
-							v-model="taskForm.assigned_to_department"
-						/>
+						<template v-if="taskForm.done_by === 'By Rule'">
+							<div class="flex flex-col gap-1">
+								<FormControl
+									type="checkbox"
+									:label="__('Assign to Head (one Accountable instance)')"
+									v-model="taskForm.assign_to_head"
+								/>
+								<span class="text-xs text-gray-500">
+									{{ __("One instance for the head of the assigned Department (or the accountable person); they distribute it to their reports.") }}
+								</span>
+							</div>
+							<FormControl
+								type="checkbox"
+								:label="__('Applicable to All Active Employees')"
+								v-model="taskForm.applicable_to_all_active"
+							/>
+							<FormControl
+								v-if="!taskForm.applicable_to_all_active"
+								type="select"
+								:label="__('Assign to Designation')"
+								:options="designationOptions"
+								v-model="taskForm.assigned_to_designation"
+							/>
+							<FormControl
+								v-if="!taskForm.applicable_to_all_active"
+								type="select"
+								:label="__('Assign to Department')"
+								:options="departmentOptions"
+								v-model="taskForm.assigned_to_department"
+							/>
+						</template>
 						<FormControl type="textarea" :label="__('Description')" v-model="taskForm.description" />
 						<div class="flex gap-2 pt-2">
 							<Button variant="solid" class="flex-1 py-4" :loading="saveHrmsTask.loading" :disabled="!taskCanSave" @click="submitTask">
@@ -272,7 +286,7 @@ formOptions.fetch()
 
 const tabs = [
 	{ key: "kra", label: __("KRAs") },
-	{ key: "task", label: __("Tasks") },
+	{ key: "task", label: __("Jobs") },
 ]
 const tab = ref("kra")
 const editing = ref(false)
@@ -291,6 +305,8 @@ const categoryOptions = computed(() => toOpts(options.value.kra_categories, __("
 const kraStatusOptions = computed(() => toOpts(["Active", "Archived"]))
 const taskStatusOptions = computed(() => toOpts(["Draft", "Active", "Paused", "Retired"]))
 const frequencyOptions = computed(() => toOpts(options.value.frequencies))
+const doneByOptions = computed(() => toOpts(["KRA Holders", "By Rule"]))
+const directionOptions = computed(() => toOpts(["Higher is better", "Lower is better"]))
 const completionTypeOptions = computed(() => toOpts(options.value.completion_types))
 const designationOptions = computed(() => toOpts(options.value.designations, __("— none —")))
 const riskTierOptions = computed(() => toOpts(options.value.risk_tiers || ["Routine", "Standard", "Critical"]))
@@ -320,11 +336,12 @@ const playbookOptions = computed(() => [
 ])
 
 const blankKra = () => ({
-	name: "", title: "", kra_category: "", status: "Active", owner_designation: "", dri: "",
+	name: "", title: "", kra_category: "", status: "Active", dri: "",
 	acting_dri: "", acting_until: "", description: "",
 })
 const blankTask = () => ({
 	name: "", task_name: "", kra: "", playbook: "", frequency: "Daily", completion_type: "Checkbox",
+	done_by: "KRA Holders", target_value: 0, measurement_unit: "", kpi_direction: "Higher is better",
 	risk_tier: "Routine", is_statutory: 0, assign_to_head: 0, status: "Draft", effective_from: "", applicable_to_all_active: 0,
 	assigned_to_designation: "", assigned_to_department: "", description: "",
 	// The tier is a label over these real controls. We MUST round-trip and send
@@ -395,7 +412,7 @@ async function editKra(name) {
 	const doc = await getKra.fetch({ name })
 	Object.assign(kraForm, blankKra(), {
 		name: doc.name, title: doc.title, kra_category: doc.kra_category || "",
-		status: doc.status, owner_designation: doc.owner_designation || "",
+		status: doc.status,
 		dri: doc.dri || "", acting_dri: doc.acting_dri || "", acting_until: doc.acting_until || "",
 		description: doc.description || "",
 	})
@@ -412,6 +429,8 @@ async function editTask(name) {
 		name: doc.name, task_name: doc.task_name, kra: doc.kra, playbook: doc.playbook || "",
 		frequency: doc.frequency,
 		completion_type: doc.completion_type, risk_tier: doc.risk_tier || "Routine",
+		done_by: doc.done_by || "By Rule", target_value: doc.target_value || 0,
+		measurement_unit: doc.measurement_unit || "", kpi_direction: doc.kpi_direction || "Higher is better",
 		is_statutory: doc.is_statutory ? 1 : 0, assign_to_head: doc.assign_to_head ? 1 : 0,
 		status: doc.status, effective_from: doc.effective_from || "",
 		applicable_to_all_active: doc.applicable_to_all_active ? 1 : 0,
@@ -459,7 +478,7 @@ function submitTask() {
 	saveHrmsTask.submit(
 		{ values: { ...taskForm } },
 		{
-			onSuccess() { ok(__("Task saved")); editing.value = false; afterChange() },
+			onSuccess() { ok(__("Job saved")); editing.value = false; afterChange() },
 			onError: err,
 		}
 	)
@@ -470,7 +489,7 @@ function removeKra(k) {
 	deleteKra.submit({ name: k.name }, { onSuccess() { ok(__("KRA deleted")); afterChange() }, onError: err })
 }
 function removeTask(t) {
-	if (!window.confirm(__("Delete task '{0}'? This cannot be undone.", [t.task_name]))) return
-	deleteHrmsTask.submit({ name: t.name }, { onSuccess() { ok(__("Task deleted")); afterChange() }, onError: err })
+	if (!window.confirm(__("Delete job '{0}'? This cannot be undone.", [t.task_name]))) return
+	deleteHrmsTask.submit({ name: t.name }, { onSuccess() { ok(__("Job deleted")); afterChange() }, onError: err })
 }
 </script>

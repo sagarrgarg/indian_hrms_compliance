@@ -1,0 +1,63 @@
+{
+ "actions": [],
+ "creation": "2026-12-26 18:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "editable_grid": 1,
+ "field_order": [
+  "kra",
+  "weight",
+  "backup",
+  "backup_name"
+ ],
+ "fields": [
+  {
+   "fieldname": "kra",
+   "fieldtype": "Link",
+   "label": "KRA",
+   "options": "KRA",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 4
+  },
+  {
+   "fieldname": "weight",
+   "fieldtype": "Percent",
+   "label": "Weight %",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "backup",
+   "fieldtype": "Link",
+   "label": "Backup on Leave",
+   "options": "Employee",
+   "in_list_view": 1,
+   "columns": 2,
+   "ignore_user_permissions": 1,
+   "description": "Does this work while the employee is on leave. Without one it goes to the reporting manager."
+  },
+  {
+   "fieldname": "backup_name",
+   "fieldtype": "Data",
+   "label": "Backup Name",
+   "fetch_from": "backup.employee_name",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 2
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-26 18:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "HR",
+ "name": "KRA Assignment Item",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1
+}

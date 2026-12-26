@@ -16,14 +16,14 @@ from indian_hrms_compliance.api.cockpit import COCKPIT_ROLES, _scope_company
 from indian_hrms_compliance.compat import agg
 
 KRA_FIELDS = (
-	"title", "kra_category", "color", "status", "owner_designation", "dri",
-	"acting_dri", "acting_until",
-	"company", "description", "detailed_description", "success_criteria",
+	"title", "kra_category", "status", "dri", "acting_dri", "acting_until",
+	"company", "description", "success_criteria",
 )
 TASK_FIELDS = (
-	"task_name", "kra", "playbook", "task_kind", "risk_tier", "is_statutory", "color", "status", "effective_from",
-	"effective_to", "task_owner", "company", "frequency", "expected_count_per_period",
-	"weight", "completion_type", "requires_attachment", "attachment_label",
+	"task_name", "kra", "playbook", "risk_tier", "is_statutory", "status", "effective_from",
+	"effective_to", "task_owner", "company", "frequency", "done_by",
+	"completion_type", "target_value", "measurement_unit", "kpi_direction",
+	"requires_attachment", "attachment_label",
 	"requires_approval", "approver_resolution", "approver_user", "approver_role",
 	"applicable_to_all_active", "assign_to_head", "assigned_to_department", "assigned_to_designation",
 	"assigned_to_branch", "assigned_to_grade", "assigned_to_employment_type",
@@ -56,13 +56,10 @@ def list_kras():
 		"KRA",
 		filters=filters,
 		fields=[
-			"name", "title", "kra_category", "status", "color", "owner_designation",
-			"dri", "company", "description", "open_task_instance_count",
+			"name", "title", "kra_category", "status", "dri", "company", "description",
 		],
 		order_by="status asc, title asc",
 	)
-	# task_count on KRA is only refreshed on KRA save — compute it live so the
-	# list reflects tasks added/removed since.
 	live_counts = {}
 	for r in frappe.get_all(
 		"HRMS Task",
@@ -130,7 +127,8 @@ def list_hrms_tasks():
 		"HRMS Task",
 		filters=filters,
 		fields=[
-			"name", "task_name", "kra", "task_kind", "risk_tier", "status", "frequency",
+			"name", "task_name", "kra", "done_by", "completion_type", "target_value",
+			"measurement_unit", "risk_tier", "status", "frequency",
 			"task_owner", "company", "applicable_to_all_active", "effective_from",
 			"effective_to", "requires_approval", "use_cadence_schedule",
 		],
@@ -221,7 +219,7 @@ def get_form_options():
 		# doctype doesn't accept (there was a stray "One-time") makes save fail.
 		"frequencies": ["Daily", "Weekly", "Monthly", "Quarterly", "Yearly", "On-demand"],
 		"risk_tiers": ["Routine", "Standard", "Critical"],
-		"completion_types": ["Checkbox", "Document Upload", "Numeric Entry", "Form", "Approval Only"],
+		"completion_types": ["Checkbox", "Document Upload", "Numeric Entry"],
 		"kra_categories": [
 			"Operational", "Strategic", "Compliance", "Quality", "Financial",
 			"Customer", "People", "Safety", "Other",

@@ -4,7 +4,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import getdate, today
+from frappe.utils import cstr, get_link_to_form, getdate, today
 
 
 def effective_dri(kra_row) -> str | None:
@@ -24,11 +24,94 @@ def effective_dri(kra_row) -> str | None:
 
 
 class KRA(Document):
+	def autoname(self):
+		"""The title, with the company behind it where another company has the same work."""
+		self.title = " ".join(cstr(self.title).split())
+		self.name = self.title
+		if frappe.db.exists("KRA", self.name):
+			self.name = f"{self.title} - {frappe.get_cached_value('Company', self.company, 'abbr')}"
+
+	def onload(self):
+		self.set_onload("work", self.who_and_what())
+
 	def validate(self):
+		self._validate_title()
 		self._validate_dri()
 		self._validate_dri_company()
 		self._validate_acting_cover()
-		self._refresh_usage_counts()
+		self._validate_archive()
+
+	def _validate_title(self):
+		self.title = " ".join(cstr(self.title).split())
+		same = frappe.db.get_value(
+			"KRA", {"title": self.title, "company": self.company, "name": ("!=", self.name or "")}
+		)
+		if same:
+			frappe.throw(
+				_("{0} has this KRA already: {1}.").format(self.company, get_link_to_form("KRA", same)),
+				title=_("KRA Exists"),
+			)
+		if not self.is_new() and self.has_value_changed("company"):
+			frappe.throw(_("The company of a KRA does not change. Make one for the other company."))
+
+	def _validate_archive(self):
+		"""Work somebody holds, or that still gives out jobs, is not put away."""
+		if self.status != "Archived" or self.is_new() or not self.has_value_changed("status"):
+			return
+		doing = self._everybody_holding()
+		if doing:
+			frappe.throw(
+				_("{0} still has this KRA. Take it off their KRA Assignment first.").format(
+					", ".join(row.employee_name or row.employee for row in doing)
+				),
+				title=_("KRA Is in Use"),
+			)
+		jobs = frappe.get_all("HRMS Task", filters={"kra": self.name, "status": "Active"}, pluck="task_name")
+		if jobs:
+			frappe.throw(
+				_("These jobs of the KRA are active. Retire them first: {0}.").format(", ".join(jobs)),
+				title=_("KRA Is in Use"),
+			)
+
+	def _everybody_holding(self) -> list:
+		"""Now, or from an approved assignment that starts later."""
+		from indian_hrms_compliance.hr import work
+
+		names = [row.name for row in work.in_force(companies=[self.company]).values()]
+		names += frappe.get_all(
+			work.ASSIGNMENT,
+			filters={"company": self.company, "docstatus": 1, "from_date": (">", today())},
+			pluck="name",
+		)
+		rows = frappe.get_all(
+			"KRA Assignment Item",
+			filters={"kra": self.name, "parent": ("in", names or [""])},
+			fields=["parent", "weight", "backup_name"],
+		)
+		by_parent = {row.parent: row for row in rows}
+		held = frappe.get_all(
+			work.ASSIGNMENT,
+			filters={"name": ("in", list(by_parent) or [""])},
+			fields=["name", "employee", "employee_name", "designation", "from_date"],
+			order_by="employee_name, from_date",
+		)
+		for row in held:
+			row.update({"weight": by_parent[row.name].weight, "backup_name": by_parent[row.name].backup_name})
+		return held
+
+	def who_and_what(self) -> dict:
+		"""Everything that hangs on the KRA, for the form."""
+		if self.is_new():
+			return {}
+		return {
+			"holders": self._everybody_holding(),
+			"jobs": frappe.get_all(
+				"HRMS Task",
+				filters={"kra": self.name, "status": ("!=", "Retired")},
+				fields=["name", "task_name", "status", "frequency", "completion_type", "target_value", "measurement_unit"],
+				order_by="status, task_name",
+			),
+		}
 
 	def _validate_dri_company(self):
 		"""The permanent DRI must belong to this KRA's company — same rule the
@@ -41,7 +124,7 @@ class KRA(Document):
 		emp = frappe.db.get_value("Employee", self.dri, ["company"], as_dict=True)
 		if not emp or not (self.company and emp.company) or emp.company == self.company:
 			return
-		msg = _("The DRI must belong to the same company as this KRA ({0}).").format(self.company)
+		msg = _("The accountable person must belong to the company of this KRA, {0}.").format(self.company)
 		if self.is_new() or self.has_value_changed("dri"):
 			frappe.throw(msg, title=_("Company Mismatch"))
 		frappe.msgprint(msg, indicator="orange", alert=True)
@@ -57,15 +140,15 @@ class KRA(Document):
 			"Employee", self.acting_dri, ["status", "company"], as_dict=True
 		)
 		if not emp or emp.status != "Active":
-			frappe.throw(_("The Acting DRI must be an active employee."), title=_("Invalid Acting DRI"))
+			frappe.throw(_("Whoever acts for the accountable person must be an active employee."), title=_("Not Active"))
 		if self.company and emp.company and emp.company != self.company:
 			frappe.throw(
-				_("The Acting DRI must belong to the same company as this KRA."),
+				_("Whoever acts for the accountable person must belong to the company of this KRA."),
 				title=_("Company Mismatch"),
 			)
 		if self.acting_until and getdate(self.acting_until) < getdate(today()):
 			frappe.msgprint(
-				_("Acting cover has already expired ({0}) — this KRA has reverted to its DRI.").format(
+				_("The acting person was named until {0}. The accountable person answers for this KRA again.").format(
 					self.acting_until
 				),
 				indicator="orange",
@@ -76,8 +159,8 @@ class KRA(Document):
 		"""An Active KRA must name exactly one accountable person — its DRI.
 
 		"Who's the DRI on that?" only works if the answer is a person, not a
-		committee and not a vacancy. `owner_designation` says which ROLE owns
-		the area; `dri` says who holds it today.
+		committee and not a vacancy. Who does the work is on the KRA Assignment
+		(hr/work.py); the DRI answers for it, also while nobody does it.
 
 		Hard-enforced on new records so incoming data is always clean; existing
 		records only warn, so adopting this never blocks edits to KRAs that
@@ -85,9 +168,9 @@ class KRA(Document):
 		"""
 		if self.status != "Active" or self.dri:
 			return
-		msg = _("An Active KRA needs a DRI — the single person accountable for it.")
+		msg = _("Name the one person accountable for this KRA.")
 		if self.is_new():
-			frappe.throw(msg, title=_("DRI Required"))
+			frappe.throw(msg, title=_("Accountable Person Missing"))
 		frappe.msgprint(msg, indicator="orange", alert=True)
 
 	def on_update(self):
@@ -112,26 +195,3 @@ class KRA(Document):
 				indicator="red",
 				alert=True,
 			)
-
-	def _refresh_usage_counts(self):
-		"""Compute the three Usage (Auto) counters from current data.
-		Three indexed COUNTs — cheap on save."""
-		self.task_count = frappe.db.count(
-			"HRMS Task", {"kra": self.name, "status": "Active"}
-		)
-		self.active_smart_goal_count = frappe.db.count(
-			"Goal",
-			{
-				"kra": self.name,
-				"goal_type": "SMART",
-				"status": ("in", ["Pending", "In Progress"]),
-			},
-		)
-		self.open_task_instance_count = frappe.db.count(
-			"Goal",
-			{
-				"kra": self.name,
-				"goal_type": "Task Instance",
-				"status": ("in", ["Pending", "In Progress"]),
-			},
-		)

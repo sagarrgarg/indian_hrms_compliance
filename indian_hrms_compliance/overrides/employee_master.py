@@ -1043,12 +1043,10 @@ def get_employee_readiness(employee: str) -> dict:
 	from indian_hrms_compliance.utils.holiday_list import get_holiday_list_for_employee
 
 	holiday_ok = bool(get_holiday_list_for_employee(employee, raise_exception=False))
-	# KRAs/Tasks for this role: an Active HRMS Task targeting all-active or the
-	# employee's designation, or a Task Instance already assigned to them.
-	role_tasks = has("HRMS Task", {"company": emp.company, "status": "Active", "applicable_to_all_active": 1}) or (
-		emp.designation
-		and has("HRMS Task", {"company": emp.company, "status": "Active", "assigned_to_designation": emp.designation})
-	)
+	from indian_hrms_compliance.hr import work
+
+	assignment = work.in_force(employees=[employee]).get(employee)
+	accepted = assignment and frappe.db.get_value(work.ASSIGNMENT, assignment.name, "accepted_on")
 	has_task_instances = has("Goal", {"goal_type": "Task Instance", "employee": employee})
 	policies_pending = frappe.db.count(
 		"Employee Policy Acknowledgement", {"employee": employee, "status": "Pending"}
@@ -1121,9 +1119,11 @@ def get_employee_readiness(employee: str) -> dict:
 		{
 			"name": _("KRAs & Tasks"),
 			"items": [
-				item("KRAs / Tasks defined for role", role_tasks, False,
-					 ["List", "HRMS Task", {"company": emp.company}],
-					 "Active HRMS Task for this designation or all-active"),
+				item("KRA Assignment approved", assignment, False,
+					 ["List", work.ASSIGNMENT, {"employee": employee}],
+					 "Which work the person does, with weights"),
+				item("Accepted by the employee", accepted, False,
+					 ["List", work.ASSIGNMENT, {"employee": employee}]),
 				item("Task instances assigned", has_task_instances, False,
 					 ["List", "Goal", {"goal_type": "Task Instance", "employee": employee}]),
 			],

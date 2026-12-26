@@ -1,6 +1,7 @@
 # Flow 3 v2 — Task-based Daily/Weekly Reporting + KRA→SOP→KPI + Appraisal
 
 **Status**: design locked, ready to build.
+**Changed since**: who gets a job now follows the KRA Assignment, see [Flow 6](06_work_sop_compliance.md).
 **Replaces**: `docs/flows/03_daily_reporting_kpi_appraisal.md` v1 (simpler model — kept for history; this is the deep version per the user request).
 **Audited**: 2026-05-29 against `indian_hrms_compliance` v15.60.3 + ERPNext v15.108.1 + Frappe v15.107.5.
 

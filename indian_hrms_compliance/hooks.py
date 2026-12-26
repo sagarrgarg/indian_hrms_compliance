@@ -60,6 +60,7 @@ doctype_js = {
 	"Job Offer": "public/js/erpnext/job_offer.js",
 	"Full and Final Statement": "public/js/full_and_final_phase4.js",
 	"Company": "public/js/erpnext/company.js",
+	"Designation": "public/js/erpnext/designation.js",
 	"Department": ["public/js/erpnext/department.js", "public/js/department_governance.js"],
 	"Timesheet": "public/js/erpnext/timesheet.js",
 	"Payment Entry": "public/js/erpnext/payment_entry.js",
@@ -408,6 +409,8 @@ doc_events = {
 		"after_insert": [
 			"indian_hrms_compliance.overrides.employee_master.update_job_applicant_and_offer",
 			"indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.on_employee_joined",
+			# a draft KRA Assignment with the work of the designation, for HR to complete
+			"indian_hrms_compliance.hr.work.draft_for_joiner",
 		],
 		"on_trash": [
 			"indian_hrms_compliance.overrides.employee_master.update_employee_transfer",
@@ -573,6 +576,17 @@ doc_events = {
 			"indian_hrms_compliance.overrides.salary_structure_validator.validate_salary_structure_assignment",
 			"indian_hrms_compliance.hr.salary_approval.guard_draft",
 		],
+	},
+	# the KRAs of an employee, by the same two people
+	"KRA Assignment": {
+		"onload": "indian_hrms_compliance.hr.salary_approval.say_state",
+		"validate": "indian_hrms_compliance.hr.salary_approval.guard_draft",
+		"before_submit": [
+			"indian_hrms_compliance.hr.request_approvers.forbid_own_decision",
+			"indian_hrms_compliance.hr.salary_approval.approve_on_submit",
+		],
+		"before_update_after_submit": "indian_hrms_compliance.hr.salary_approval.guard_approved",
+		"before_cancel": "indian_hrms_compliance.hr.salary_approval.guard_cancel",
 	},
 	# Once PF has been deducted on a Basic, no later slip may carry a lower one.
 	"Salary Slip": {

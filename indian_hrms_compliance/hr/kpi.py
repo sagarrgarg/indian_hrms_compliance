@@ -13,6 +13,8 @@ is never judged by two different sums.
   monthly targets for a year of monthly readings. An average, highest, lowest or
   latest value is compared with the target as it stands.
 - Lower is better: at or under the limit is 100%, twice the limit is 50%.
+- The target is the one the task was given out with (Goal.target_value): the person's own, or
+  the standard target of the job at that time.
 """
 
 from collections import defaultdict
@@ -37,7 +39,6 @@ TASK_FIELDS = (
 	"company",
 	"frequency",
 	"use_cadence_schedule",
-	"target_value",
 	"target_period",
 	"kpi_direction",
 	"kpi_rollup_method",
@@ -49,6 +50,7 @@ READING_FIELDS = (
 	"status",
 	"progress",
 	"numeric_value",
+	"target_value",
 	"submitted_at",
 	"start_date",
 	"end_date",
@@ -151,10 +153,14 @@ def measure(task, rows, days_off=None) -> dict:
 	given = [r for r in rows if has_reading(r)]
 	missed = [r for r in rows if is_missed(r) or (is_done(r) and not has_reading(r))]
 	actual = aggregate([flt(r.numeric_value) for r in given], method)
-	target = flt(task.get("target_value"))
 	if method == "Sum":
 		# A missed reading leaves the target to be met. It must not widen a limit.
-		target *= _target_shares(task, given if lower else given + missed, days_off)
+		by_target = defaultdict(list)
+		for row in given if lower else given + missed:
+			by_target[flt(row.get("target_value"))].append(row)
+		target = sum(one * _target_shares(task, some, days_off) for one, some in by_target.items())
+	else:
+		target = flt((given or missed)[-1].get("target_value")) if given or missed else 0.0
 
 	score = achievement(actual, target, lower) if given else None
 	return {

@@ -34,7 +34,7 @@
    "fieldname": "check_type",
    "fieldtype": "Select",
    "label": "Check",
-   "options": "DRI Inactive\nDRI Missing\nTask Owner Inactive\nStranded Approval\nCritical Unroutable\nCritical Overdue\nVacant Department Head",
+   "options": "DRI Inactive\nDRI Missing\nTask Owner Inactive\nStranded Approval\nCritical Unroutable\nCritical Overdue\nVacant Department Head\nKRA Without Holder",
    "in_list_view": 1,
    "in_standard_filter": 1,
    "read_only": 1,

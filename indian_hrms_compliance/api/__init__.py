@@ -2248,8 +2248,10 @@ def reassign_task_instance(goal_name: str, to_employee: str | None = None) -> di
 	if meta.has_field("approver_role"):
 		updates["approver_role"] = approver_role
 	if meta.has_field("delegated_from"):
-		# Delegating records who handed it down; taking it back clears the lineage.
-		updates["delegated_from"] = None if is_pull_back else me
+		# Whose task it was stays on it however often it changes hands, or the nightly job
+		# would make it for them again.
+		original = goal.get("delegated_from") or current
+		updates["delegated_from"] = None if target == original else original
 	if meta.has_field("performed_by"):
 		updates["performed_by"] = None  # a reassigned instance has no performer yet
 	frappe.db.set_value("Goal", goal.name, updates, update_modified=False)
@@ -4077,7 +4079,8 @@ def _pending_additional_salary_approvals(user: str) -> list[dict]:
 
 
 def _pending_salary_approvals(user: str) -> list[dict]:
-	"""Salary structures and employees' salaries this user approves (hr/salary_approval.py)."""
+	"""Salary structures, salaries and the work of employees this user approves
+	(hr/salary_approval.py)."""
 	from indian_hrms_compliance.hr import salary_approval
 
 	return salary_approval.waiting_for(user)
@@ -4213,6 +4216,7 @@ def _never_ones_own(doctype) -> bool:
 		"Employee Advance",
 		"Additional Salary",
 		"Salary Structure Assignment",
+		"KRA Assignment",
 		"Exit Request",
 		"Employee Grievance",
 	) and self_approval_barred(doctype)
@@ -4334,7 +4338,7 @@ def _validate_approver(doc) -> None:
 		_assert_shift_approver(doc)
 	elif dt in ("Employee Advance", "Additional Salary"):
 		pay_approval.check(doc)
-	elif dt in ("Salary Structure", "Salary Structure Assignment"):
+	elif dt in ("Salary Structure", "Salary Structure Assignment", "KRA Assignment"):
 		from indian_hrms_compliance.hr import salary_approval
 
 		salary_approval.check(doc)
@@ -4810,6 +4814,7 @@ _APPROVAL_DOCTYPES = (
 	"Additional Salary",
 	"Salary Structure",
 	"Salary Structure Assignment",
+	"KRA Assignment",
 	# onboarding tasks: done, or handed to HR
 	"Task",
 )
@@ -4828,6 +4833,7 @@ _SELF_NOTIFIES_ON_DECISION = frozenset(
 		# whoever prepared it is told, not the employee whose pay it is
 		"Salary Structure",
 		"Salary Structure Assignment",
+		"KRA Assignment",
 	}
 )
 
@@ -5017,7 +5023,7 @@ def approve_request(doctype: str, name: str, comment: str | None = None) -> dict
 		doc.save(ignore_permissions=True)
 		if doc.docstatus == 0:
 			doc.submit()
-	elif doctype in ("Salary Structure", "Salary Structure Assignment"):
+	elif doctype in ("Salary Structure", "Salary Structure Assignment", "KRA Assignment"):
 		from indian_hrms_compliance.hr import salary_approval
 
 		salary_approval.approve(doctype, name)
@@ -5203,7 +5209,7 @@ def reject_request(doctype: str, name: str, comment: str | None = None) -> dict:
 		doc.rejection_reason = strip_html(comment).strip()
 		doc.flags.approval_action = True
 		doc.save(ignore_permissions=True)
-	elif doctype in ("Salary Structure", "Salary Structure Assignment"):
+	elif doctype in ("Salary Structure", "Salary Structure Assignment", "KRA Assignment"):
 		from indian_hrms_compliance.hr import salary_approval
 
 		salary_approval.reject(doctype, name, comment)

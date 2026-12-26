@@ -1,11 +1,13 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
-"""Salary Structure and Salary Structure Assignment: one person prepares, another approves.
+"""Salary Structure, Salary Structure Assignment and KRA Assignment: one person prepares,
+another approves.
 
   Document                       Approved by (HR Settings > Approvals)   Stands in
   Salary Structure               Salary Structures: the HR Head          the MD
   Salary Structure Assignment    Salary of an Employee: the MD           the HR Head
+  KRA Assignment                 Work and Targets: the HR Head           the MD
 
 Submitting is the approval, however it is done: Approve on the form or the list, the app's
 inbox, the Submit button, an import or the API. The draft is sent for approval first, and a
@@ -15,6 +17,9 @@ these rules leave none of the usual approvers, the other column approves.
 
 Once approved, only an approver cancels it or changes what is still open on it. Cost centres
 and the letter head are no pay, so HR changes those.
+
+A KRA Assignment says who does which KRA with which target. That is no pay, but it decides
+what somebody is scored on, so the same two people stand behind it.
 
 A joiner's first assignment is approved already when it is what the accepted offer says: the
 MD approved that pay on the requisition, or on the offer when it was above the band.
@@ -27,15 +32,17 @@ from frappe import _
 from frappe.core.doctype.version.version import get_diff
 from frappe.utils import cstr, flt, fmt_money, formatdate, get_fullname, getdate, now_datetime, strip_html
 
-from indian_hrms_compliance.hr import approvers
+from indian_hrms_compliance.hr import approvers, work
 from indian_hrms_compliance.payroll.utils import sanitize_expression
 
 STRUCTURE = "Salary Structure"
 ASSIGNMENT = "Salary Structure Assignment"
+WORK = work.ASSIGNMENT
 # (who approves, who stands in when the rules leave nobody there)
 APPROVALS = {
 	STRUCTURE: (approvers.SALARY_STRUCTURE, approvers.SALARY_ASSIGNMENT),
 	ASSIGNMENT: (approvers.SALARY_ASSIGNMENT, approvers.SALARY_STRUCTURE),
+	WORK: (approvers.WORK, approvers.HIRING_FINAL),
 }
 
 DRAFT, WAITING, APPROVED, REJECTED = "Draft", "Pending Approval", "Approved", "Rejected"
@@ -52,9 +59,10 @@ WORKED_OUT = {
 		"annual_gross_earning",
 		"ctc",
 	},
+	WORK: {"employee_name", "department", "designation", "company", "total_weight"},
 }
 # open to HR after the approval: no pay
-NO_PAY = {STRUCTURE: {"letter_head"}, ASSIGNMENT: {"payroll_cost_centers"}}
+NO_PAY = {STRUCTURE: {"letter_head"}, ASSIGNMENT: {"payroll_cost_centers"}, WORK: set()}
 # this year's pay and tax from outside the system: the HR Head corrects them as well
 OPENING_FIGURES = {"taxable_earnings_till_date", "tax_deducted_till_date"}
 
@@ -90,7 +98,7 @@ def approves_alone(user) -> bool:
 	return approvers.was_given(approvers.HIRING_FINAL, user)
 
 
-def _is_own_pay(doc, user) -> bool:
+def _is_own(doc, user) -> bool:
 	return bool(
 		doc.get("employee") and user == frappe.db.get_value("Employee", doc.get("employee"), "user_id")
 	)
@@ -98,7 +106,9 @@ def _is_own_pay(doc, user) -> bool:
 
 def _barred(doc, user, preparing=True) -> str | None:
 	"""What keeps an approver from deciding this one."""
-	if _is_own_pay(doc, user):
+	if _is_own(doc, user):
+		if doc.get("doctype") == WORK:
+			return _("This is your own work, so someone else approves it.")
 		return _("This is your own salary, so someone else approves it.")
 	if preparing and user in (doc.get("owner"), doc.get("sent_by")) and not approves_alone(user):
 		return _("You prepared this or sent it for approval, so someone else approves it.")
@@ -222,7 +232,7 @@ def guard_approved(doc, method=None):
 	refused = why_not(before, preparing=False)
 	if refused and doc.doctype == ASSIGNMENT and pay <= OPENING_FIGURES:
 		user = frappe.session.user
-		if user in approvers.holders(approvers.SALARY_STRUCTURE) and not _is_own_pay(before, user):
+		if user in approvers.holders(approvers.SALARY_STRUCTURE) and not _is_own(before, user):
 			refused = None
 	if refused:
 		frappe.throw(
@@ -258,8 +268,13 @@ def guard_cancel(doc, method=None):
 		return
 	refused = why_not(doc.get_doc_before_save() or doc, preparing=False)
 	if refused:
+		says = (
+			_("Cancelling changes who does what. {0}")
+			if doc.doctype == WORK
+			else _("Cancelling changes what is paid. {0}")
+		)
 		frappe.throw(
-			_("Cancelling changes what is paid. {0}").format(refused),
+			says.format(refused),
 			frappe.PermissionError,
 			title=_("Not Permitted"),
 		)
@@ -522,7 +537,10 @@ def say_state(doc, method=None):
 			"may_send": not waiting and bool(doc.has_permission("write")),
 			"approvers": [get_fullname(u) for u in who[:3]],
 			"nobody": None if who else _nobody(doc.doctype),
-			"change": pay_change(doc) if doc.doctype == ASSIGNMENT else None,
+			"counts": _("Counts once approved by {0}.")
+			if doc.doctype == WORK
+			else _("Counts for pay once approved by {0}."),
+			"change": {ASSIGNMENT: pay_change, WORK: work_change}.get(doc.doctype, lambda doc: None)(doc),
 		},
 	)
 
@@ -572,6 +590,47 @@ def pay_change(doc) -> str | None:
 	)
 
 
+def work_change(doc) -> str | None:
+	"""The KRAs the assignment gives, on one line, and those of the present one on the next."""
+	if not doc.get("employee") or not doc.get("from_date"):
+		return None
+
+	def listed(name):
+		rows = frappe.get_all(
+			"KRA Assignment Item",
+			filters={"parent": name, "parenttype": WORK},
+			fields=["kra", "weight"],
+			order_by="idx",
+		)
+		return ", ".join(f"{row.kra} {flt(row.weight):g}%" for row in rows) or _("no KRA")
+
+	lines = [_("New from {0}: {1}.").format(formatdate(doc.from_date), listed(doc.name))]
+	now = work.in_force(doc.from_date, employees=[doc.employee]).get(doc.employee)
+	lines.append(
+		_("Now since {0}: {1}.").format(formatdate(now.from_date), listed(now.name))
+		if now
+		else _("No earlier KRA Assignment.")
+	)
+	own = frappe.get_all(
+		"KRA Assignment Target",
+		filters={"parent": doc.name, "parenttype": WORK},
+		fields=["task_name", "target_value", "standard_target"],
+		order_by="idx",
+	)
+	if own:
+		lines.append(
+			_("Own targets: {0}.").format(
+				", ".join(
+					_("{0} {1} instead of {2}").format(
+						row.task_name, f"{flt(row.target_value):g}", f"{flt(row.standard_target):g}"
+					)
+					for row in own
+				)
+			)
+		)
+	return "\n".join(lines)
+
+
 def _what_is_in(structure) -> str:
 	"""The components of a structure and who sent it, for the card in the app."""
 	rows = frappe.get_all(
@@ -590,7 +649,7 @@ def _what_is_in(structure) -> str:
 
 def waiting_for(user) -> list:
 	"""The app's inbox: what this user may approve."""
-	if user not in approvers.holders(*APPROVALS[STRUCTURE]):
+	if user not in approvers.holders(*{approval for both in APPROVALS.values() for approval in both}):
 		return []
 	assignment_fields = [
 		"employee",
@@ -602,8 +661,12 @@ def waiting_for(user) -> list:
 		"salary_structure",
 	]
 	out = []
-	for doctype, fields in ((STRUCTURE, []), (ASSIGNMENT, assignment_fields)):
-		if not frappe.get_meta(doctype).has_field("approval_status"):
+	for doctype, fields in (
+		(STRUCTURE, []),
+		(ASSIGNMENT, assignment_fields),
+		(WORK, ["employee", "employee_name", "from_date"]),
+	):
+		if not frappe.db.has_column(doctype, "approval_status"):
 			continue  # the code is ahead of the site's migrate
 		if not frappe.has_permission(doctype, "read", user=user):
 			continue
@@ -618,16 +681,19 @@ def waiting_for(user) -> list:
 			row.doctype = doctype
 			if why_not(row, user):
 				continue
-			of_employee = doctype == ASSIGNMENT
+			person = row.get("employee_name") or row.get("employee")
+			title, subtitle = {
+				STRUCTURE: lambda: (_("Salary Structure: {0}").format(row.name), _what_is_in(row)),
+				ASSIGNMENT: lambda: (_("Salary: {0}").format(person), pay_change(row)),
+				WORK: lambda: (_("Work: {0}").format(person), work_change(row)),
+			}[doctype]()
 			out.append(
 				{
 					"doctype": doctype,
 					"name": row.name,
-					"category": "Compensation",
-					"title": _("Salary: {0}").format(row.employee_name or row.employee)
-					if of_employee
-					else _("Salary Structure: {0}").format(row.name),
-					"subtitle": pay_change(row) if of_employee else _what_is_in(row),
+					"category": "Task" if doctype == WORK else "Compensation",
+					"title": title,
+					"subtitle": subtitle,
 					"employee": row.get("employee"),
 					"employee_name": row.get("employee_name"),
 					"date": str(getdate(row.modified)),
@@ -651,9 +717,9 @@ def tell_waiting(docs):
 	for user, mine in per_user.items():
 		if len(mine) == 1:
 			what = f"{_(mine[0].doctype)} {_title(mine[0])}"
-			_tell(user, _("{0} asks for your approval: {1}").format(sender, what), mine[0])
+			tell(user, _("{0} asks for your approval: {1}").format(sender, what), mine[0])
 		else:
-			_tell(
+			tell(
 				user,
 				_("{0} asks for your approval of {1} documents: {2}").format(
 					sender, len(mine), _(mine[0].doctype)
@@ -693,14 +759,14 @@ def _tell_decided(docs):
 			subject = _("Approved: {0}").format(what)
 		else:
 			subject = _("Rejected: {0}. {1}").format(what, first.approval_note)
-		_tell(user, subject, first)
+		tell(user, subject, first)
 
 
 def _title(doc) -> str:
 	return doc.get("employee_name") or doc.name
 
 
-def _tell(user, subject, doc):
+def tell(user, subject, doc):
 	"""In the desk and in the app."""
 	from frappe.desk.doctype.notification_log.notification_log import enqueue_create_notification
 
