@@ -356,9 +356,11 @@ def pass_on(kras=None):
 	"""What hangs on these KRAs goes to whoever holds them now. Runs after an assignment is
 	approved or cancelled; the nightly jobs do the same for those that start that day."""
 	from indian_hrms_compliance.hr import compliance_owner
+	from indian_hrms_compliance.hr.doctype.hrms_policy.hrms_policy import follow_holders
 	from indian_hrms_compliance.hr.doctype.hrms_task.hrms_task import instantiate_due_tasks
 
 	instantiate_due_tasks(kras=kras)
+	follow_holders(kras)
 	compliance_owner.refresh(compliance_owner.companies_of(kras) if kras else None)
 
 

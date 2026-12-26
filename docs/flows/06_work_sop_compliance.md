@@ -1,4 +1,4 @@
-# Flow 6 — Who does which work: KRA, jobs, returns and company documents
+# Flow 6 — Who does which work: KRA, jobs, SOPs, returns and company documents
 
 **Status**: as built, December 2026.
 **Replaces**: the assignment part of [Flow 3 v2](03_daily_reporting_kpi_appraisal_v2.md). How a job is done, approved and measured is still described there.
@@ -15,6 +15,7 @@ A designation is a title. Two people with the same title can do different work: 
 | KRA | A piece of work of a company, with one accountable person | KRA |
 | Job | Something done again and again for a KRA, with its proof: a tick, a photo or file, a number | HRMS Task |
 | KPI | A job whose proof is a number with a target | the same HRMS Task |
+| SOP | How the work of a KRA is done, step by step, in numbered versions | HRMS Policy, Kind = SOP |
 | Who does it | The KRAs of one employee, with weights that add up to 100 | KRA Assignment |
 | Usual work | The KRAs a designation may have | Designation, section Work |
 
@@ -55,6 +56,17 @@ When a KRA changes hands, what was given out and not yet touched moves to the ne
 | Nobody ever held it | Nobody; HR sees the finding KRA Without Holder |
 
 Each piece of work keeps the target it was given out with, so a new target does not re-score old work.
+
+## SOPs
+
+An SOP is kept like a policy: HR drafts it, the HR Manager publishes it, and from then on a change is a new version. The difference is whom it is for. A policy is for everybody of the company; an SOP is for whoever holds its KRA.
+
+- **New SOP** on the KRA starts one. It has steps, or text, or a PDF. The company is that of the KRA.
+- Whoever holds the KRA is asked in the app to read and sign it. Whoever gets the KRA later is asked then. Whoever hands it over is not asked any more; what they have signed stays.
+- A job can name the SOP it follows. The app shows its steps inside the job, to be ticked off. The ticks are for the doer; the proof is what the job asks for.
+- A new version takes the place of the old one in the jobs on the day it takes effect, and the holders sign it afresh. A retired SOP leaves the jobs.
+- **Kept Up to Date By** names who maintains it, and can be changed after publishing.
+- Joiners get the policies of the company on their first day, and the SOPs with their KRAs.
 
 ## Returns and company documents
 
@@ -109,11 +121,13 @@ The patch `work_by_kra`:
 
 The patch `compliance_and_documents` turns the fixed list of returns into Compliance Types with the same names, keeps the person written on an open return, and lets employees read the returns they look after.
 
+The patch `playbook_becomes_sop` carries every Playbook over as an SOP with its steps, copy and comments, and puts it into the jobs that had it. A playbook without a company, used in several, becomes one SOP in each. Nobody is asked to sign what they already work by; the next version asks them. An SOP whose KRA could not be told has an empty KRA: a new version of it asks for one.
+
 ## Setting it up
 
 1. One KRA for each piece of work, with its accountable person. Start with one department.
-2. The jobs of each KRA.
+2. The jobs of each KRA, and its SOP where there is one.
 3. On the Designation, the KRAs its people may have. Give a weight only where everybody of the designation does that work.
 4. Draft KRA Assignments, correct each one, send, approve.
-5. The employees accept.
+5. The employees accept, and sign the SOPs of their KRAs.
 6. On each KRA, the returns and documents it handles. Enter the documents with their dates.

@@ -1201,6 +1201,8 @@ def _get_policy_acknowledgements(status: str) -> list[dict]:
 	"""Employee Policy Acknowledgements for the active Employee in the given
 	status, joined with the HRMS Policy content. Employee-scoped so it
 	refetches the right employment when the user switches employer."""
+	from indian_hrms_compliance.hr.doctype.hrms_policy.hrms_policy import steps_of
+
 	employee = get_current_employee()
 	acknowledgements = frappe.get_list(
 		"Employee Policy Acknowledgement",
@@ -1225,10 +1227,12 @@ def _get_policy_acknowledgements(status: str) -> list[dict]:
 		content = frappe.db.get_value(
 			"HRMS Policy",
 			ack.policy,
-			["content_html", "attachment", "effective_date"],
+			["content_html", "attachment", "effective_date", "kind"],
 			as_dict=True,
 		)
 		if content:
+			ack["kind"] = content.kind
+			ack["steps"] = steps_of(ack.policy) if content.kind == "SOP" else []
 			ack["content_html"] = content.content_html
 			ack["attachment"] = content.attachment
 			ack["effective_date"] = content.effective_date

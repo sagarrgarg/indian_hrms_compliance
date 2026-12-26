@@ -153,24 +153,22 @@ frappe.ui.form.on("Goal", {
 			);
 		}
 
-		// Make the linked Playbook (SOP) one click away for the doer: the playbook
-		// lives on the task template, so resolve it and open the steps as a
-		// checklist dialog (mirrors the PWA task view's inline checklist).
+		// the SOP of the job one click away, as the app shows it inside the job
 		if (frm.doc.goal_type === "Task Instance" && frm.doc.task_template) {
 			frappe.db
 				.get_value("HRMS Task", frm.doc.task_template, "playbook")
 				.then((r) => {
 					const pb = r && r.message && r.message.playbook;
 					if (!pb) return;
-					frm.add_custom_button(__("View Playbook (SOP)"), () => {
+					frm.add_custom_button(__("SOP"), () => {
 						frappe.call({
-							method: "indian_hrms_compliance.hr.doctype.playbook.playbook.get_playbook_steps",
-							args: { playbook: pb },
+							method: "indian_hrms_compliance.hr.doctype.hrms_policy.hrms_policy.get_sop_steps",
+							args: { sop: pb },
 							callback: (res) => {
 								const d = res.message || {};
 								const steps = d.steps || [];
 								if (!steps.length) {
-									frappe.msgprint(__("This playbook has no steps yet."));
+									frappe.set_route("Form", "HRMS Policy", pb); // written as text or a PDF
 									return;
 								}
 								const rows = steps
@@ -185,7 +183,7 @@ frappe.ui.form.on("Goal", {
 									})
 									.join("");
 								const dlg = new frappe.ui.Dialog({
-									title: `${d.title || __("Playbook")}${d.version ? " · v" + d.version : ""}`,
+									title: `${d.title || __("SOP")}${d.version ? " · v" + d.version : ""}`,
 									size: "large",
 									fields: [{ fieldtype: "HTML", fieldname: "html" }],
 								});

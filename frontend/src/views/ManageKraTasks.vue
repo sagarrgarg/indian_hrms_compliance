@@ -170,7 +170,7 @@
 						</h3>
 						<FormControl type="text" :label="__('Job')" v-model="taskForm.task_name" />
 						<FormControl type="select" :label="__('KRA')" :options="kraOptions" v-model="taskForm.kra" />
-						<FormControl type="select" :label="__('Playbook (optional)')" :options="playbookOptions" v-model="taskForm.playbook" />
+						<FormControl type="select" :label="__('SOP (optional)')" :options="sopOptions" v-model="taskForm.playbook" />
 						<FormControl type="select" :label="__('How Often')" :options="frequencyOptions" v-model="taskForm.frequency" />
 						<FormControl type="select" :label="__('Proof')" :options="completionTypeOptions" v-model="taskForm.completion_type" />
 						<template v-if="taskForm.completion_type === 'Numeric Entry'">
@@ -330,9 +330,11 @@ const kraOptions = computed(() => [
 	{ label: __("Select a KRA"), value: "" },
 	...(options.value.kras || []).map((k) => ({ label: k.title, value: k.name })),
 ])
-const playbookOptions = computed(() => [
+const sopOptions = computed(() => [
 	{ label: __("— none —"), value: "" },
-	...(options.value.playbooks || []).map((p) => ({ label: p.title, value: p.name })),
+	...(options.value.sops || [])
+		.filter((sop) => !taskForm.kra || sop.kra === taskForm.kra)
+		.map((sop) => ({ label: sop.title, value: sop.name })),
 ])
 
 const blankKra = () => ({

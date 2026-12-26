@@ -482,7 +482,7 @@ def get_custom_fields():
 				"insert_after": "hr_settings_section",
 				"description": _(
 					"Dial 2: how much of the governance spine this company uses. Startup = lean "
-					"(tasks + tiers only). Growth = + playbooks, KPI scorecards, Standard-tier "
+					"(tasks + tiers only). Growth = + SOPs, KPI scorecards, Standard-tier "
 					"default. Regulated = + the Control Register (auto-RCM) and evidence export. "
 					"Statutory / money-movement tasks are born Critical in EVERY profile."
 				),

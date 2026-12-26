@@ -1,6 +1,8 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
+from collections import Counter
+
 import frappe
 from frappe import _
 from frappe.model.document import Document
@@ -130,6 +132,7 @@ class KRA(Document):
 
 		return {
 			"kinds": compliance_owner.overview(self),
+			"sops": self._sops(),
 			"holders": self._everybody_holding(),
 			"jobs": frappe.get_all(
 				"HRMS Task",
@@ -138,6 +141,23 @@ class KRA(Document):
 				order_by="status, task_name",
 			),
 		}
+
+	def _sops(self) -> list:
+		"""Its SOPs, drafts too, and how many people still have to sign them."""
+		sops = frappe.get_all(
+			"HRMS Policy",
+			filters={"kind": "SOP", "kra": self.name, "status": ("in", ("Draft", "Active"))},
+			fields=["name", "policy_name", "version", "status"],
+			order_by="policy_name, creation",
+		)
+		waiting = Counter(
+			frappe.get_all(
+				"Employee Policy Acknowledgement",
+				filters={"policy": ("in", [row.name for row in sops] or [""]), "status": "Pending"},
+				pluck="policy",
+			)
+		)
+		return [{**row, "waiting": waiting[row.name]} for row in sops]
 
 	def _validate_dri_company(self):
 		"""The permanent DRI must belong to this KRA's company — same rule the

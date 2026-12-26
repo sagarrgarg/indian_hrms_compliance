@@ -9,7 +9,7 @@
 						<FeatherIcon name="chevron-left" class="h-5 w-5" />
 					</Button>
 					<h2 class="text-xl font-semibold text-gray-900 truncate">
-						{{ __("Policy") }}
+						{{ policy?.kind === "SOP" ? __("SOP") : __("Policy") }}
 					</h2>
 				</div>
 			</div>
@@ -23,7 +23,9 @@
 							{{ policy.policy_name_fetched || policy.policy }}
 						</div>
 						<div class="flex flex-row items-center gap-2 flex-wrap">
-							<ion-badge color="medium">{{ policy.policy_category }}</ion-badge>
+							<ion-badge color="medium">{{
+								policy.kind === "SOP" ? __("SOP") : policy.policy_category
+							}}</ion-badge>
 							<span class="text-sm text-gray-500">
 								{{ __("Version") }} {{ policy.policy_version }}
 							</span>
@@ -41,6 +43,13 @@
 							{{ dayjs(policy.due_date).format("D MMM YYYY") }}
 						</div>
 					</div>
+
+					<ol
+						v-if="policy.steps?.length"
+						class="list-decimal flex flex-col gap-2 text-sm text-gray-800 bg-white rounded py-4 pr-4 pl-8"
+					>
+						<li v-for="(step, i) in policy.steps" :key="i">{{ step.step_text }}</li>
+					</ol>
 
 					<div
 						v-if="policy.content_html"
@@ -132,7 +141,7 @@ function onAcknowledge() {
 			onSuccess() {
 				toast({
 					title: __("Success"),
-					text: __("Policy acknowledged"),
+					text: __("Acknowledged"),
 					icon: "check-circle",
 					position: "bottom-center",
 					iconClasses: "text-green-500",

@@ -4,5 +4,5 @@
 from frappe.model.document import Document
 
 
-class PlaybookStep(Document):
+class SOPStep(Document):
 	pass

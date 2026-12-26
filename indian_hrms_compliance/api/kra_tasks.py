@@ -193,12 +193,12 @@ def get_form_options():
 	)
 	designations = frappe.get_all("Designation", fields=["name"], order_by="name asc")
 	departments = frappe.get_all("Department", filters=dict(filters), fields=["name"], order_by="name asc")
-	# Active playbooks a task can link its tick-through checklist to.
-	playbooks = frappe.get_all(
-		"Playbook",
-		filters={**filters, "status": "Active"},
-		fields=["name", "title"],
-		order_by="title asc",
+	# the SOPs in force; the app offers those of the chosen KRA
+	sops = frappe.get_all(
+		"HRMS Policy",
+		filters={**filters, "kind": "SOP", "status": "Active"},
+		fields=["name", "policy_name as title", "kra"],
+		order_by="policy_name asc",
 	)
 	# Candidate DRIs — an Active KRA must name one, so the picker has to be here
 	# or the create flow dead-ends on a server-side validation error.
@@ -212,7 +212,7 @@ def get_form_options():
 		"company": company,
 		"kras": kras,
 		"employees": employees,
-		"playbooks": playbooks,
+		"sops": sops,
 		"designations": [r.name for r in designations],
 		"departments": [r.name for r in departments],
 		# Must mirror the HRMS Task.frequency Select exactly — offering a value the

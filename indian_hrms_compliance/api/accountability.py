@@ -4,7 +4,7 @@
 """The Employee Accountability lens.
 
 A computed view — never stored — of everything a person is answerable for:
-KRAs they are the DRI of, departments they head, playbooks they own, open task
+KRAs they are the DRI of, departments they head, policies and SOPs they keep, open task
 instances assigned to them, and how many tasks route their approval. It is the
 single source the Employee form renders, the mover-handover prompt is generated
 from, and the leaver No-Dues gate consults to decide whether an exit is clean.
@@ -79,16 +79,20 @@ def _headed_departments(employee: str) -> list[dict]:
 	]
 
 
-def _owned_playbooks(employee: str) -> list[dict]:
-	"""Playbooks this employee owns — only when Phase 2 added the doctype."""
-	if not frappe.db.exists("DocType", "Playbook"):
+def _owned_policies(employee: str) -> list[dict]:
+	"""The policies and SOPs this employee keeps up to date."""
+	user = frappe.db.get_value("Employee", employee, "user_id")
+	if not user:
 		return []
-	rows = frappe.get_all(
-		"Playbook",
-		filters={"dri": employee, "status": ("!=", "Retired")},
-		fields=["name", "title", "company"],
+	return frappe.get_all(
+		"HRMS Policy",
+		filters={
+			"policy_owner": user,
+			"status": ("in", ("Draft", "Active")),
+			"superseded_by": ("is", "not set"),
+		},
+		fields=["name", "policy_name as title", "company"],
 	)
-	return [{"name": p.name, "title": p.title or p.name, "company": p.company} for p in rows]
 
 
 def _open_task_instances(employee: str) -> int:
@@ -151,7 +155,7 @@ def compute_accountability(employee: str) -> dict:
 	dri_kras = _active_dri_kras(employee)
 	held = _held_kras(employee)
 	headed = _headed_departments(employee)
-	playbooks = _owned_playbooks(employee)
+	policies = _owned_policies(employee)
 	open_instances = _open_task_instances(employee)
 	approver_of = _approver_of(employee)
 
@@ -168,7 +172,7 @@ def compute_accountability(employee: str) -> dict:
 		"dri_kras": dri_kras,
 		"held_kras": held,
 		"headed_departments": headed,
-		"owned_playbooks": playbooks,
+		"owned_policies": policies,
 		"open_task_instances": open_instances,
 		"approver_of": approver_of,
 		"is_clear": not blocking,

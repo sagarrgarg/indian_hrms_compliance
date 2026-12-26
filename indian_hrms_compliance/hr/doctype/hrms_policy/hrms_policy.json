@@ -8,7 +8,9 @@
  "engine": "InnoDB",
  "field_order": [
   "policy_section",
+  "kind",
   "policy_name",
+  "kra",
   "policy_category",
   "version",
   "status",
@@ -19,6 +21,7 @@
   "acknowledgement_due_days",
   "policy_owner",
   "content_section",
+  "steps",
   "content_html",
   "attachment",
   "versioning_section",
@@ -34,12 +37,12 @@
   {
    "fieldname": "policy_section",
    "fieldtype": "Section Break",
-   "label": "Policy Details"
+   "label": "Details"
   },
   {
    "fieldname": "policy_name",
    "fieldtype": "Data",
-   "label": "Policy Name",
+   "label": "Name",
    "reqd": 1,
    "in_list_view": 1,
    "in_global_search": 1,
@@ -50,9 +53,9 @@
    "fieldtype": "Select",
    "label": "Category",
    "options": "\nCode of Conduct\nPOSH\nIT & Acceptable Use\nAnti-Bribery & Anti-Corruption\nData Privacy\nSafety\nLeave\nTravel\nExpense\nOther",
-   "reqd": 1,
-   "in_list_view": 1,
-   "in_standard_filter": 1
+   "in_standard_filter": 1,
+   "depends_on": "eval:doc.kind!==\"SOP\"",
+   "mandatory_depends_on": "eval:doc.kind!==\"SOP\""
   },
   {
    "fieldname": "version",
@@ -93,7 +96,8 @@
    "fieldname": "requires_acknowledgement",
    "fieldtype": "Check",
    "label": "Requires Acknowledgement",
-   "default": "1"
+   "default": "1",
+   "description": "A policy: everybody of the company signs it. An SOP: whoever holds its KRA."
   },
   {
    "fieldname": "acknowledgement_due_days",
@@ -106,9 +110,10 @@
   {
    "fieldname": "policy_owner",
    "fieldtype": "Link",
-   "label": "Policy Owner",
+   "label": "Kept Up to Date By",
    "options": "User",
-   "description": "HR person who maintains this policy."
+   "description": "Whoever maintains it. Can be handed over after it is published.",
+   "allow_on_submit": 1
   },
   {
    "fieldname": "content_section",
@@ -118,13 +123,13 @@
   {
    "fieldname": "content_html",
    "fieldtype": "Text Editor",
-   "label": "Policy Content",
-   "description": "Shown to employees when they acknowledge. A policy needs this text or the PDF to be submitted."
+   "label": "Content",
+   "description": "Shown to employees when they acknowledge it."
   },
   {
    "fieldname": "attachment",
    "fieldtype": "Attach",
-   "label": "Canonical PDF",
+   "label": "PDF",
    "description": "Optional signed PDF of this version.",
    "no_copy": 1
   },
@@ -136,7 +141,7 @@
    "reqd": 1,
    "in_list_view": 1,
    "in_standard_filter": 1,
-   "description": "Each Company has its own Policy library — Policies are not shared across Companies. For multi-Co groups, clone per-Company as needed.",
+   "description": "Each company has its own policies and SOPs.",
    "set_only_once": 1
   },
   {
@@ -151,7 +156,7 @@
    "options": "HRMS Policy",
    "read_only": 1,
    "no_copy": 1,
-   "description": "The version this one replaces, filled from the policy name and company."
+   "description": "The version this one replaces, filled from the name and company."
   },
   {
    "fieldname": "column_break_versioning",
@@ -199,11 +204,42 @@
    "no_copy": 1,
    "print_hide": 1,
    "hidden": 1
+  },
+  {
+   "fieldname": "kind",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "Policy\nSOP",
+   "default": "Policy",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "set_only_once": 1,
+   "description": "Policy: a rule for everybody of the company. SOP: how the work of a KRA is done, for whoever holds it."
+  },
+  {
+   "fieldname": "kra",
+   "fieldtype": "Link",
+   "label": "KRA",
+   "options": "KRA",
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "depends_on": "eval:doc.kind===\"SOP\"",
+   "mandatory_depends_on": "eval:doc.kind===\"SOP\"",
+   "description": "The piece of work it describes."
+  },
+  {
+   "fieldname": "steps",
+   "fieldtype": "Table",
+   "label": "Steps",
+   "options": "SOP Step",
+   "depends_on": "eval:doc.kind===\"SOP\"",
+   "description": "Shown inside the jobs of the KRA, to be ticked off one by one."
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-23 10:00:00.000000",
+ "modified": "2026-12-27 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HRMS Policy",

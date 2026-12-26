@@ -668,6 +668,7 @@ scheduler_events = {
 		"indian_hrms_compliance.hr.doctype.job_opening.job_opening.close_expired_job_openings",
 		"indian_hrms_compliance.hr.doctype.probation_review.probation_review.create_probation_review_reminders",
 		"indian_hrms_compliance.hr.doctype.hrms_policy.hrms_policy.supersede_due_versions",
+		"indian_hrms_compliance.hr.doctype.hrms_policy.hrms_policy.follow_holders",
 		"indian_hrms_compliance.hr.doctype.hrms_policy.hrms_policy.send_overdue_policy_ack_reminders",
 		"indian_hrms_compliance.hr.doctype.hrms_task.hrms_task.instantiate_due_tasks",
 		"indian_hrms_compliance.hr.doctype.hrms_task.hrms_task.send_upcoming_task_reminders",

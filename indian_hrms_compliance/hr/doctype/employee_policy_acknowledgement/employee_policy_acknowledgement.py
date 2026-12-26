@@ -1,7 +1,7 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
-"""One employee's acknowledgement of one policy version.
+"""One employee's acknowledgement of one version of a policy or an SOP.
 
 It is made for a published policy and stays a draft (Pending) until it is signed, which
 submits it. The employee signs it for themselves, in the employee app or on the desk; HR can
@@ -48,6 +48,7 @@ class EmployeePolicyAcknowledgement(Document):
 				"docstatus",
 				"effective_date",
 				"acknowledgement_due_days",
+				"kind",
 			],
 			as_dict=True,
 		)
@@ -60,15 +61,25 @@ class EmployeePolicyAcknowledgement(Document):
 		):
 			frappe.throw(_("This employee already has an acknowledgement for this policy version."))
 
-		days = policy.acknowledgement_due_days
-		if days is None:
-			days = frappe.db.get_single_value("HR Settings", "default_policy_ack_due_days") or 7
-		# whoever joins long after the policy took effect gets the same days from today
-		self.due_date = add_days(max(getdate(policy.effective_date), getdate(today())), cint(days))
-		self.signed_text = _(
-			"I acknowledge that I have read and understood the policy '{0}' version {1} "
-			"effective {2}, and agree to abide by it."
+		self.due_date = _due_date(policy)
+		self.signed_text = (
+			_(
+				"I acknowledge that I have read and understood the SOP '{0}' version {1} "
+				"effective {2}, and agree to work by it."
+			)
+			if policy.kind == "SOP"
+			else _(
+				"I acknowledge that I have read and understood the policy '{0}' version {1} "
+				"effective {2}, and agree to abide by it."
+			)
 		).format(policy.policy_name, policy.version, policy.effective_date)
+
+	def ask_again(self):
+		"""The employee holds the KRA of the SOP again: it is theirs to sign after all."""
+		policy = frappe.db.get_value(
+			"HRMS Policy", self.policy, ["effective_date", "acknowledgement_due_days"], as_dict=True
+		)
+		self.db_set({"status": "Pending", "due_date": _due_date(policy), "last_reminder_sent_on": None})
 
 	def validate(self):
 		before = self.get_doc_before_save()
@@ -106,6 +117,14 @@ class EmployeePolicyAcknowledgement(Document):
 		self.flags.signing = True
 		self.flags.ignore_permissions = True
 		self.submit()
+
+
+def _due_date(policy):
+	days = policy.acknowledgement_due_days
+	if days is None:
+		days = frappe.db.get_single_value("HR Settings", "default_policy_ack_due_days") or 7
+	# whoever joins long after the policy took effect gets the same days from today
+	return add_days(max(getdate(policy.effective_date), getdate(today())), cint(days))
 
 
 def _client_ip():
@@ -175,11 +194,13 @@ def get_my_pending_acknowledgements():
 	)
 
 
-def close_pending(policy):
-	"""The version went out of force: whoever has not signed it no longer needs to."""
-	for name in frappe.get_all(
-		"Employee Policy Acknowledgement", filters={"policy": policy, "status": "Pending"}, pluck="name"
-	):
+def close_pending(policy, keep=()):
+	"""The version went out of force, or is not for them any more: whoever has not signed it no
+	longer needs to. ``keep``: the employees it is still for."""
+	filters = {"policy": policy, "status": "Pending"}
+	if keep:
+		filters["employee"] = ("not in", list(keep))
+	for name in frappe.get_all("Employee Policy Acknowledgement", filters=filters, pluck="name"):
 		frappe.db.set_value("Employee Policy Acknowledgement", name, "status", "Closed")
 
 

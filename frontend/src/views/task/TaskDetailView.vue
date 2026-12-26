@@ -91,20 +91,34 @@
 						</div>
 					</div>
 
-					<!-- Playbook: the documented 'how', as a tick-through checklist. A
-					     reference to follow — ticks are not the task's evidence. -->
-					<div v-if="playbook" class="flex flex-col gap-2 bg-white rounded p-4">
+					<!-- The SOP: how the job is done, step by step. The ticks are for the
+					     doer's own use; what proves the job is asked for below. -->
+					<div v-if="sop" class="flex flex-col gap-2 bg-white rounded p-4">
 						<div class="flex flex-row items-center justify-between">
 							<span class="text-sm font-semibold text-gray-800">
-								{{ __("Playbook") }}: {{ playbook.title }}
+								{{ __("SOP") }}: {{ sop.title }}
 							</span>
-							<span v-if="playbook.version" class="text-xs text-gray-400">
-								{{ __("v{0}", [playbook.version]) }}
+							<span v-if="sop.version" class="text-xs text-gray-400">
+								{{ __("v{0}", [sop.version]) }}
 							</span>
 						</div>
+						<div
+							v-if="!sop.steps.length && sop.content_html"
+							class="prose prose-sm max-w-none text-gray-800"
+							v-html="sop.content_html"
+						/>
+						<a
+							v-if="sop.attachment"
+							:href="sop.attachment"
+							target="_blank"
+							rel="noopener"
+							class="text-blue-600 text-sm font-medium"
+						>
+							{{ __("Open attached document") }}
+						</a>
 						<ul class="flex flex-col gap-1.5">
 							<li
-								v-for="(s, i) in playbook.steps"
+								v-for="(s, i) in sop.steps"
 								:key="i"
 								class="flex flex-row items-start gap-2 text-sm"
 							>
@@ -475,33 +489,33 @@ async function onAssignToMe() {
 	}
 }
 
-// Playbook tick-through checklist — a reference the doer follows; local tick
-// state only (the task's own completion_type still captures the real evidence).
-const playbook = ref(null)
+// The steps of the SOP — a reference the doer follows; local tick state only
+// (the task's own completion_type still captures the real evidence).
+const sop = ref(null)
 const checked = reactive({})
-const playbookResource = createResource({
-	url: "indian_hrms_compliance.hr.doctype.playbook.playbook.get_playbook_steps",
+const sopResource = createResource({
+	url: "indian_hrms_compliance.hr.doctype.hrms_policy.hrms_policy.get_sop_steps",
 	onSuccess(data) {
 		// Discard a stale response: if the user has already navigated to a task
-		// with a different playbook, this reply is for the wrong one.
+		// with a different SOP, this reply is for the wrong one.
 		if (data && data.name && data.name !== task.value?.playbook) return
-		playbook.value = data && data.steps && data.steps.length ? data : null
+		sop.value = data && data.title ? { ...data, steps: data.steps || [] } : null
 	},
 })
 // Reset the local tick state whenever the task changes — keyed on the task ID,
-// not the playbook name, so navigating between two tasks that share one playbook
+// not the name of the SOP, so navigating between two tasks that share one SOP
 // still clears A's ticks off B.
 watch(() => props.id, () => {
 	for (const k in checked) delete checked[k]
 })
-// Fetch (or clear) the checklist when the resolved playbook changes. Keyed on
+// Fetch (or clear) the checklist when the resolved SOP changes. Keyed on
 // the value so it also fires when `tasks.data` loads async after mount and the
-// task — and its playbook — first become available.
+// task — and its SOP — first become available.
 watch(
 	() => task.value?.playbook,
-	(pb) => {
-		playbook.value = null
-		if (pb) playbookResource.fetch({ playbook: pb })
+	(name) => {
+		sop.value = null
+		if (name) sopResource.fetch({ sop: name })
 	},
 	{ immediate: true },
 )

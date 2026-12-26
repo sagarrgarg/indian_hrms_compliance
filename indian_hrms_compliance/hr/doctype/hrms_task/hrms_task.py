@@ -80,7 +80,7 @@ class HRMSTask(Document):
 		self._validate_dri()
 		self._validate_dates()
 		self._validate_scope()
-		self._validate_playbook_company()
+		self._validate_sop()
 		self._validate_approval_routing()
 		self._validate_kpi_fields()
 		self._validate_reminder_lead()
@@ -121,19 +121,28 @@ class HRMSTask(Document):
 		elif not self.company:
 			self.company = kra.company
 
-	def _validate_playbook_company(self):
-		"""An attached Playbook is OPTIONAL, but when set it must belong to the same
-		company as this task — a task can't run another company's SOP. (Playbook.company
-		is itself compulsory, so this keeps the whole chain company-consistent.)"""
-		if not self.get("playbook"):
+	def _validate_sop(self):
+		"""The SOP shown inside the job: one in force, of the job's own KRA and company. Looked
+		at when it is chosen; a new version takes the old one's place by itself."""
+		if not self.playbook or not (
+			self.is_new() or self.has_value_changed("playbook") or self.has_value_changed("kra")
+		):
 			return
-		pb_company = frappe.db.get_value("Playbook", self.playbook, "company")
-		if self.company and pb_company and pb_company != self.company:
+		sop = frappe.db.get_value(
+			"HRMS Policy", self.playbook, ["policy_name", "kind", "status", "company", "kra"], as_dict=True
+		)
+		if not sop or sop.kind != "SOP" or sop.status != "Active":
+			frappe.throw(_("Choose an SOP that is in force."))
+		if self.company and sop.company != self.company:
 			frappe.throw(
-				_("The attached Playbook must belong to the same company as this task ({0}).").format(
-					self.company
+				_("The SOP {0} is of {1}, not of the company of this job.").format(
+					frappe.bold(sop.policy_name), frappe.bold(sop.company)
 				),
 				title=_("Company Mismatch"),
+			)
+		if self.kra and sop.kra and sop.kra != self.kra:
+			frappe.throw(
+				_("The SOP {0} is of the KRA {1}.").format(frappe.bold(sop.policy_name), frappe.bold(sop.kra))
 			)
 
 	def _apply_risk_tier(self):

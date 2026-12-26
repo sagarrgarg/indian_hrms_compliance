@@ -1,10 +1,14 @@
 # Copyright (c) 2026, Frappe Technologies Pvt. Ltd. and Contributors
 # License: GNU General Public License v3. See license.txt
 
-"""A company policy, kept as numbered versions.
+"""A company policy or an SOP, kept as numbered versions.
+
+A policy is a rule for everybody of the company. An SOP says how the work of one KRA is
+done, step by step, and is for whoever holds that KRA: they are asked to read and sign it
+when they get the KRA, and no longer when they hand it over.
 
 HR drafts a version; the HR Manager submits it, and from then on it does not change. A
-change to a published policy is a new version: it names the one it replaces, and submitting
+change to a published one is a new version: it names the one it replaces, and submitting
 it fills that one's Superseded By. Employees acknowledge a version, so what they signed has
 to stay as it was."""
 
@@ -16,17 +20,22 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, cstr, formatdate, getdate, strip_html, today
 
+from indian_hrms_compliance.hr import compliance_owner, work
 from indian_hrms_compliance.hr.doctype.employee_policy_acknowledgement.employee_policy_acknowledgement import (
 	close_pending,
 )
 
 HR_ROLES = {"HR Manager", "HR User", "System Manager"}
+POLICY, SOP = "Policy", "SOP"
 
 
 class HRMSPolicy(Document):
 	def before_insert(self):
 		self.policy_name = " ".join(cstr(self.policy_name).split())
 		self.version = cstr(self.version).strip()
+		if self.kind == SOP and self.kra:
+			# whatever the form filled in: the name of the record carries the company
+			self.company = frappe.db.get_value("KRA", self.kra, "company")
 		for field in ("superseded_by", "superseded_date", "retired_on", "retired_reason"):
 			self.set(field, None)
 		draft = frappe.db.get_value(
@@ -45,7 +54,30 @@ class HRMSPolicy(Document):
 		self.status = "Active" if self.docstatus == 1 else "Draft"
 		if cint(self.acknowledgement_due_days) < 0:
 			frappe.throw(_("Acknowledgement Due (days) cannot be negative."))
+		self._check_kind()
 		self._follow_current_version()
+
+	def _check_kind(self):
+		if self.kind != SOP:
+			self.kind = POLICY
+			self.kra = None
+			self.set("steps", [])
+			if not self.policy_category:
+				frappe.throw(_("Choose the Category of the policy."), frappe.MandatoryError)
+			return
+		self.policy_category = None
+		kra = self.kra and frappe.db.get_value("KRA", self.kra, ["company", "status"], as_dict=True)
+		if not kra:
+			frappe.throw(_("Choose the KRA whose work this SOP describes."), frappe.MandatoryError)
+		if kra.company != self.company:
+			frappe.throw(
+				_("The KRA {0} is of {1}. An SOP is of the same company as its KRA.").format(
+					frappe.bold(self.kra), frappe.bold(kra.company)
+				),
+				title=_("Company Mismatch"),
+			)
+		if kra.status != "Active":
+			frappe.throw(_("The KRA {0} is not active: nobody can hold it.").format(frappe.bold(self.kra)))
 
 	def _follow_current_version(self):
 		"""Name the version this one replaces, and stay after it in number and date."""
@@ -53,12 +85,18 @@ class HRMSPolicy(Document):
 		self.supersedes = current.name if current else None
 		if not current:
 			return
+		if (current.kind or POLICY) != self.kind:
+			frappe.throw(
+				_("{0} is the name of a {1} already. Choose another.").format(
+					frappe.bold(self.policy_name), _(current.kind or POLICY)
+				)
+			)
 		if version_key(self.version) <= version_key(current.version):
 			frappe.throw(
 				_("{0} is at version {1}. A change to it needs a higher version number.").format(
 					frappe.bold(self.policy_name), frappe.bold(current.version)
 				),
-				title=_("Policy Already Published"),
+				title=_("Already Published"),
 			)
 		if (
 			self.effective_date
@@ -73,10 +111,14 @@ class HRMSPolicy(Document):
 
 	def before_submit(self):
 		if not self.effective_date:
-			frappe.throw(_("Set the Effective Date before submitting the policy."))
+			frappe.throw(_("Set the Effective Date before submitting it."))
 		content = cstr(self.content_html)
-		if not (self.attachment or strip_html(content).strip() or "<img" in content):
-			frappe.throw(_("Write the Policy Content or attach the PDF before submitting the policy."))
+		if not (self.steps or self.attachment or strip_html(content).strip() or "<img" in content):
+			frappe.throw(
+				_("Enter the steps, write the content or attach the PDF before submitting it.")
+				if self.kind == SOP
+				else _("Write the Policy Content or attach the PDF before submitting the policy.")
+			)
 
 	def on_submit(self):
 		if self.supersedes:
@@ -89,20 +131,44 @@ class HRMSPolicy(Document):
 
 	def before_cancel(self):
 		frappe.throw(
-			_("A published policy is not cancelled. Make a new version of it, or retire it."),
-			title=_("Policy Is Published"),
+			_("What is published is not cancelled. Make a new version of it, or retire it."),
+			title=_("Already Published"),
 		)
 
 	def create_acknowledgements(self):
-		"""A pending acknowledgement for each active employee of the policy's company."""
-		employees = frappe.get_all(
-			"Employee",
-			filters={"status": "Active", "company": self.company, "is_virtual_employee": 0},
-			fields=["name", "user_id"],
-		)
-		created = sum(_enrol(emp, self) for emp in employees)
+		"""A pending acknowledgement for everybody it is for."""
+		created = sum(_enrol(emp, self) for emp in people_of(self))
 		if created:
-			frappe.msgprint(_("Created {0} pending acknowledgement(s) for this policy.").format(created))
+			frappe.msgprint(_("{0} people are asked to read and sign it.").format(created))
+
+
+def people_of(policy) -> list:
+	"""Who reads and signs it: everybody of the company, or whoever holds the KRA of the SOP."""
+	filters = {"status": "Active", "company": policy.company, "is_virtual_employee": 0}
+	if policy.kind == SOP:
+		filters["name"] = ("in", (policy.kra and work.holders(policy.kra)) or [""])
+	return frappe.get_all("Employee", filters=filters, fields=["name", "user_id"])
+
+
+def follow_holders(kras=None):
+	"""An SOP is for whoever does the work. When its KRA changes hands the new holder is asked
+	to read and sign it, and whoever no longer does the work is not asked any more; what is
+	signed stays. Runs when an assignment is approved or cancelled, and every night for those
+	that start that day."""
+	filters = {"docstatus": 1, "status": "Active", "kind": SOP, "requires_acknowledgement": 1}
+	if kras is not None:
+		filters["kra"] = ("in", list(kras) or [""])
+	for sop in frappe.get_all(
+		"HRMS Policy",
+		filters=filters,
+		fields=["name", "policy_name", "version", "company", "kind", "kra", "superseded_by"],
+	):
+		people = people_of(sop)
+		close_pending(sop.name, keep=[emp.name for emp in people])
+		# one already replaced by a version that takes effect later: they sign the later one
+		if not sop.superseded_by:
+			for emp in people:
+				_enrol(emp, sop)
 
 
 # ---- versions ----
@@ -118,7 +184,7 @@ def current_version(company, policy_name):
 			"docstatus": 1,
 			"superseded_by": ("is", "not set"),
 		},
-		["name", "version", "effective_date"],
+		["name", "version", "effective_date", "kind"],
 		as_dict=True,
 	)
 
@@ -173,11 +239,12 @@ def retire_policy(name, reason):
 	policy.check_permission("submit")
 	reason = cstr(reason).strip()
 	if not reason:
-		frappe.throw(_("Write why the policy is retired."))
+		frappe.throw(_("Write why it is retired."))
 	if policy.status != "Active":
-		frappe.throw(_("Only a policy in force can be retired."))
+		frappe.throw(_("Only what is in force can be retired."))
 	policy.db_set({"status": "Retired", "retired_on": today(), "retired_reason": reason})
 	close_pending(policy.name)
+	_move_jobs(policy.name, None)
 
 
 def supersede_due_versions(name=None):
@@ -191,9 +258,22 @@ def supersede_due_versions(name=None):
 	}
 	if name:
 		filters["name"] = name
-	for policy in frappe.get_all("HRMS Policy", filters=filters, pluck="name"):
-		frappe.db.set_value("HRMS Policy", policy, "status", "Superseded")
-		close_pending(policy)
+	for policy in frappe.get_all(
+		"HRMS Policy",
+		filters=filters,
+		fields=["name", "superseded_by"],
+		# two that fall due together: the jobs of the first go on to the second and then to the third
+		order_by="superseded_date asc, creation asc",
+	):
+		frappe.db.set_value("HRMS Policy", policy.name, "status", "Superseded")
+		close_pending(policy.name)
+		_move_jobs(policy.name, policy.superseded_by)
+
+
+def _move_jobs(old, new):
+	"""A job shows the version of its SOP that is in force."""
+	for job in frappe.get_all("HRMS Task", filters={"playbook": old}, pluck="name"):
+		frappe.db.set_value("HRMS Task", job, "playbook", new)
 
 
 # ---- who sees a policy ----
@@ -206,7 +286,9 @@ def get_permission_query_conditions(user):
 	if HR_ROLES & set(frappe.get_roles(user)):
 		return ""
 	mine = f"select name from `tabEmployee` where user_id = {frappe.db.escape(user)}"
+	kras = ", ".join(frappe.db.escape(kra) for kra in sorted(compliance_owner.kras_around(user))) or "''"
 	return f"""`tabHRMS Policy`.docstatus = 1 and (
+		`tabHRMS Policy`.kra in ({kras}) or
 		`tabHRMS Policy`.company in (select company from `tabEmployee` where name in ({mine}))
 		or `tabHRMS Policy`.name in (
 			select policy from `tabEmployee Policy Acknowledgement` where employee in ({mine})
@@ -219,12 +301,45 @@ def has_permission(doc, ptype=None, user=None):
 		return True
 	if doc.docstatus != 1:
 		return False
+	if doc.kra and doc.kra in compliance_owner.kras_around(user):
+		return True  # also through a virtual record in another company
 	employees = frappe.get_all("Employee", filters={"user_id": user}, fields=["name", "company"])
 	return doc.company in {e.company for e in employees} or bool(
 		frappe.db.exists(
 			"Employee Policy Acknowledgement",
 			{"policy": doc.name, "employee": ("in", [e.name for e in employees] or [""])},
 		)
+	)
+
+
+# ---- the steps, inside a job ----
+
+
+@frappe.whitelist()
+def get_sop_steps(sop: str) -> dict:
+	"""The SOP of a job, for the app and the desk: a reference to follow while doing it. What
+	the job asks for as proof is on the job. ``name`` comes back so that the app can drop an
+	answer that arrives after the user has moved on."""
+	if not sop or not frappe.db.exists("HRMS Policy", {"name": sop, "kind": SOP}):
+		return {"name": sop, "title": None, "version": None, "steps": []}
+	doc = frappe.get_cached_doc("HRMS Policy", sop)
+	doc.check_permission("read")
+	return {
+		"name": doc.name,
+		"title": doc.policy_name,
+		"version": doc.version,
+		"content_html": doc.content_html,
+		"attachment": doc.attachment,
+		"steps": steps_of(doc.name),
+	}
+
+
+def steps_of(sop) -> list:
+	return frappe.get_all(
+		"SOP Step",
+		filters={"parent": sop, "parenttype": "HRMS Policy"},
+		fields=["step_text", "is_control_point", "expected_evidence"],
+		order_by="idx",
 	)
 
 
@@ -242,8 +357,9 @@ def policies_to_acknowledge(company):
 			"superseded_by": ("is", "not set"),
 			"requires_acknowledgement": 1,
 			"company": company,
+			"kind": POLICY,  # an SOP comes with its KRA
 		},
-		fields=["name", "policy_name", "version"],
+		fields=["name", "policy_name", "version", "kind"],
 		order_by="policy_name asc",
 	)
 
@@ -268,21 +384,32 @@ def create_acknowledgements_for_employee(employee_name, only_policies=None):
 
 def _enrol(emp, policy):
 	"""One pending acknowledgement, and the employee told of it. 1 if made, 0 if they had it."""
-	if frappe.db.exists("Employee Policy Acknowledgement", {"employee": emp.name, "policy": policy.name}):
+	of = {"employee": emp.name, "policy": policy.name}
+	had = frappe.db.get_value("Employee Policy Acknowledgement", of, ["name", "status"], as_dict=True)
+	if had and had.status != "Closed":
 		return 0
-	ack = frappe.get_doc(
-		{"doctype": "Employee Policy Acknowledgement", "employee": emp.name, "policy": policy.name}
-	).insert(ignore_permissions=True)
+	if had:
+		# they had handed the KRA over before signing its SOP, and do the work again
+		ack = frappe.get_doc("Employee Policy Acknowledgement", had.name)
+		ack.ask_again()
+	else:
+		ack = frappe.get_doc({"doctype": "Employee Policy Acknowledgement", **of}).insert(
+			ignore_permissions=True
+		)
 	if emp.user_id:
 		_safe_pwa_notification(
 			to_user=emp.user_id,
-			message=_("New HR Policy '{0}' (v{1}): please review and acknowledge by {2}.").format(
-				policy.policy_name, policy.version, ack.due_date
-			),
+			message=(
+				_("Read the SOP '{0}' (v{1}) of your work and sign it by {2}.")
+				if policy.kind == SOP
+				else _("New HR Policy '{0}' (v{1}): please review and acknowledge by {2}.")
+			).format(policy.policy_name, policy.version, ack.due_date),
 			ref_type="Employee Policy Acknowledgement",
 			ref_name=ack.name,
 		)
-		_email_employee_about_policy(emp.user_id, policy.policy_name, policy.version, ack.due_date)
+		_email_employee_about_policy(
+			emp.user_id, policy.policy_name, policy.version, ack.due_date, kind=policy.kind
+		)
 	return 1
 
 
@@ -312,7 +439,7 @@ def _safe_pwa_notification(to_user, message, ref_type, ref_name):
 		frappe.log_error(title="PWA Notification dispatch failed", message=frappe.get_traceback())
 
 
-def _email_employee_about_policy(emp_user, policy_name, version, due_date, overdue=False):
+def _email_employee_about_policy(emp_user, policy_name, version, due_date, overdue=False, kind=POLICY):
 	"""Best-effort email nudging an Employee to acknowledge a policy — sent in
 	addition to the in-app PWA Notification, both on assignment and again once
 	the acknowledgement is overdue. Gated by the HR Setting
@@ -328,17 +455,18 @@ def _email_employee_about_policy(emp_user, policy_name, version, due_date, overd
 
 	link = frappe.utils.get_url("/indian_hrms_compliance/policies")
 	version_label = f" v{version}" if version else ""
+	what = _("SOP") if kind == SOP else _("HR policy")
 	if overdue:
-		subject = _("Overdue: please acknowledge HR policy '{0}'").format(policy_name)
-		intro = _("Your acknowledgement of the HR policy '{0}'{1} is overdue — it was due on {2}.").format(
-			policy_name, version_label, due_date
+		subject = _("Overdue: please acknowledge {0} '{1}'").format(what, policy_name)
+		intro = _("Your acknowledgement of the {0} '{1}'{2} is overdue — it was due on {3}.").format(
+			what, policy_name, version_label, due_date
 		)
 	else:
-		subject = _("Action needed: acknowledge HR policy '{0}'").format(policy_name)
+		subject = _("Action needed: acknowledge {0} '{1}'").format(what, policy_name)
 		intro = _(
-			"The HR policy '{0}'{1} has been assigned to you for acknowledgement. "
-			"Please review and acknowledge it by {2}."
-		).format(policy_name, version_label, due_date)
+			"The {0} '{1}'{2} has been assigned to you for acknowledgement. "
+			"Please review and acknowledge it by {3}."
+		).format(what, policy_name, version_label, due_date)
 
 	body = (
 		f"<p>{frappe.utils.escape_html(intro)}</p>"
@@ -414,6 +542,7 @@ def send_overdue_policy_ack_reminders():
 				ack.policy_version or "",
 				ack.due_date,
 				overdue=True,
+				kind=frappe.db.get_value("HRMS Policy", ack.policy, "kind", cache=True),
 			)
 		frappe.db.set_value(
 			"Employee Policy Acknowledgement",

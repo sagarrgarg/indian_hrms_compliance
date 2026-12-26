@@ -157,7 +157,7 @@ const allLinks = [
 	},
 	{
 		icon: markRaw(PolicyIcon),
-		title: __("HR Policies"),
+		title: __("Policies and SOPs"),
 		route: "PoliciesDashboard",
 		color: "cyan",
 	},
@@ -176,7 +176,7 @@ const allLinks = [
 ]
 
 // Pending / overdue policy acknowledgements drive the escalating nudge:
-// a count badge on the HR Policies tile, a dismissible Home banner, and (when
+// a count badge on the Policies and SOPs tile, a dismissible Home banner, and (when
 // overdue) the blocking gate fired from onMounted.
 const pendingPolicyCount = computed(() => (pendingPolicies.data || []).length)
 const overduePolicyCount = computed(() => getOverduePolicies().length)

@@ -41,11 +41,16 @@ frappe.ui.form.on("Employee Policy Acknowledgement", {
 		});
 		const pdf = policy.attachment
 			? `<p><a href="${encodeURI(policy.attachment)}" target="_blank" rel="noopener">${__(
-					"Open the policy PDF"
+					"Open the PDF"
 			  )}</a></p>`
 			: "";
+		const steps = (policy.steps || []).length
+			? `<ol>${policy.steps
+					.map((row) => `<li>${frappe.utils.escape_html(row.step_text)}</li>`)
+					.join("")}</ol>`
+			: "";
 		dialog.fields_dict.policy.$wrapper.html(
-			`<div style="max-height:55vh;overflow:auto">${frappe.dom.remove_script_and_style(
+			`<div style="max-height:55vh;overflow:auto">${steps}${frappe.dom.remove_script_and_style(
 				policy.content_html || ""
 			)}</div>${pdf}<hr><p><em>${frappe.utils.escape_html(frm.doc.signed_text || "")}</em></p>`
 		);
@@ -59,7 +64,7 @@ frappe.ui.form.on("Employee Policy Acknowledgement", {
 				label: __("Signed Copy"),
 				fieldtype: "Attach",
 				reqd: 1,
-				description: __("A scan or photo of the policy signed by {0}, for an employee without a login.", [
+				description: __("A scan or photo of the copy signed by {0}, for an employee without a login.", [
 					frm.doc.employee_name,
 				]),
 			},

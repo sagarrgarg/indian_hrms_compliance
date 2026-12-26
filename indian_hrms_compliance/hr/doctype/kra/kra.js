@@ -21,6 +21,11 @@ frappe.ui.form.on("KRA", {
 		if (frappe.model.can_create("HRMS Task")) {
 			frm.add_custom_button(__("New Job"), () => frappe.new_doc("HRMS Task", { kra: frm.doc.name }));
 		}
+		if (frappe.model.can_create("HRMS Policy")) {
+			frm.add_custom_button(__("New SOP"), () =>
+				frappe.new_doc("HRMS Policy", { kind: "SOP", kra: frm.doc.name, company: frm.doc.company }),
+			);
+		}
 		if (frappe.model.can_create("KRA Assignment")) {
 			frm.add_custom_button(__("Give to Somebody"), () => frm.trigger("give"));
 		}
@@ -68,6 +73,17 @@ frappe.ui.form.on("KRA", {
 					__(row.status),
 				]),
 				__("No jobs yet."),
+			),
+			table(
+				__("SOPs"),
+				[__("SOP"), __("Version"), __("Status"), __("Still to Sign")],
+				(work.sops || []).map((row) => [
+					link("HRMS Policy", row.name, row.policy_name),
+					esc(row.version),
+					__(row.status),
+					row.waiting || "",
+				]),
+				__("None yet. An SOP says how the work is done, step by step."),
 			),
 		];
 		if ((work.kinds || []).length) {

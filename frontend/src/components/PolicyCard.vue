@@ -12,7 +12,9 @@
 					{{ policy.policy_name_fetched || policy.policy }}
 				</div>
 				<div class="flex flex-row items-center gap-2 flex-wrap">
-					<ion-badge color="medium">{{ policy.policy_category }}</ion-badge>
+					<ion-badge color="medium">{{
+						policy.kind === "SOP" ? __("SOP") : policy.policy_category
+					}}</ion-badge>
 					<span class="text-xs text-gray-500">
 						{{ __("Version") }} {{ policy.policy_version }}
 					</span>

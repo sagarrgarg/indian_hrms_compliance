@@ -24,8 +24,8 @@ frappe.ui.form.on("Employee", {
 					parts.push(
 						__("The only one who does {0}", [alone.map((row) => frappe.utils.escape_html(row.name)).join(", ")]),
 					);
-				if (a.owned_playbooks.length)
-					parts.push(__("Owns <b>{0}</b> playbook(s)", [a.owned_playbooks.length]));
+				if (a.owned_policies.length)
+					parts.push(__("Keeps <b>{0}</b> policies or SOPs", [a.owned_policies.length]));
 				parts.push(__("<b>{0}</b> open task instance(s)", [a.open_task_instances]));
 				parts.push(__("Approver on <b>{0}</b> task(s)", [a.approver_of]));
 

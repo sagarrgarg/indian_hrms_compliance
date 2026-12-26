@@ -135,8 +135,8 @@ def warn_mover_accountability(doc, method=None):
 		bits.append(_("the only one who does {0}").format(", ".join(alone)))
 	if lens.get("headed_departments"):
 		bits.append(_("{0} department(s) headed").format(len(lens["headed_departments"])))
-	if lens.get("owned_playbooks"):
-		bits.append(_("{0} playbook(s) owned").format(len(lens["owned_playbooks"])))
+	if lens.get("owned_policies"):
+		bits.append(_("{0} policies or SOPs kept").format(len(lens["owned_policies"])))
 	if lens.get("open_task_instances"):
 		bits.append(_("{0} open task instance(s)").format(lens["open_task_instances"]))
 	if lens.get("approver_of"):

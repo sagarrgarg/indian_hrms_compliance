@@ -56,7 +56,7 @@ for dt, f in [("HRMS Task","is_statutory"), ("HRMS Task","risk_tier"),
     assert frappe.get_meta(dt).has_field(f), f"MISSING {dt}.{f}"
 
 # New doctypes + report exist
-for dt in ["Playbook","Playbook Step","Org Integrity Finding","KPI Snapshot",
+for dt in ["SOP Step","Org Integrity Finding","KPI Snapshot",
            "KRA Assignment"]:
     assert frappe.db.exists("DocType", dt), f"MISSING {dt}"
 assert frappe.db.exists("Report", "Control Register")
@@ -93,7 +93,7 @@ else on **Startup** — the point is a real, contained proof, not a big-bang.
 - Their real recurring work + real checklists become the seed content.
 - Decide the company's profile for the pilot:
   - **Startup** (default) — tasks + tiers only. Simplest.
-  - **Growth** — also unlocks Playbooks + the KPI Scorecard. Recommended if the
+  - **Growth** — also unlocks SOPs inside the jobs + the KPI Scorecard. Recommended if the
     pilot includes measurable KPIs or documented procedures.
   - Set it on the **Company** form → Governance Profile.
 
@@ -127,17 +127,18 @@ For each KRA, create **HRMS Task** templates:
   who then **Distributes** it to reports (PWA task detail → Distribute; reports
   can **Bounce back** with a reason; the head's instance auto-completes when the
   children do).
-- (Growth+) Link a **Playbook** so the doer sees the steps as a tick-through
+- (Growth+) Link an **SOP** so the doer sees the steps as a tick-through
   checklist.
 - Set **cadence** (frequency or an explicit Cadence Schedule) and, for measured
   work, `Target Value` + `KPI Rollup Method` (drives the Scorecard).
 - Tip: use the task form's **"Verify"** action to post one instance now and watch
   the whole flow (scope → instance → due date → notification) before going live.
 
-### B5. Playbooks (Growth+)
-- Author **Playbook** docs: 3-bullet checklists to full procedures — same
-  doctype. Mark control-point steps and expected evidence. Version bumps
-  automatically when steps change. Link them to tasks in B4.
+### B5. SOPs (Growth+)
+- **New SOP** on the KRA: from a 3-line checklist to a full procedure. Mark
+  control-point steps and what they leave behind. Submitting publishes it; a
+  change is a new version, which the jobs take over by themselves. Whoever
+  holds the KRA signs it. See `docs/flows/06_work_sop_compliance.md`.
 
 ### B6. Let it run, then watch
 Once the scheduler is on and the above is set:
@@ -169,7 +170,7 @@ Once the scheduler is on and the above is set:
 - **Heads/Managers (30 min):** DRI meaning; the Distribute flow; approve/bounce
   from the inbox; reading the team Scorecard; My Department re-pointing.
 - **HR admins (60 min):** KRA/DRI hygiene; tier philosophy (when Critical is
-  mandatory); Playbook authoring; profile switching; the Control Register.
+  mandatory); SOP authoring; profile switching; the Control Register.
 
 ### Expand
 When the pilot holds: repeat B2–B5 department-by-department, then company-by-company,

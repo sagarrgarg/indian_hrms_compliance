@@ -167,3 +167,4 @@ indian_hrms_compliance.patches.v15_0.state_work_rules_of_2026
 indian_hrms_compliance.patches.v15_0.leave_limits_of_december_2026
 indian_hrms_compliance.patches.v15_0.work_by_kra
 indian_hrms_compliance.patches.v15_0.compliance_and_documents
+indian_hrms_compliance.patches.v15_0.playbook_becomes_sop

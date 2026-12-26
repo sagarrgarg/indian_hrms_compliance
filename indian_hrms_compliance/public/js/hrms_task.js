@@ -39,10 +39,18 @@ function tierHelp(tier) {
 frappe.ui.form.on("HRMS Task", {
 	setup(frm) {
 		frm.set_query("kra", () => ({ filters: { status: "Active" } }));
+		frm.set_query("playbook", () => ({
+			filters: {
+				kind: "SOP",
+				status: "Active",
+				...(frm.doc.kra ? { kra: frm.doc.kra } : frm.doc.company && { company: frm.doc.company }),
+			},
+		}));
 	},
 
 	// a job belongs to the company of its KRA
 	kra(frm) {
+		if (frm.doc.playbook) frm.set_value("playbook", ""); // that of the other KRA
 		if (!frm.doc.kra) return;
 		frappe.db.get_value("KRA", frm.doc.kra, "company").then(({ message }) => {
 			if (message?.company && message.company !== frm.doc.company) frm.set_value("company", message.company);
