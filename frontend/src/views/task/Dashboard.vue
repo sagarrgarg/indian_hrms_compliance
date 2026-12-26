@@ -56,7 +56,7 @@
 							>{{ Math.round(c.achievement_pct || 0) }}%</span>
 						</div>
 						<div class="flex flex-row items-center justify-between text-xs text-gray-500">
-							<span>{{ __("Actual") }} {{ c.actual_value }} / {{ __("Target") }} {{ c.target_value }} {{ c.measurement_unit || "" }}</span>
+							<span>{{ __("Actual") }} {{ c.actual_value }} / {{ c.kpi_direction === "Lower is better" ? __("At most") : __("Target") }} {{ c.target_value }} {{ c.measurement_unit || "" }}</span>
 							<span>{{ c.period_label }}</span>
 						</div>
 						<div class="h-1.5 rounded-full bg-gray-100 overflow-hidden">

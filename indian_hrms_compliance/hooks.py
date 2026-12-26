@@ -482,7 +482,7 @@ doc_events = {
 		"on_cancel": "indian_hrms_compliance.api.publish_org_attendance_refetch",
 	},
 	"Appraisal": {
-		"validate": "indian_hrms_compliance.overrides.appraisal.populate_kra_performance",
+		"onload": "indian_hrms_compliance.overrides.appraisal.show_kra_performance",
 	},
 	"Employee Separation": {
 		"after_insert": "indian_hrms_compliance.overrides.employee_separation_no_dues.clone_no_dues_from_template",

@@ -18,6 +18,7 @@ import frappe
 from frappe.utils import add_days, add_months, get_first_day, getdate, nowdate
 
 from indian_hrms_compliance.compat import agg
+from indian_hrms_compliance.hr.kpi import DONE_FILTERS
 
 FILED_STATUSES = ("Filed", "Late Filed", "Waived", "Not Applicable")
 DUE_SOON_DAYS = 30
@@ -230,7 +231,7 @@ def _build_compliance(ctx):
 	tf = {"goal_type": "Task Instance", **_emp_filter(ctx)}
 	task_overdue = _count("Goal", {**tf, "status": ("in", ("Pending", "In Progress")), "due_date": ("<", today)})
 	task_due = _count("Goal", {**tf, "status": ("in", ("Pending", "In Progress")), "due_date": ("between", [today, horizon])})
-	task_done = _count("Goal", {**tf, "status": "Completed", "modified": (">=", month_start)})
+	task_done = _count("Goal", {**tf, **DONE_FILTERS, "modified": (">=", month_start)})
 
 	def trio(ret, task):
 		return [

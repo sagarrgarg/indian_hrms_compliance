@@ -268,7 +268,7 @@
 
 					<div v-else class="flex flex-col gap-3 bg-gray-50 rounded p-4 border">
 						<div
-							v-if="task.numeric_value"
+							v-if="task.numeric_value || (task.completion_type === 'Numeric Entry' && (isClosed || isAwaiting))"
 							class="flex flex-row justify-between"
 						>
 							<span class="text-sm text-gray-500">{{ __("Value") }}</span>

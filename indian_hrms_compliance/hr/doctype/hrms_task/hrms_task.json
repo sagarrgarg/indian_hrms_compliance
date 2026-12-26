@@ -46,6 +46,7 @@
   "measurement_section",
   "measurement_unit",
   "target_value",
+  "kpi_direction",
   "col_break_measurement",
   "kpi_rollup_method",
   "target_period",
@@ -329,7 +330,15 @@
    "fieldname": "target_value",
    "fieldtype": "Float",
    "label": "Target Value",
-   "description": "What value counts as meeting the target."
+   "description": "What value counts as meeting the target. With Lower is better it is the most that is allowed, and 0 means none."
+  },
+  {
+   "fieldname": "kpi_direction",
+   "fieldtype": "Select",
+   "label": "Better When",
+   "options": "Higher is better\nLower is better",
+   "default": "Higher is better",
+   "description": "Lower is better: for defects, complaints, delays or cost. At or under the target is 100%, twice the target is 50%."
   },
   {
    "fieldname": "col_break_measurement",
@@ -341,7 +350,7 @@
    "label": "KPI Rollup Method",
    "options": "Sum\nAverage\nLatest\nMax\nMin",
    "default": "Sum",
-   "description": "How values from multiple Task Instances aggregate into a single KPI score."
+   "description": "How values from multiple Task Instances aggregate into a single KPI score. A Sum is compared with the target of the same stretch of time, every other method with the target as it stands."
   },
   {
    "fieldname": "target_period",
@@ -349,7 +358,8 @@
    "label": "Target Period",
    "options": "Per Period\nPer Year\nPer Quarter\nPer Month",
    "default": "Per Period",
-   "description": "What period does the target_value apply to. 'Per Period' = per task frequency (daily target, weekly target, etc.)."
+   "description": "What period the target applies to. Per Period: every single task (a daily target, a weekly target). A year of monthly readings is compared with twelve monthly targets.",
+   "depends_on": "eval:doc.kpi_rollup_method=='Sum'"
   },
   {
    "fieldname": "scope_section",
@@ -452,7 +462,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-07-31 13:00:00.000000",
+ "modified": "2026-12-26 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HRMS Task",

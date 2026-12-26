@@ -2,11 +2,15 @@
 # License: GNU General Public License v3. See license.txt
 
 from calendar import monthrange
+from collections import defaultdict
 
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import add_days, add_months, getdate, today
+from frappe.utils import add_days, add_months, flt, getdate, today
+
+from indian_hrms_compliance.hr.day_counts import get_employee_holidays
+from indian_hrms_compliance.hr.kpi import LOWER_IS_BETTER, employee_companies
 
 SCOPE_FIELDS = (
 	"assigned_to_department",
@@ -325,7 +329,9 @@ class HRMSTask(Document):
 	def _validate_kpi_fields(self):
 		if self.completion_type != "Numeric Entry":
 			return
-		if self.target_value is None:
+		if flt(self.target_value) < 0:
+			frappe.throw(_("Target Value cannot be negative."))
+		if not flt(self.target_value) and self.kpi_direction != LOWER_IS_BETTER:
 			frappe.msgprint(
 				_("Target Value is empty for this KPI Metric — KPI achievement % won't compute until set."),
 				indicator="orange",
@@ -579,6 +585,9 @@ def instantiate_due_tasks(target_date=None):
 	if lookahead > 14:
 		lookahead = 14
 
+	if remove_tasks_of_days_off():
+		frappe.db.commit()
+
 	created_total = 0
 	for offset in range(lookahead + 1):
 		created_total += _instantiate_for_date(add_days(base_date, offset))
@@ -619,6 +628,7 @@ def _instantiate_for_date(target_d):
 	)
 
 	created = 0
+	days_off = {}
 	for task in tasks:
 		if task.effective_to and getdate(task.effective_to) < target_d:
 			continue
@@ -653,20 +663,22 @@ def _instantiate_for_date(target_d):
 			continue
 
 		assigned = resolve_assigned_employees(task)
+		of_the_day = task.frequency == "Daily" and not task.get("use_cadence_schedule")
+		if of_the_day:
+			_find_days_off(assigned, target_d, days_off)
+			assigned = [e for e in assigned if not days_off[e]]
 
 		for period_info in period_infos:
+			made = _employees_with_instance(task.name, period_info["label"])
+			covers = _leave_covers(assigned, period_info["start"], period_info["end"])
 			for emp_name in assigned:
-				if frappe.db.exists(
-					"Goal",
-					{
-						"task_template": task.name,
-						"employee": emp_name,
-						"period_label": period_info["label"],
-					},
-				):
+				if emp_name in made:
 					continue
+				cover = covers.get(emp_name)
+				if of_the_day and emp_name in covers and not cover:
+					continue  # away that day, and nobody to do it instead
 				try:
-					_create_task_instance(task, emp_name, period_info)
+					_create_task_instance(task, emp_name, period_info, cover=cover)
 					created += 1
 				except Exception:
 					frappe.log_error(
@@ -674,6 +686,113 @@ def _instantiate_for_date(target_d):
 						message=frappe.get_traceback(),
 					)
 	return created
+
+
+def _find_days_off(employees, day, known: dict) -> None:
+	"""Add {employee: is the day a holiday or weekly off for them} for the employees not
+	in `known` yet. Without a holiday list every day is a working day."""
+	new = [e for e in employees if e not in known]
+	if not new:
+		return
+	holidays = get_employee_holidays(employee_companies(new), day, day)
+	for employee in new:
+		known[employee] = getdate(day) in holidays.get(employee, {})
+
+
+def _employees_with_instance(task: str, period_label: str) -> set:
+	"""Whose instance of the period exists already, also when somebody else holds it now
+	(leave cover, delegation)."""
+	rows = frappe.get_all(
+		"Goal",
+		filters={"task_template": task, "period_label": period_label},
+		fields=["employee", "delegated_from"],
+	)
+	return {r.delegated_from or r.employee for r in rows}
+
+
+def _leave_covers(employees, start, end) -> dict:
+	"""{employee: their active reporting manager, or None} for those on approved leave
+	through the whole period: they cannot do its work at all."""
+	if not employees:
+		return {}
+	leaves = frappe.get_all(
+		"Leave Application",
+		filters={
+			"employee": ("in", list(employees)),
+			"docstatus": 1,
+			"status": "Approved",
+			"from_date": ("<=", start),
+			"to_date": (">=", end),
+		},
+		fields=["employee", "half_day", "half_day_date"],
+	)
+	away = {
+		r.employee
+		for r in leaves
+		if not (r.half_day and r.half_day_date and getdate(start) <= getdate(r.half_day_date) <= getdate(end))
+	}
+	if not away:
+		return {}
+	managers = dict(
+		frappe.get_all(
+			"Employee", filters={"name": ("in", list(away))}, fields=["name", "reports_to"], as_list=True
+		)
+	)
+	active = set(
+		frappe.get_all(
+			"Employee",
+			filters={"name": ("in", [m for m in managers.values() if m] or [""]), "status": "Active"},
+			pluck="name",
+		)
+	)
+	return {e: managers.get(e) if managers.get(e) in active else None for e in away}
+
+
+def remove_tasks_of_days_off(limit: int = 2000) -> int:
+	"""Take away daily tasks nobody has touched whose day is a holiday or weekly off of
+	the person they were made for: made before the scheduler looked at the holiday list,
+	or before the day was added to it. One handed on stays if either of the two works
+	that day. Returns how many went."""
+	rows = frappe.db.sql(
+		"""
+		SELECT g.name, g.due_date, g.employee, g.delegated_from
+		FROM `tabGoal` g
+		JOIN `tabHRMS Task` t ON t.name = g.task_template
+		WHERE g.goal_type = 'Task Instance'
+		  AND t.frequency = 'Daily' AND t.use_cadence_schedule = 0
+		  AND g.status = 'Pending' AND g.progress = 0 AND g.numeric_value = 0
+		  AND g.due_date IS NOT NULL AND g.submitted_at IS NULL
+		  AND IFNULL(g.task_notes, '') = '' AND IFNULL(g.task_attachment, '') = ''
+		  AND IFNULL(g.approval_notes, '') = '' AND IFNULL(g.accountable_parent, '') = ''
+		ORDER BY g.due_date DESC
+		""",
+		as_dict=True,
+	)
+	if not rows:
+		return 0
+	due_dates = [getdate(r.due_date) for r in rows]
+	people = {e for r in rows for e in (r.employee, r.delegated_from) if e}
+	holidays = get_employee_holidays(employee_companies(people), min(due_dates), max(due_dates))
+	wrong = [
+		r.name
+		for r in rows
+		if all(
+			getdate(r.due_date) in holidays.get(e, {}) for e in (r.employee, r.delegated_from) if e
+		)
+	][:limit]
+	gone = 0
+	for name in wrong:
+		# one that cannot go must not keep the night's tasks from being made
+		frappe.db.savepoint("task_of_day_off")
+		try:
+			# a finding that the task is overdue goes with it
+			frappe.db.delete("Org Integrity Finding", {"reference_doctype": "Goal", "reference_name": name})
+			frappe.delete_doc("Goal", name, ignore_permissions=True)
+			gone += 1
+		except Exception:
+			frappe.db.rollback(save_point="task_of_day_off")
+			frappe.log_error(title=f"Task of a day off not removed: {name}")
+	return gone
 
 
 def resolve_instance_approver(task, emp):
@@ -751,8 +870,22 @@ def reconcile_risk_tiers() -> int:
 	return len(rows)
 
 
-def _create_task_instance(task, employee, period_info):
-	"""Helper: create one Goal (goal_type=Task Instance) for the (task, employee, period)."""
+def cover_values(employee: str, manager: str, approver_user: str | None) -> dict:
+	"""What changes on a task when the reporting manager covers for an employee on leave."""
+	values = {"delegated_from": employee, "employee": manager}
+	# The cover manager is very often ALSO the task's approver (approval
+	# resolves via "Reports To"). Handing them the work without clearing
+	# that would make them their own approver — which the approval gate
+	# refuses — stranding the task in the one inbox that cannot act on it.
+	# Clearing the route sends it to HR as the backstop instead.
+	if approver_user and approver_user == frappe.db.get_value("Employee", manager, "user_id"):
+		values["approver_user"] = None
+	return values
+
+
+def _create_task_instance(task, employee, period_info, cover=None):
+	"""Helper: create one Goal (goal_type=Task Instance) for the (task, employee, period).
+	`cover`: the manager who holds it instead, the employee being on leave."""
 	emp = frappe.db.get_value(
 		"Employee",
 		employee,
@@ -784,13 +917,19 @@ def _create_task_instance(task, employee, period_info):
 	# not-yet-synced site keeps instantiating tasks instead of erroring nightly.
 	if approver_role and frappe.get_meta("Goal").has_field("approver_role"):
 		values["approver_role"] = approver_role
+	to_user = emp.user_id
+	if cover:
+		values.update(cover_values(employee, cover, approver_user))
+		values["employee_name"], to_user = frappe.db.get_value(
+			"Employee", cover, ["employee_name", "user_id"]
+		)
 
 	goal = frappe.get_doc(values)
 	goal.insert(ignore_permissions=True)
 
-	if emp.user_id:
+	if to_user:
 		_safe_pwa_notification(
-			to_user=emp.user_id,
+			to_user=to_user,
 			message=_("Task assigned: {0} for {1}, due {2}.").format(
 				task.task_name, period_info["label"], period_info["due_date"]
 			),
@@ -886,8 +1025,6 @@ def send_overdue_task_reminders():
 
 	Mirrors the HRMS Policy overdue pattern. Idempotent via last_reminder_sent_on.
 	"""
-	from collections import defaultdict
-
 	today_d = getdate(today())
 
 	# NULL-safe overdue filter: rows where last_reminder_sent_on is NULL OR != today.
@@ -1028,8 +1165,9 @@ def archive_old_completed_task_instances():
 	that have been in status='Completed' longer than
 	HR Settings.auto_archive_completed_task_instances_after_days to 'Archived'.
 
-	Keeps the active working set small without losing audit history. Setting the
-	threshold to 0 disables archival.
+	Keeps the active working set small without losing audit history: an archived task
+	still counts as done (hr/kpi.py), on the day it was done, so `modified` stays.
+	Setting the threshold to 0 disables archival. Returns how many were archived.
 	"""
 	days = int(
 		frappe.db.get_single_value("HR Settings", "auto_archive_completed_task_instances_after_days") or 0
@@ -1037,23 +1175,14 @@ def archive_old_completed_task_instances():
 	if days <= 0:
 		return 0
 	cutoff = add_days(getdate(today()), -days)
-	# Use raw UPDATE — much cheaper than loading docs; we don't need on_update hooks.
-	res = frappe.db.sql(
-		"""
-		UPDATE `tabGoal`
-		SET status = 'Archived', modified = %s, modified_by = %s
-		WHERE goal_type = 'Task Instance'
-		  AND status = 'Completed'
-		  AND modified < %s
-		""",
-		(today(), "Administrator", cutoff),
-	)
-	frappe.db.commit()
-	# rowcount isn't reliably exposed across all drivers; recompute via SELECT for the return value.
-	return frappe.db.sql(
-		"""
-		SELECT COUNT(*) FROM `tabGoal`
-		WHERE goal_type = 'Task Instance' AND status = 'Archived' AND modified >= %s
-		""",
-		(today(),),
-	)[0][0]
+	old = {
+		"goal_type": "Task Instance",
+		"status": "Completed",
+		"modified": ("<", cutoff),
+	}
+	count = frappe.db.count("Goal", old)
+	if count:
+		# One UPDATE — much cheaper than loading docs; we don't need on_update hooks.
+		frappe.db.set_value("Goal", old, {"status": "Archived", "progress": 100}, update_modified=False)
+		frappe.db.commit()
+	return count

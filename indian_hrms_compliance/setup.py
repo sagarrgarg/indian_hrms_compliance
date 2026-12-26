@@ -1524,9 +1524,8 @@ def get_custom_fields():
 				"insert_after": "appraisal_kra",
 				"collapsible": 1,
 				"description": _(
-					"Computed from this Employee's Task Instances (Goal records "
-					"with goal_type='Task Instance') in the cycle period. Refreshed "
-					"on each save of this Appraisal."
+					"What the employee's tasks and KPIs of the cycle say. Worked out "
+					"each time the Appraisal is opened."
 				),
 			},
 			{

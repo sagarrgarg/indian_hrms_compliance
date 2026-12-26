@@ -10,6 +10,7 @@ from frappe.utils import cint, flt
 from frappe.utils.nestedset import NestedSet
 
 from indian_hrms_compliance.hr.doctype.appraisal_cycle.appraisal_cycle import validate_active_appraisal_cycle
+from indian_hrms_compliance.hr.kpi import is_done
 from indian_hrms_compliance.hr.utils import validate_active_employee
 
 
@@ -44,7 +45,8 @@ class Goal(NestedSet):
 		Trusted paths set `flags.ihc_governed_write` before saving; everything else
 		is treated as a raw client write and may not:
 		  * create or change any approval/submission stamp, or
-		  * push an approval-gated instance to 'Completed' without a real sign-off.
+		  * push an approval-gated instance to 'Completed' without a real sign-off,
+		    nor to 'Archived' at 100%, which counts as done just the same.
 
 		Reminder back-fills use `db.set_value`, which bypasses validate entirely,
 		so they are unaffected.
@@ -97,7 +99,7 @@ class Goal(NestedSet):
 		# 3. An approval-gated instance may not reach Completed without a sign-off.
 		#    `task_template` is now proven unchanged (frozen above), so reading
 		#    requires_approval from it is trustworthy.
-		if self.status == "Completed" and not self.get("approved_by"):
+		if is_done(self) and not self.get("approved_by"):
 			requires_approval = self.task_template and frappe.db.get_value(
 				"HRMS Task", self.task_template, "requires_approval"
 			)

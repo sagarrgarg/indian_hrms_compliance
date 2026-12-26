@@ -20,6 +20,8 @@ import frappe
 from frappe import _
 from frappe.utils import getdate, today
 
+from indian_hrms_compliance.hr.kpi import DONE_FILTERS
+
 PROFILES = ("Startup", "Growth", "Regulated")
 _PROFILE_RANK = {"Startup": 0, "Growth": 1, "Regulated": 2}
 COCKPIT_ROLES = ("HR Manager", "HR User", "System Manager")
@@ -114,7 +116,7 @@ def _control_register_rows(company: str | None) -> list[dict]:
 		# Last captured evidence: the most recent completed instance of this task.
 		last = frappe.db.get_value(
 			"Goal",
-			{"task_template": t.name, "goal_type": "Task Instance", "status": "Completed"},
+			{"task_template": t.name, "goal_type": "Task Instance", **DONE_FILTERS},
 			["name", "submitted_at", "approved_by"],
 			order_by="submitted_at desc",
 			as_dict=True,
@@ -183,7 +185,7 @@ def export_evidence(from_date: str, to_date: str, company: str | None = None) ->
 
 	filters = {
 		"goal_type": "Task Instance",
-		"status": "Completed",
+		**DONE_FILTERS,
 		"due_date": ("between", [start, end]),
 	}
 	if company:

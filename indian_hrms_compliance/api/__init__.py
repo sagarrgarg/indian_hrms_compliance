@@ -8,6 +8,7 @@ from frappe.utils import add_days, cint, date_diff, flt, getdate, now_datetime, 
 from indian_hrms_compliance.utils.holiday_list import get_holiday_list_for_employee
 
 from indian_hrms_compliance.compat import agg
+from indian_hrms_compliance.hr.kpi import is_done
 
 # ---------------------------------------------------------------------------
 # Real-time refresh helpers — used by all PWA-facing mutations.
@@ -1426,6 +1427,7 @@ def get_my_scorecard() -> list[dict]:
 			"achievement_pct",
 			"measurement_unit",
 			"rollup_method",
+			"kpi_direction",
 		],
 		# Tie-break: a whole run shares snapshot_date=today, so add creation to
 		# keep "latest per task" and the trend order deterministic.
@@ -1445,6 +1447,7 @@ def get_my_scorecard() -> list[dict]:
 				"achievement_pct": r.achievement_pct,
 				"measurement_unit": r.measurement_unit,
 				"rollup_method": r.rollup_method,
+				"kpi_direction": r.kpi_direction,
 				"trend": [],
 			}
 			card = by_task[r.task_template]
@@ -1598,6 +1601,9 @@ def complete_task_instance(
 
 	if numeric_value is not None:
 		goal.numeric_value = numeric_value
+	elif goal.completion_type == "Numeric Entry" and not flt(goal.numeric_value):
+		# the empty field reads 0, and 0 would be scored
+		frappe.throw(_("Enter the number for this task. If it is zero, enter 0."))
 	if notes is not None:
 		goal.task_notes = notes
 	if attachment is not None:
@@ -1942,7 +1948,7 @@ def _maybe_complete_accountable_parent(parent_name: str) -> None:
 	if not parent or parent.status == "Completed":
 		return
 	children = frappe.get_all(
-		"Goal", filters={"accountable_parent": parent_name}, fields=["status"]
+		"Goal", filters={"accountable_parent": parent_name}, fields=["status", "progress"]
 	)
 	# Complete the parent once NO child is still open. Archived/Closed children
 	# (e.g. the report left and HR shelved their instance) count as resolved, not
@@ -1953,7 +1959,7 @@ def _maybe_complete_accountable_parent(parent_name: str) -> None:
 		return
 	if any(c.status in ("Pending", "In Progress") for c in children):
 		return
-	if not any(c.status == "Completed" for c in children):
+	if not any(is_done(c) for c in children):
 		return
 	doc = frappe.get_doc("Goal", parent_name)
 	doc.status = "Completed"

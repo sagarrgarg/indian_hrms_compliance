@@ -5,151 +5,130 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import escape_html
+from frappe.utils import cint, escape_html, flt, formatdate
+
+from indian_hrms_compliance.hr.kpi import compute_kpis, is_done, is_lower_better, is_missed
 
 
-def populate_kra_performance(doc, method=None):
-	"""doc_event Appraisal.validate: compute and inject the KRA Performance
-	HTML from this Employee's Task Instances within the Appraisal Cycle
-	period.
+def show_kra_performance(doc, method=None):
+	"""Appraisal onload: what the employee's tasks of the cycle say, worked out from the
+	Task Instances each time the form opens. appraisal.js puts it into the HTML field
+	`kra_performance_html`, which has no column to keep anything in.
 
-	Aggregates Goal rows (goal_type='Task Instance') grouped by KRA.
-	Computes Total / Completed / Overdue / Compliance % per KRA, plus a
-	KPI achievement % per Task that has a target_value.
+	The scoring stays HR's call; this shows the evidence. Off with HR Settings >
+	Show KRA Performance on Appraisal."""
+	if not cint(frappe.db.get_single_value("HR Settings", "appraisal_auto_populate_kra_performance")):
+		return
+	if doc.employee and doc.appraisal_cycle:
+		doc.set_onload("kra_performance", kra_performance_html(doc.employee, doc.appraisal_cycle))
 
-	Output is a single read-only HTML field — the Appraisal scoring
-	logic remains HR's call; this just surfaces the underlying evidence.
 
-	Gated by HR Settings.appraisal_auto_populate_kra_performance: when off,
-	the field is left untouched so HR can manage it manually for special
-	appraisal cycles."""
-	if not int(
-		frappe.db.get_single_value("HR Settings", "appraisal_auto_populate_kra_performance") or 0
+def kra_performance_html(employee: str, appraisal_cycle: str) -> str:
+	start, end = frappe.db.get_value("Appraisal Cycle", appraisal_cycle, ["start_date", "end_date"]) or (
+		None,
+		None,
+	)
+	if not (start and end):
+		return _note(_("The Appraisal Cycle has no start or end date."))
+	kras = kra_compliance(employee, start, end)
+	if not kras:
+		return _note(
+			_("No tasks of this employee fall due between {0} and {1}.").format(
+				formatdate(start), formatdate(end)
+			)
+		)
+
+	html = _note(_("Tasks due between {0} and {1}.").format(formatdate(start), formatdate(end)))
+	html += _table(
+		_("Tasks Done"),
+		[_("KRA"), _("Done"), _("Missed"), _("Still Open"), _("Compliance %")],
+		[
+			[
+				kra or _("No KRA"),
+				str(row["done"]),
+				str(row["missed"]),
+				str(row["open"]),
+				row["compliance_pct"],
+			]
+			for kra, row in sorted(kras.items(), key=lambda item: item[0] or "")
+		],
+	)
+	kpis = compute_kpis([employee], start, end).get(employee, {}).values()
+	if kpis:
+		html += _table(
+			_("KPI Results"),
+			[_("KRA"), _("Task"), _("Readings"), _("Result"), _("Target"), _("Achievement %")],
+			[
+				[
+					kpi["kra"] or "",
+					kpi["task_name"] or "",
+					_("{0} of {1}").format(kpi["readings"], kpi["expected"]),
+					f"{_number(kpi['actual_value'], kpi)} ({_(kpi['rollup_method'])})"
+					if kpi["readings"]
+					else "–",
+					_target(kpi),
+					kpi["achievement_pct"],
+				]
+				for kpi in sorted(kpis, key=lambda k: (k["kra"] or "", k["task_name"] or ""))
+			],
+		)
+	return html
+
+
+def kra_compliance(employee: str, start, end) -> dict:
+	"""{KRA: {done, missed, open, compliance_pct}} for the tasks due between the dates.
+	What is not due yet, or waits for its approver, counts neither way."""
+	kras = defaultdict(lambda: {"done": 0, "missed": 0, "open": 0})
+	for row in frappe.get_all(
+		"Goal",
+		filters={
+			"goal_type": "Task Instance",
+			"employee": employee,
+			"due_date": ("between", [start, end]),
+		},
+		fields=["kra", "status", "progress", "due_date", "submitted_at"],
 	):
-		return
-	if not (doc.employee and doc.appraisal_cycle):
-		doc.kra_performance_html = (
-			"<p style='color:#888'>Set Employee and Appraisal Cycle to see KRA Performance.</p>"
-		)
-		return
+		kras[row.kra]["done" if is_done(row) else "missed" if is_missed(row) else "open"] += 1
+	for row in kras.values():
+		due = row["done"] + row["missed"]
+		row["compliance_pct"] = flt(row["done"] / due * 100, 1) if due else None
+	return dict(kras)
 
-	cycle = frappe.db.get_value(
-		"Appraisal Cycle", doc.appraisal_cycle, ["start_date", "end_date"], as_dict=True
-	)
-	if not (cycle and cycle.start_date and cycle.end_date):
-		doc.kra_performance_html = (
-			"<p style='color:#888'>Appraisal Cycle is missing start/end dates.</p>"
-		)
-		return
 
-	rows = frappe.db.sql(
-		"""
-		SELECT g.kra, g.task_template, g.status, g.due_date, g.numeric_value,
-		       t.task_name, t.target_value, t.kpi_rollup_method, t.completion_type
-		FROM `tabGoal` g
-		LEFT JOIN `tabHRMS Task` t ON t.name = g.task_template
-		WHERE g.goal_type = 'Task Instance'
-		  AND g.employee = %s
-		  AND g.due_date BETWEEN %s AND %s
-		""",
-		(doc.employee, cycle.start_date, cycle.end_date),
-		as_dict=True,
+def _number(value, kpi) -> str:
+	return " ".join(
+		filter(None, (f"{flt(value, 2):g}" if abs(value) < 1e5 else f"{value:.2f}", kpi["measurement_unit"]))
 	)
 
-	if not rows:
-		doc.kra_performance_html = (
-			"<p style='color:#888'>No Task Instances found for this Employee in the cycle period "
-			f"({cycle.start_date} to {cycle.end_date}).</p>"
+
+def _target(kpi) -> str:
+	if is_lower_better(kpi):
+		return _("at most {0}").format(_number(kpi["target_value"], kpi))
+	return _number(kpi["target_value"], kpi) if kpi["target_value"] else "–"
+
+
+def _note(text: str) -> str:
+	return f"<p class='text-muted small'>{escape_html(text)}</p>"
+
+
+def _table(title: str, head: list, rows: list) -> str:
+	"""The last column is a percentage, or None when there is nothing to score."""
+
+	def percent(value):
+		if value is None:
+			return "–"
+		color = "green" if value >= 90 else "orange" if value >= 70 else "red"
+		return f"<span class='indicator-pill {color}'>{value:g}%</span>"
+
+	return (
+		f"<h5>{escape_html(title)}</h5><table class='table table-bordered table-condensed'><thead><tr>"
+		+ "".join(f"<th>{escape_html(h)}</th>" for h in head)
+		+ "</tr></thead><tbody>"
+		+ "".join(
+			"<tr>"
+			+ "".join(f"<td>{escape_html(c)}</td>" for c in row[:-1])
+			+ f"<td>{percent(row[-1])}</td></tr>"
+			for row in rows
 		)
-		return
-
-	# Group by KRA → stats; group by (KRA, Task) → KPI rollup
-	kra_stats = defaultdict(lambda: {"total": 0, "completed": 0, "overdue": 0})
-	task_values = defaultdict(list)  # (kra, task_template) -> list of (numeric_value, rollup_method, target_value, task_name, completion_type)
-
-	from frappe.utils import getdate, today
-
-	today_d = getdate(today())
-	for r in rows:
-		s = kra_stats[r.kra or "(unspecified KRA)"]
-		s["total"] += 1
-		if r.status == "Completed":
-			s["completed"] += 1
-		elif r.status in ("Pending", "In Progress") and r.due_date and getdate(r.due_date) < today_d:
-			s["overdue"] += 1
-
-		if r.completion_type == "Numeric Entry" and r.numeric_value is not None:
-			task_values[(r.kra, r.task_template)].append(
-				(r.numeric_value, r.kpi_rollup_method or "Sum", r.target_value, r.task_name)
-			)
-
-	# Render
-	out = []
-	out.append(
-		f"<p style='font-size:12px;color:#777;margin-bottom:8px'>"
-		f"Cycle period: {cycle.start_date} → {cycle.end_date}. "
-		f"Auto-computed from {len(rows)} Task Instance(s).</p>"
+		+ "</tbody></table>"
 	)
-	out.append("<h4 style='margin-top:8px'>KRA Compliance</h4>")
-	out.append(
-		"<table border='1' cellpadding='6' cellspacing='0' "
-		"style='border-collapse:collapse;font-size:13px;width:100%'>"
-		"<thead><tr style='background:#f5f5f5'>"
-		"<th>KRA</th><th>Total</th><th>Completed</th><th>Overdue</th>"
-		"<th>Compliance %</th></tr></thead><tbody>"
-	)
-	for kra, s in sorted(kra_stats.items()):
-		pct = (s["completed"] / s["total"] * 100.0) if s["total"] else 0.0
-		color = "#27ae60" if pct >= 90 else ("#e67e22" if pct >= 70 else "#c0392b")
-		out.append(
-			f"<tr><td>{escape_html(kra)}</td>"
-			f"<td>{s['total']}</td>"
-			f"<td>{s['completed']}</td>"
-			f"<td style='color:#c0392b'>{s['overdue']}</td>"
-			f"<td style='color:{color};font-weight:600'>{pct:.1f}%</td></tr>"
-		)
-	out.append("</tbody></table>")
-
-	# KPI rollup per Task
-	if task_values:
-		out.append("<h4 style='margin-top:16px'>KPI Achievement (per Task)</h4>")
-		out.append(
-			"<table border='1' cellpadding='6' cellspacing='0' "
-			"style='border-collapse:collapse;font-size:13px;width:100%'>"
-			"<thead><tr style='background:#f5f5f5'>"
-			"<th>KRA</th><th>Task</th><th>Rollup</th><th>Aggregate</th>"
-			"<th>Target</th><th>Achievement %</th></tr></thead><tbody>"
-		)
-		for (kra, _task_name_unused), entries in sorted(task_values.items()):
-			values = [e[0] for e in entries]
-			method = entries[0][1]
-			target = entries[0][2]
-			task_name = entries[0][3]
-			agg = _aggregate(values, method)
-			achievement_pct = (
-				(agg / target * 100.0) if (target and target != 0) else 0.0
-			)
-			ach_color = (
-				"#27ae60"
-				if achievement_pct >= 90
-				else ("#e67e22" if achievement_pct >= 70 else "#c0392b")
-			)
-			out.append(
-				f"<tr><td>{escape_html(kra)}</td>"
-				f"<td>{escape_html(task_name or '')}</td>"
-				f"<td>{escape_html(method)}</td>"
-				f"<td>{agg:.2f}</td>"
-				f"<td>{(target if target is not None else '—')}</td>"
-				f"<td style='color:{ach_color};font-weight:600'>"
-				f"{achievement_pct:.1f}%</td></tr>"
-			)
-		out.append("</tbody></table>")
-
-	doc.kra_performance_html = "".join(out)
-
-
-def _aggregate(values, method):
-	# Shared with the weekly KPI Snapshot rollup — one implementation.
-	from indian_hrms_compliance.hr.kpi import aggregate
-
-	return aggregate(values, method)

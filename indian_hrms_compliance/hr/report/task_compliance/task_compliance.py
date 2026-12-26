@@ -5,6 +5,8 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, getdate, today
 
+from indian_hrms_compliance.hr.kpi import DONE_SQL, MISSED_SQL
+
 
 def execute(filters=None):
 	filters = filters or {}
@@ -89,11 +91,8 @@ def _get_data(filters):
 			company,
 			kra,
 			COUNT(*) AS total,
-			SUM(CASE WHEN status = 'Completed' THEN 1 ELSE 0 END) AS completed,
-			SUM(CASE WHEN status IN ('Pending', 'In Progress') AND
-				(due_date IS NULL OR due_date >= %(today_d)s) THEN 1 ELSE 0 END) AS pending,
-			SUM(CASE WHEN status IN ('Pending', 'In Progress') AND
-				due_date IS NOT NULL AND due_date < %(today_d)s THEN 1 ELSE 0 END) AS overdue
+			SUM(CASE WHEN {DONE_SQL} THEN 1 ELSE 0 END) AS completed,
+			SUM(CASE WHEN {MISSED_SQL} THEN 1 ELSE 0 END) AS overdue
 		FROM `tabGoal`
 		WHERE {where_sql}
 		GROUP BY employee, kra
@@ -104,9 +103,10 @@ def _get_data(filters):
 	)
 
 	for r in rows:
-		r["compliance_pct"] = (
-			(r["completed"] / r["total"] * 100.0) if r["total"] else 0.0
-		)
+		# not due yet, or waiting for the approver: counts neither way
+		r["pending"] = r["total"] - r["completed"] - r["overdue"]
+		due = r["completed"] + r["overdue"]
+		r["compliance_pct"] = r["completed"] / due * 100 if due else None
 		r["_warn_pct"] = warn_pct
 		r["_crit_pct"] = crit_pct
 

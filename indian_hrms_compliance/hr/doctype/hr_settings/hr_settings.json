@@ -796,7 +796,7 @@
    "fieldtype": "Int",
    "label": "Auto-archive Completed Task Instances After (days)",
    "non_negative": 1,
-   "description": "Completed Task Instances older than this many days are moved to 'Archived' status by the daily housekeeping scheduler. 0 disables archival."
+   "description": "Completed Task Instances older than this many days are moved to 'Archived' status by the daily housekeeping scheduler. They still count as done in every score. 0 disables archival."
   },
   {
    "fieldname": "column_break_perf_1",
@@ -849,8 +849,8 @@
    "default": "1",
    "fieldname": "appraisal_auto_populate_kra_performance",
    "fieldtype": "Check",
-   "label": "Auto-populate KRA Performance on Appraisal Save",
-   "description": "When enabled, the Appraisal form's KRA Performance HTML is recomputed on validate from the Employee's Task Instance accumulation for the Appraisal Cycle window. Disable for appraisal cycles where you want manual override only."
+   "label": "Show KRA Performance on Appraisal",
+   "description": "Shows the employee's done and missed tasks and KPI results of the Appraisal Cycle on the Appraisal, worked out each time it is opened."
   },
   {
    "fieldname": "org_integrity_section",
@@ -1522,7 +1522,7 @@
  "idx": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-25 23:30:00.000000",
+ "modified": "2026-12-26 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HR Settings",

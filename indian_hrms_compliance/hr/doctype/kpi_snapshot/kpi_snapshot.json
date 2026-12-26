@@ -24,6 +24,7 @@
   "achievement_pct",
   "measurement_unit",
   "rollup_method",
+  "kpi_direction",
   "dedup_key"
  ],
  "fields": [
@@ -43,11 +44,12 @@
   {"fieldname": "achievement_pct", "fieldtype": "Percent", "label": "Achievement %", "in_list_view": 1, "read_only": 1},
   {"fieldname": "measurement_unit", "fieldtype": "Data", "label": "Unit", "read_only": 1},
   {"fieldname": "rollup_method", "fieldtype": "Data", "label": "Rollup", "read_only": 1},
+  {"fieldname": "kpi_direction", "fieldtype": "Data", "label": "Better When", "read_only": 1},
   {"fieldname": "dedup_key", "fieldtype": "Data", "label": "Dedup Key", "read_only": 1, "unique": 1, "search_index": 1, "description": "employee::task::period — one snapshot per period, refreshed in place."}
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-07-31 14:30:00.000000",
+ "modified": "2026-12-26 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "KPI Snapshot",

@@ -8,9 +8,16 @@ frappe.ui.form.on("Appraisal", {
 			frm.trigger("show_feedback_history");
 			frm.trigger("setup_chart");
 		}
+		frm.trigger("show_kra_performance");
 
 		// don't allow removing image (fetched from employee)
 		frm.sidebar.image_wrapper.find(".sidebar-image-actions").addClass("hide");
+	},
+
+	// worked out on the server each time the form opens (overrides/appraisal.py)
+	show_kra_performance(frm) {
+		const field = frm.get_field("kra_performance_html");
+		if (field) field.$wrapper.html(frm.doc.__onload?.kra_performance || "");
 	},
 
 	appraisal_template(frm) {

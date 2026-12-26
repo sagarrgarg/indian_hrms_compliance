@@ -40,6 +40,7 @@ frappe.query_reports["Task Compliance"] = {
 	formatter: function (value, row, column, data, default_formatter) {
 		value = default_formatter(value, row, column, data);
 		if (column.fieldname === "compliance_pct" && data) {
+			if (data.compliance_pct == null) return "–"; // nothing due yet
 			// Thresholds come from HR Settings — surfaced on each row by the
 			// Python side as _warn_pct / _crit_pct. >= warn = green,
 			// >= crit = orange, < crit = red. Defaults match HR Settings defaults.

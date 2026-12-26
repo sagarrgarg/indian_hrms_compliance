@@ -277,6 +277,32 @@ On Task Instance approve/submit:
     compute completion % = approved / (expected_count_per_period * periods_elapsed)
 ```
 
+**As built (2026-12-26, `hr/kpi.py`)**: one module scores tasks and KPIs for the Appraisal, the
+weekly KPI Snapshot (scorecard in the app), the Task Compliance report and the dashboards.
+
+- **Done** is Completed, or Archived at 100% progress. The housekeeping archives finished tasks after
+  90 days; they stay done, and their evidence stays in the control register and the evidence export.
+- **Missed** is past the due date and not done. A task that is not due yet, or was handed in and waits
+  for its approver, counts neither way. Compliance % = done / (done + missed).
+- **A reading** is the number given with a finished task. An open task holds 0 in the database, which
+  is not a reading. The app refuses a numeric task without its number; a real zero is entered as 0.
+- **Target of the window**: a Sum is compared with the target of the same stretch of time (a year of
+  monthly readings with twelve monthly targets). `Target Period` says what the target belongs to; a
+  monthly target of a daily task is shared by the working days of the employee. Average, Latest, Max
+  and Min are compared with the target as it stands. A missed reading leaves the target to be met.
+- **Better When** on the HRMS Task: with "Lower is better" the target is a limit. At or under it is
+  100%, twice the limit is 50%, and a limit of 0 means none allowed. A missed reading does not widen
+  a limit.
+- **The scorecard** measures a month at least, and scores the last period again for two weeks after it
+  ended, for readings that came late.
+
+**Days off**: a daily task is not made for a holiday or weekly off of the employee (Holiday List
+Assignment, Employee, then Company). Each night the scheduler also takes away daily tasks nobody has
+touched whose day turns out to be a day off. Weekly and longer tasks, and those with a Cadence
+Schedule, keep their dates. An employee on approved leave through the whole period of a task has it
+made for the reporting manager instead, as leave cover; without an active manager a daily task is not
+made at all.
+
 ### 7. Appraisal feed
 
 ```
