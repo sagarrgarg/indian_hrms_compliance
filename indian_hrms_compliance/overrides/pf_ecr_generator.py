@@ -67,6 +67,7 @@ from frappe.utils import (
 from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
 	get_mapping_for_company,
 )
+from indian_hrms_compliance.hr.employee_facts import fact, read_once
 from indian_hrms_compliance.overrides.filed_returns import save_step
 from indian_hrms_compliance.overrides.salary_slips import slips_with_rows
 from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
@@ -324,13 +325,10 @@ def eps_eligible(employee, wage_month_start):
 	(eps_member unticked) or they turned 58 before this wage month began."""
 	if not employee:
 		return True
-	fields = ["date_of_birth"]
-	if frappe.get_meta("Employee").has_field("eps_member"):
-		fields.append("eps_member")
-	emp = frappe.db.get_value("Employee", employee, fields, as_dict=True) or {}
-	if "eps_member" in emp and not cint(emp.eps_member):
+	member = fact(employee, "eps_member")
+	if member is not None and not cint(member):
 		return False
-	dob = emp.get("date_of_birth")
+	dob = fact(employee, "date_of_birth")
 	if dob and wage_month_start and add_years(getdate(dob), EPS_AGE_LIMIT) < getdate(wage_month_start):
 		return False
 	return True
@@ -431,7 +429,7 @@ def _employee_uan(employee):
 	"""Look up UAN from Employee.uan_number. Returns '' if unset."""
 	if not employee:
 		return ""
-	return frappe.db.get_value("Employee", employee, "uan_number") or ""
+	return fact(employee, "uan_number") or ""
 
 
 # ---------------------------------------------------------------------------
@@ -554,9 +552,13 @@ def build_pf_ecr_rows(company, wage_month, settings=None, mapping=None, skip_no_
 	if settings is None:
 		settings = pf_settings()
 
-	exclude_no_uan = cint(settings.get("pf_ecr_exclude_employees_with_no_uan", 1))
-
 	slips = _get_eligible_salary_slips(company, wage_month)
+	with read_once({slip.employee for slip in slips}):
+		return _pf_ecr_rows(company, wage_month, slips, settings, mapping, skip_no_uan)
+
+
+def _pf_ecr_rows(company, wage_month, slips, settings, mapping, skip_no_uan):
+	exclude_no_uan = cint(settings.get("pf_ecr_exclude_employees_with_no_uan", 1))
 	exceptions = []
 	rows = []
 	skipped_no_uan = 0

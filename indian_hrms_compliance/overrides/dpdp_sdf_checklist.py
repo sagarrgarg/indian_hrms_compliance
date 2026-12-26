@@ -17,6 +17,7 @@ This module:
 import frappe
 from frappe.utils import date_diff, getdate, today
 from indian_hrms_compliance.hr.people import name_of
+from indian_hrms_compliance.mixins.pwa_notifications import tell_quietly
 from indian_hrms_compliance.utils.settings import hr_setting
 
 
@@ -176,7 +177,7 @@ def send_sdf_readiness_reminder():
 			f"SDF readiness reminder — risk score {report['risk_score']}/100.\n\n"
 			+ "\n".join(f"• {m}" for m in messages)
 		)
-		_safe_pwa_notification(
+		tell_quietly(
 			to_user=dpo,
 			message=full_message,
 			ref_type="DPDP Compliance Profile",
@@ -186,29 +187,4 @@ def send_sdf_readiness_reminder():
 		frappe.log_error(
 			title="DPDP SDF readiness reminder failed",
 			message=frappe.get_traceback(),
-		)
-
-
-def _safe_pwa_notification(to_user, message, ref_type, ref_name):
-	"""Mirror of overrides/grievance_workflow._safe_pwa_notification."""
-	msg_count_before = len(getattr(frappe.local, "message_log", []) or [])
-	try:
-		frappe.get_doc(
-			{
-				"doctype": "PWA Notification",
-				"to_user": to_user,
-				"from_user": frappe.session.user or "Administrator",
-				"message": message,
-				"reference_document_type": ref_type,
-				"reference_document_name": ref_name,
-			}
-		).insert(ignore_permissions=True)
-	except Exception:
-		try:
-			if hasattr(frappe.local, "message_log") and frappe.local.message_log:
-				frappe.local.message_log = frappe.local.message_log[:msg_count_before]
-		except Exception:
-			pass
-		frappe.log_error(
-			title="DPDP SDF PWA notification failed", message=frappe.get_traceback()
 		)

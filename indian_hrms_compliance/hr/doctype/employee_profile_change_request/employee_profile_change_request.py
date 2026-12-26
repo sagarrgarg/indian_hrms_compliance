@@ -1480,11 +1480,11 @@ def _tell(users, message, doc, desk=False):
 	no employee record, and without one the app does not open."""
 	from frappe.desk.doctype.notification_log.notification_log import enqueue_create_notification
 
-	from indian_hrms_compliance.hr.doctype.hrms_task.hrms_task import _safe_pwa_notification
+	from indian_hrms_compliance.mixins.pwa_notifications import tell_quietly
 
 	users = list(dict.fromkeys(u for u in users if u and u != frappe.session.user))
 	for user in users:
-		_safe_pwa_notification(to_user=user, message=message, ref_type=DOCTYPE, ref_name=doc.name)
+		tell_quietly(to_user=user, message=message, ref_type=DOCTYPE, ref_name=doc.name)
 	if desk and users:
 		enqueue_create_notification(
 			frappe.get_all("User", filters={"name": ("in", users)}, pluck="email"),

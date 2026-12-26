@@ -600,14 +600,14 @@ def _upsert_finding(f: dict) -> str:
 
 def _escalate(doc, f: dict) -> None:
 	"""Notify the responsible party once, and record who + when on the finding."""
-	from indian_hrms_compliance.hr.doctype.hrms_task.hrms_task import _safe_pwa_notification
+	from indian_hrms_compliance.mixins.pwa_notifications import tell_quietly
 
 	targets = _targets(f, doc.severity)
 	if not targets:
 		return
 	message = _("Governance issue ({0}): {1}").format(doc.severity, doc.detail)
 	for user in targets:
-		_safe_pwa_notification(
+		tell_quietly(
 			to_user=user,
 			message=message,
 			ref_type=DOCTYPE,

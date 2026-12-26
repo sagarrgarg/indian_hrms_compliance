@@ -1954,10 +1954,8 @@ def reassign_task_instance(goal_name: str, to_employee: str | None = None) -> di
 	always re-resolved for the new doer so segregation-of-duties (approver != doer) holds.
 	"""
 	from indian_hrms_compliance.hr import task_moves
-	from indian_hrms_compliance.hr.doctype.hrms_task.hrms_task import (
-		_safe_pwa_notification,
-		resolve_instance_approver,
-	)
+	from indian_hrms_compliance.hr.doctype.hrms_task.hrms_task import resolve_instance_approver
+	from indian_hrms_compliance.mixins.pwa_notifications import tell_quietly
 
 	me = get_current_employee()
 	if not me:
@@ -2023,7 +2021,7 @@ def reassign_task_instance(goal_name: str, to_employee: str | None = None) -> di
 	# Notify the new assignee (never on a self-assign — they just did it).
 	if tgt.user_id and target != me:
 		verb = _("gave you a job")
-		_safe_pwa_notification(
+		tell_quietly(
 			to_user=tgt.user_id,
 			message=_("{0} {1}: {2}").format(actor_name, verb, goal.goal_name),
 			ref_type="Goal",
@@ -2033,7 +2031,7 @@ def reassign_task_instance(goal_name: str, to_employee: str | None = None) -> di
 	# Notify whoever it left, if that isn't the person acting.
 	prev_user = frappe.db.get_value("Employee", current, "user_id") if current else None
 	if prev_user and current != me:
-		_safe_pwa_notification(
+		tell_quietly(
 			to_user=prev_user,
 			message=_("{0} gave this job to somebody else: {1}").format(actor_name, goal.goal_name),
 			ref_type="Goal",
@@ -2199,9 +2197,9 @@ def create_team_task(employee, title, due_date=None, description=None):
 
 	# Don't ping the assignee if it's a self-assign — they just created it.
 	if target.user_id and not is_self:
-		from indian_hrms_compliance.hr.doctype.hrms_task.hrms_task import _safe_pwa_notification
+		from indian_hrms_compliance.mixins.pwa_notifications import tell_quietly
 
-		_safe_pwa_notification(
+		tell_quietly(
 			to_user=target.user_id,
 			message=_("New task assigned: {0} (due {1}).").format(goal.goal_name, due),
 			ref_type="Goal",
@@ -4344,10 +4342,10 @@ def _today_buckets(
 		SELECT employee, log_type, time
 		FROM `tabEmployee Checkin`
 		WHERE employee IN %(emps)s
-		  AND DATE(time) = %(today)s
+		  AND time >= %(today)s AND time < %(tomorrow)s
 		ORDER BY employee, time ASC
 		""",
-		{"emps": tuple(emp_names) + ("__none__",), "today": today_d},
+		{"emps": tuple(emp_names) + ("__none__",), "today": today_d, "tomorrow": add_days(today_d, 1)},
 		as_dict=True,
 	)
 	punches_by_emp: dict[str, list] = {}

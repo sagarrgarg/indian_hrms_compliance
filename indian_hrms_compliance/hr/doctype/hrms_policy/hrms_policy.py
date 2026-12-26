@@ -24,6 +24,7 @@ from indian_hrms_compliance.hr import compliance_owner, work
 from indian_hrms_compliance.hr.doctype.employee_policy_acknowledgement.employee_policy_acknowledgement import (
 	close_pending,
 )
+from indian_hrms_compliance.mixins.pwa_notifications import tell_quietly
 from indian_hrms_compliance.utils.jobs import on_its_own
 
 HR_ROLES = {"HR Manager", "HR User", "System Manager"}
@@ -427,7 +428,7 @@ def _enrol(emp, policy):
 			ignore_permissions=True
 		)
 	if emp.user_id:
-		_safe_pwa_notification(
+		tell_quietly(
 			to_user=emp.user_id,
 			message=(
 				_("Read the SOP '{0}' (v{1}) of your work and sign it by {2}.")
@@ -441,32 +442,6 @@ def _enrol(emp, policy):
 			emp.user_id, policy.policy_name, policy.version, ack.due_date, kind=policy.kind
 		)
 	return 1
-
-
-def _safe_pwa_notification(to_user, message, ref_type, ref_name):
-	"""Insert a PWA Notification, suppressing/rolling back any messages
-	a sibling chain may emit (e.g., Push Notification decryption errors,
-	mail dispatch warnings). The Acknowledgement record itself is the
-	source of truth; the notification is best-effort."""
-	msg_count_before = len(getattr(frappe.local, "message_log", []) or [])
-	try:
-		frappe.get_doc(
-			{
-				"doctype": "PWA Notification",
-				"to_user": to_user,
-				"from_user": frappe.session.user or "Administrator",
-				"message": message,
-				"reference_document_type": ref_type,
-				"reference_document_name": ref_name,
-			}
-		).insert(ignore_permissions=True)
-	except Exception:
-		try:
-			if hasattr(frappe.local, "message_log") and frappe.local.message_log:
-				frappe.local.message_log = frappe.local.message_log[:msg_count_before]
-		except Exception:
-			pass
-		frappe.log_error(title="PWA Notification dispatch failed", message=frappe.get_traceback())
 
 
 def _email_employee_about_policy(emp_user, policy_name, version, due_date, overdue=False, kind=POLICY):
@@ -557,7 +532,7 @@ def send_overdue_policy_ack_reminders():
 	for ack in overdue:
 		emp_user = frappe.db.get_value("Employee", ack.employee, "user_id")
 		if emp_user:
-			_safe_pwa_notification(
+			tell_quietly(
 				to_user=emp_user,
 				message=_("Overdue: please acknowledge '{0}' (v{1}) — was due on {2}.").format(
 					ack.policy_name_fetched or ack.policy,

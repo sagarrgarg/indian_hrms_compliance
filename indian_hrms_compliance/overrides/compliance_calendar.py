@@ -48,6 +48,7 @@ from frappe.utils import (
 	now,
 	today,
 )
+from indian_hrms_compliance.mixins.pwa_notifications import tell_quietly
 from indian_hrms_compliance.utils.jobs import on_its_own
 from indian_hrms_compliance.utils.settings import hr_alerts_role
 from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
@@ -1766,7 +1767,7 @@ def _notify_compliance_filing(row, reminder_type, email_unassigned=False):
 	text = _reminder_text(row, reminder_type)
 	channels_attempted = []
 	for user in users:
-		ok = _safe_pwa_notification(to_user=user, message=text, ref_type="Compliance Filing", ref_name=row.name)
+		ok = tell_quietly(to_user=user, message=text, ref_type="Compliance Filing", ref_name=row.name)
 		channels_attempted.append(("PWA Notification", user, ok))
 
 		if reminder_type in ("Due Today", "Overdue") and (named or email_unassigned):
@@ -1838,7 +1839,7 @@ def _escalate_compliance_filing(row):
 	the filing the HR role already had every reminder, so only the flag is set."""
 	hr_users = _hr_role_users(row.company) if row.responsible_person else []
 	for u in hr_users:
-		_safe_pwa_notification(
+		tell_quietly(
 			to_user=u,
 			message=_renewal_text(row, "Escalation")
 			if row.get("linked_filing_doctype") == COMPANY_DOCUMENT
@@ -1919,27 +1920,6 @@ def _mail_hr_compliance_digest(hr_users, per_company, today_d):
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def _safe_pwa_notification(to_user, message, ref_type, ref_name):
-	if not frappe.db.exists("DocType", "PWA Notification"):
-		return False
-	try:
-		frappe.get_doc(
-			{
-				"doctype": "PWA Notification",
-				"to_user": to_user,
-				"from_user": frappe.session.user or "Administrator",
-				"message": message,
-				"reference_document_type": ref_type,
-				"reference_document_name": ref_name,
-				"category": "Compliance",
-			}
-		).insert(ignore_permissions=True)
-		return True
-	except Exception:
-		frappe.log_error(title="Compliance PWA notification failed", message=frappe.get_traceback())
-		return False
 
 
 def _log_reminder(compliance_filing, reminder_type, channel, recipient, message):

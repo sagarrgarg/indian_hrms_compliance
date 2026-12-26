@@ -1689,14 +1689,14 @@ def _ask_for_the_account(app, employee: str) -> list:
 	from indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request import (
 		raise_changes,
 	)
-	from indian_hrms_compliance.hr.doctype.hrms_task.hrms_task import _safe_pwa_notification
+	from indian_hrms_compliance.mixins.pwa_notifications import tell_quietly
 
 	if not app.bank_ac_no:
 		return []
 	if app.bank_details_by == "Candidate":
 		login = frappe.db.get_value("Employee", employee, "user_id")
 		if login:
-			_safe_pwa_notification(
+			tell_quietly(
 				to_user=login,
 				message=_(
 					"Your salary goes to the bank account ending {0}, from your joining form. If it is not "

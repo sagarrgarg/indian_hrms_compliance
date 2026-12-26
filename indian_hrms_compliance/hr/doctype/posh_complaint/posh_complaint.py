@@ -22,6 +22,7 @@ from frappe.model.document import Document
 from frappe.utils import add_days, getdate, today
 
 from indian_hrms_compliance.hr.utils import hr_of_company
+from indian_hrms_compliance.mixins.pwa_notifications import tell_quietly
 from indian_hrms_compliance.overrides.posh_access import is_party, sits_on
 
 POSH_STATUTORY_SLA_DAYS = 90  # Sec 11 of POSH Act 2013
@@ -138,7 +139,7 @@ class POSHComplaint(Document):
 		if not members:
 			self._ask_for_a_member(ic_doc)
 		for user in members:
-			_safe_pwa_notification(
+			_tell(
 				to_user=user,
 				message=_("A new POSH complaint has been filed. Please review confidentially."),
 				ref_type="POSH Complaint",
@@ -170,7 +171,7 @@ class POSHComplaint(Document):
 		complaint, so the notice says nothing about it."""
 		for user in hr_of_company(self.company):
 			if not is_party(self, user):
-				_safe_pwa_notification(
+				_tell(
 					to_user=user,
 					message=_(
 						"A POSH complaint was filed, and no member of the Internal Committee of {0} can take "
@@ -210,7 +211,7 @@ def send_posh_overdue_reminders():
 		except Exception:
 			continue
 		for user in complaint.get_committee_users(ic):
-			_safe_pwa_notification(
+			_tell(
 				to_user=user,
 				message=_(
 					"OVERDUE: POSH complaint {0} is past the statutory 90-day SLA "
@@ -232,25 +233,8 @@ def _written_by_nobody(doc):
 	doc.db_set({"owner": "Administrator", "modified_by": "Administrator"}, update_modified=False)
 
 
-def _safe_pwa_notification(to_user, message, ref_type, ref_name):
-	msg_count_before = len(getattr(frappe.local, "message_log", []) or [])
-	try:
-		notice = frappe.get_doc(
-			{
-				"doctype": "PWA Notification",
-				"to_user": to_user,
-				# never the person who files: the notice would name an anonymous complainant
-				"from_user": "Administrator",
-				"message": message,
-				"reference_document_type": ref_type,
-				"reference_document_name": ref_name,
-			}
-		).insert(ignore_permissions=True)
+def _tell(to_user, message, ref_type, ref_name):
+	# never from the person who files: the notice would name an anonymous complainant
+	notice = tell_quietly(to_user, message, ref_type, ref_name, from_user="Administrator")
+	if notice:
 		_written_by_nobody(notice)
-	except Exception:
-		try:
-			if hasattr(frappe.local, "message_log") and frappe.local.message_log:
-				frappe.local.message_log = frappe.local.message_log[:msg_count_before]
-		except Exception:
-			pass
-		frappe.log_error(title="POSH notification failed", message=frappe.get_traceback())

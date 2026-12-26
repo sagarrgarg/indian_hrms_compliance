@@ -41,6 +41,26 @@ def send_to_users(users, message, doctype, name, sender=None, refetch=None):
 			indian_hrms_compliance.refetch_resource(refetch, user)
 
 
+def tell_quietly(to_user, message, ref_type, ref_name, from_user=None):
+	"""An app notification that must never stop what it is about, nor leave its own errors on the
+	screen (a push that fails, a mail account not set up). Returns the notice, or None."""
+	shown = len(frappe.local.message_log or [])
+	try:
+		return frappe.get_doc(
+			{
+				"doctype": "PWA Notification",
+				"to_user": to_user,
+				"from_user": from_user or frappe.session.user or "Administrator",
+				"message": message,
+				"reference_document_type": ref_type,
+				"reference_document_name": ref_name,
+			}
+		).insert(ignore_permissions=True)
+	except Exception:
+		frappe.local.message_log = (frappe.local.message_log or [])[:shown]
+		frappe.log_error(title=f"App notification failed: {ref_type}", message=frappe.get_traceback())
+
+
 class PWANotificationsMixin:
 	"""Mixin class for managing PWA updates"""
 

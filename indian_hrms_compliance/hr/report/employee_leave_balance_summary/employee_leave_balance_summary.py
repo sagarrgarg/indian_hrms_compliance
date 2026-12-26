@@ -4,9 +4,11 @@
 
 import frappe
 from frappe import _
+from frappe.utils import cint, flt
 
-from indian_hrms_compliance.hr.doctype.leave_application.leave_application import get_leave_details
+from indian_hrms_compliance.hr.doctype.leave_application.leave_application import leave_balance_on
 from indian_hrms_compliance.hr.employee_access import own_team_only, within_companies
+from indian_hrms_compliance.hr.leave_book import LeaveBook
 
 
 @within_companies
@@ -57,17 +59,27 @@ def get_data(filters, leave_types):
 		order_by="modified desc",
 	)
 
+	precision = cint(frappe.db.get_single_value("System Settings", "float_precision")) or 2
+	book = LeaveBook(employee.name for employee in active_employees)
+
 	data = []
 	for employee in active_employees:
 		row = [employee.name, employee.employee_name, employee.department]
-		available_leave = get_leave_details(employee.name, filters.date)
+		allocations = book.allocations(employee.name, filters.date)
 		for leave_type in leave_types:
 			remaining = 0
-			if leave_type in available_leave["leave_allocation"]:
-				# opening balance
-				remaining = available_leave["leave_allocation"][leave_type]["remaining_leaves"]
+			if leave_type in allocations:
+				# as get_leave_details has it: until the allocation ends
+				remaining = leave_balance_on(
+					employee.name,
+					leave_type,
+					filters.date,
+					to_date=allocations[leave_type].to_date,
+					consider_all_leaves_in_the_allocation_period=True,
+					book=book,
+				)
 
-			row += [remaining]
+			row += [flt(remaining, precision)]
 
 		data.append(row)
 

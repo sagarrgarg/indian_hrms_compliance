@@ -55,6 +55,7 @@ from frappe.utils import (
 from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
 	get_mapping_for_company,
 )
+from indian_hrms_compliance.hr.employee_facts import fact, read_once
 from indian_hrms_compliance.overrides.filed_returns import save_step
 from indian_hrms_compliance.overrides.salary_slips import slips_with_rows
 from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
@@ -195,7 +196,7 @@ def employer_share_relieved_until(employee):
 	in. None for anyone else."""
 	if not _with_disability(employee):
 		return None
-	joined = frappe.db.get_value("Employee", employee, "date_of_joining")
+	joined = fact(employee, "date_of_joining")
 	if not joined:
 		return None
 	_label, period_start, _period_end = _esi_contribution_period(joined)
@@ -292,10 +293,7 @@ def esi_wages(employee_share, figures, employee_rate):
 
 
 def _with_disability(employee):
-	return bool(
-		frappe.get_meta("Employee").get_field("differently_abled")
-		and frappe.db.get_value("Employee", employee, "differently_abled")
-	)
+	return bool(fact(employee, "differently_abled"))
 
 
 def _wage_ceiling(employee, settings):
@@ -596,6 +594,12 @@ def build_esi_rows(company, wage_month, settings=None, mapping=None):
 		mapping = get_mapping_for_company(company)
 	if settings is None:
 		settings = esi_settings()
+	slips = _get_eligible_salary_slips(company, wage_month)
+	with read_once({slip.employee for slip in slips}):
+		return _esi_rows(company, wage_month, slips, settings, mapping)
+
+
+def _esi_rows(company, wage_month, slips, settings, mapping):
 	employee_rate = flt(settings["esi_employee_rate_pct"]) / 100.0
 	employer_rate = flt(settings["esi_employer_rate_pct"]) / 100.0
 	month_start = get_first_day(getdate(wage_month))
@@ -604,7 +608,7 @@ def build_esi_rows(company, wage_month, settings=None, mapping=None):
 	earlier = covered_earlier_in_period(company, month_start, mapping)
 
 	by_employee = {}
-	for slip in slips_with_rows(row.name for row in _get_eligible_salary_slips(company, month_start)):
+	for slip in slips_with_rows(row.name for row in slips):
 		figures = _slip_esi(slip, mapping)
 		agg = by_employee.setdefault(
 			slip.employee,
@@ -627,10 +631,7 @@ def build_esi_rows(company, wage_month, settings=None, mapping=None):
 					f"{employee} ({agg['employee_name']}): monthly wages {agg['basic_da_rate']:,.0f}"
 				)
 			continue
-		emp = (
-			frappe.db.get_value("Employee", employee, ["esic_ip_number", "relieving_date"], as_dict=True)
-			or {}
-		)
+		ip_number, relieved = fact(employee, "esic_ip_number"), fact(employee, "relieving_date")
 		label = f"{employee} ({agg['employee_name']})"
 		if agg["employee"]:
 			wages, matched = esi_wages(agg["employee"], agg, employee_rate)
@@ -665,15 +666,15 @@ def build_esi_rows(company, wage_month, settings=None, mapping=None):
 			no_employer_share.append(f"{label}: until {add_days(until, -1).strftime('%d %b %Y')}")
 		if agg["employer"] and abs(agg["employer"] - employer_share) > 1:
 			employer_differs.append(f"{label}: booked {agg['employer']:,.0f}, payable {employer_share:,.0f}")
-		if not emp.get("esic_ip_number"):
+		if not ip_number:
 			no_ip.append(label)
-		relieved = getdate(emp.get("relieving_date")) if emp.get("relieving_date") else None
+		relieved = getdate(relieved) if relieved else None
 		gone = bool(relieved and relieved <= month_end and not wages)
 		rows.append(
 			{
 				"employee": employee,
 				"employee_name": agg["employee_name"],
-				"ip_number": emp.get("esic_ip_number") or "",
+				"ip_number": ip_number or "",
 				"salary_slip": agg["salary_slip"],
 				"no_of_days": days_paid(agg["days"]),
 				"total_wages": wages,

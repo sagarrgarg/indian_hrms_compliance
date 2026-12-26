@@ -150,10 +150,10 @@ class TestPayIsPrivate(HiringFixtures):
 				self.assertTrue(hasattr(module.execute, "__wrapped__"))
 
 	def test_a_posh_notice_does_not_say_who_filed(self):
-		from indian_hrms_compliance.hr.doctype.posh_complaint.posh_complaint import _safe_pwa_notification
+		from indian_hrms_compliance.hr.doctype.posh_complaint.posh_complaint import _tell
 
 		self.as_staff()
-		_safe_pwa_notification(MANAGER, "ZZ posh notice", "POSH Complaint", None)
+		_tell(MANAGER, "ZZ posh notice", "POSH Complaint", None)
 		frappe.set_user("Administrator")
 		row = frappe.get_all("PWA Notification", {"message": "ZZ posh notice"}, ["from_user", "owner"])[0]
 		self.assertEqual((row.from_user, row.owner), ("Administrator", "Administrator"))

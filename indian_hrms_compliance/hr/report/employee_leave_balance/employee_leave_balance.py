@@ -15,6 +15,7 @@ from indian_hrms_compliance.hr.doctype.leave_application.leave_application impor
 	leave_balance_on,
 )
 from indian_hrms_compliance.hr.employee_access import own_team_only, within_companies
+from indian_hrms_compliance.hr.leave_book import LeaveBook
 
 Filters = frappe._dict
 
@@ -97,6 +98,7 @@ def get_data(filters: Filters) -> list:
 
 	ledger = get_allocated_and_expired_leaves(filters.from_date, filters.to_date, active_employees)
 	on_boundary = get_allocations_ending_before(filters.from_date, active_employees)
+	book = LeaveBook(employee.name for employee in active_employees)
 
 	precision = cint(frappe.db.get_single_value("System Settings", "float_precision"))
 	consolidate_leave_types = len(active_employees) > 1 and filters.consolidate_leave_types
@@ -111,7 +113,7 @@ def get_data(filters: Filters) -> list:
 				continue
 
 			balance = get_balance_details(
-				employee.name, leave_type, filters, precision, ledger, on_boundary
+				employee.name, leave_type, filters, precision, ledger, on_boundary, book
 			)
 			if not any(balance.values()):
 				continue
@@ -128,9 +130,17 @@ def get_data(filters: Filters) -> list:
 
 
 def get_balance_details(
-	employee: str, leave_type: str, filters: Filters, precision: int, ledger: dict, on_boundary: set
+	employee: str,
+	leave_type: str,
+	filters: Filters,
+	precision: int,
+	ledger: dict,
+	on_boundary: set,
+	book: LeaveBook,
 ) -> dict:
-	leaves_taken = get_leaves_for_period(employee, leave_type, filters.from_date, filters.to_date) * -1
+	leaves_taken = (
+		get_leaves_for_period(employee, leave_type, filters.from_date, filters.to_date, book=book) * -1
+	)
 
 	new_allocation, expired_leaves, carry_forwarded_leaves = ledger.get((employee, leave_type), (0.0, 0.0, 0.0))
 	if (employee, leave_type) in on_boundary:
@@ -139,7 +149,7 @@ def get_balance_details(
 		allocated_leaves = new_allocation
 	else:
 		# the employees come from get_list: whoever runs the report may see them
-		opening = leave_balance_on(employee, leave_type, add_days(filters.from_date, -1))
+		opening = leave_balance_on(employee, leave_type, add_days(filters.from_date, -1), book=book)
 		allocated_leaves = new_allocation + carry_forwarded_leaves
 
 	leaves_expired = flt(expired_leaves, precision)

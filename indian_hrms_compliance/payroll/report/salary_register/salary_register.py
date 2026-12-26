@@ -12,6 +12,7 @@ from frappe.utils import flt, formatdate, get_first_day, getdate
 import erpnext
 
 from indian_hrms_compliance.hr.employee_access import within_companies
+from indian_hrms_compliance.hr.employee_facts import read_once
 
 salary_slip = frappe.qb.DocType("Salary Slip")
 salary_detail = frappe.qb.DocType("Salary Detail")
@@ -666,7 +667,11 @@ def _wages_register_context(filters):
 	slips = get_salary_slips(filters, company_currency)
 	if not slips:
 		frappe.throw(_("No salary slips found for the selected filters."))
+	with read_once({s.employee for s in slips}):
+		return _wages_register_of(slips, filters, company, company_currency)
 
+
+def _wages_register_of(slips, filters, company, company_currency):
 	# full component rows (incl. statistical) per slip, in idx order
 	slip_names = [s.name for s in slips]
 	detail_rows = frappe.get_all(
@@ -957,6 +962,11 @@ def _payroll_summary_context(filters):
 	slips_meta = get_salary_slips(filters, company_currency)
 	if not slips_meta:
 		frappe.throw(_("No salary slips found for the selected filters."))
+	with read_once({s.employee for s in slips_meta}):
+		return _payroll_summary_of(slips_meta, filters, company)
+
+
+def _payroll_summary_of(slips_meta, filters, company):
 	slip_docs = _with_components(slips_meta)
 
 	from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (

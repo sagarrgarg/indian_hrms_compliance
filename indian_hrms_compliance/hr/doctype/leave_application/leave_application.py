@@ -1182,9 +1182,11 @@ class LeaveApplication(Document, PWANotificationsMixin):
 
 
 def get_allocation_expiry_for_cf_leaves(
-	employee: str, leave_type: str, to_date: datetime.date, from_date: datetime.date
+	employee: str, leave_type: str, to_date: datetime.date, from_date: datetime.date, book=None
 ) -> str:
 	"""Returns expiry of carry forward allocation in leave ledger entry"""
+	if book:
+		return book.carried_forward_until(employee, leave_type, to_date, from_date)
 	Ledger = frappe.qb.DocType("Leave Ledger Entry")
 	expiry = (
 		frappe.qb.from_(Ledger)
@@ -1321,26 +1323,32 @@ def leave_balance_on(
 	to_date=None,
 	consider_all_leaves_in_the_allocation_period=False,
 	for_consumption=False,
+	book=None,
 ):
 	"""get_leave_balance_on for a caller that has checked already whose leave it may read, once
-	for the employee and not again for every leave type."""
+	for the employee and not again for every leave type. `book`: a LeaveBook with the ledger of
+	everybody a report shows."""
 	if not to_date:
 		to_date = nowdate()
 
-	allocation_records = get_leave_allocation_records(employee, date, leave_type)
+	allocation_records = (
+		book.allocations(employee, date) if book else get_leave_allocation_records(employee, date, leave_type)
+	)
 	allocation = allocation_records.get(leave_type, frappe._dict())
 	end_date = (
 		allocation.to_date if (allocation and cint(consider_all_leaves_in_the_allocation_period)) else date
 	)
-	cf_expiry = get_allocation_expiry_for_cf_leaves(employee, leave_type, to_date, allocation.from_date)
+	cf_expiry = get_allocation_expiry_for_cf_leaves(
+		employee, leave_type, to_date, allocation.from_date, book
+	)
 
-	leaves_taken = get_leaves_for_period(employee, leave_type, allocation.from_date, end_date)
+	leaves_taken = get_leaves_for_period(employee, leave_type, allocation.from_date, end_date, book=book)
 	manually_expired_leaves = get_manually_expired_leaves(
-		employee, leave_type, allocation.from_date, end_date
+		employee, leave_type, allocation.from_date, end_date, book
 	)
 
 	remaining_leaves = get_remaining_leaves(
-		allocation, leaves_taken, date, cf_expiry, manually_expired_leaves
+		allocation, leaves_taken, date, cf_expiry, manually_expired_leaves, book
 	)
 
 	if for_consumption:
@@ -1351,6 +1359,11 @@ def leave_balance_on(
 
 def get_leave_allocation_records(employee, date, leave_type=None):
 	"""Returns the total allocated leaves and carry forwarded leaves based on ledger entries"""
+	return allocation_records_of([employee], date, leave_type).get(employee) or frappe._dict()
+
+
+def allocation_records_of(employees, date, leave_type=None) -> dict:
+	"""{employee: {leave type: the allocation in force on the day}}"""
 	Ledger = frappe.qb.DocType("Leave Ledger Entry")
 	LeaveAllocation = frappe.qb.DocType("Leave Allocation")
 	LeaveAdjustment = frappe.qb.DocType("Leave Adjustment")
@@ -1382,7 +1395,7 @@ def get_leave_allocation_records(employee, date, leave_type=None):
 				(Ledger.transaction_type == "Leave Allocation")
 				| (Ledger.transaction_type == "Leave Adjustment")
 			)
-			& (Ledger.employee == employee)
+			& Ledger.employee.isin(employees)
 			& (Ledger.is_expired == 0)
 			& (Ledger.is_lwp == 0)
 			& (
@@ -1409,9 +1422,9 @@ def get_leave_allocation_records(employee, date, leave_type=None):
 	query = query.groupby(Ledger.employee, Ledger.leave_type)
 
 	allocation_details = query.run(as_dict=True)
-	allocated_leaves = frappe._dict()
+	allocated_leaves = {}
 	for d in allocation_details:
-		allocated_leaves.setdefault(
+		allocated_leaves.setdefault(d.employee, frappe._dict()).setdefault(
 			d.leave_type,
 			frappe._dict(
 				{
@@ -1445,7 +1458,12 @@ def get_leaves_pending_approval_for_period(
 
 
 def get_remaining_leaves(
-	allocation: dict, leaves_taken: float, date: str, cf_expiry: str, manually_expired_leaves: float
+	allocation: dict,
+	leaves_taken: float,
+	date: str,
+	cf_expiry: str,
+	manually_expired_leaves: float,
+	book=None,
 ) -> dict[str, float]:
 	"""Returns a dict of leave_balance and leave_balance_for_consumption
 	leave_balance returns the available leave balance
@@ -1462,7 +1480,7 @@ def get_remaining_leaves(
 
 	if cf_expiry and allocation.unused_leaves:
 		# allocation contains both carry forwarded and new leaves
-		new_leaves_taken, cf_leaves_taken = get_new_and_cf_leaves_taken(allocation, cf_expiry)
+		new_leaves_taken, cf_leaves_taken = get_new_and_cf_leaves_taken(allocation, cf_expiry, book)
 
 		if getdate(date) > getdate(cf_expiry):
 			# carry forwarded leaves have expired
@@ -1494,8 +1512,10 @@ def get_remaining_leaves(
 
 
 def get_manually_expired_leaves(
-	employee: str, leave_type: str, from_date: datetime.date, end_date: datetime.date
+	employee: str, leave_type: str, from_date: datetime.date, end_date: datetime.date, book=None
 ):
+	if book:
+		return book.expired_by_hand(employee, leave_type, from_date, end_date)
 	ledger = frappe.qb.DocType("Leave Ledger Entry")
 
 	leaves = (
@@ -1514,13 +1534,13 @@ def get_manually_expired_leaves(
 	return leaves[0][0] if leaves else 0.0
 
 
-def get_new_and_cf_leaves_taken(allocation: dict, cf_expiry: str) -> tuple[float, float]:
+def get_new_and_cf_leaves_taken(allocation: dict, cf_expiry: str, book=None) -> tuple[float, float]:
 	"""returns new leaves taken and carry forwarded leaves taken within an allocation period based on cf leave expiry"""
 	cf_leaves_taken = get_leaves_for_period(
-		allocation.employee, allocation.leave_type, allocation.from_date, cf_expiry
+		allocation.employee, allocation.leave_type, allocation.from_date, cf_expiry, book=book
 	)
 	new_leaves_taken = get_leaves_for_period(
-		allocation.employee, allocation.leave_type, add_days(cf_expiry, 1), allocation.to_date
+		allocation.employee, allocation.leave_type, add_days(cf_expiry, 1), allocation.to_date, book=book
 	)
 
 	# using abs because leaves taken is a -ve number in the ledger
@@ -1538,8 +1558,13 @@ def get_leaves_for_period(
 	from_date: datetime.date,
 	to_date: datetime.date,
 	skip_expired_leaves: bool = True,
+	book=None,
 ) -> float:
-	leave_entries = get_leave_entries(employee, leave_type, from_date, to_date)
+	leave_entries = (
+		book.entries(employee, leave_type, from_date, to_date)
+		if book
+		else get_leave_entries(employee, leave_type, from_date, to_date)
+	)
 	leave_days = 0
 
 	for leave_entry in leave_entries:

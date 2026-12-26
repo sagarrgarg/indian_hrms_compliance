@@ -241,9 +241,19 @@ def target_for(task, employee: str | None, day=None) -> float:
 def kras_around(employee: str) -> set:
 	"""The KRAs the employee does, is the backup for, or answers for as the accountable person."""
 	company = frappe.db.get_value("Employee", employee, "company")
+	stood_in_for = frappe.db.sql_list(
+		"""
+		SELECT DISTINCT s.employee FROM `tabKRA Assignment Item` i
+		JOIN `tabKRA Assignment` s ON s.name = i.parent AND i.parenttype = 'KRA Assignment'
+		WHERE i.backup = %s AND s.docstatus = 1
+		""",
+		employee,
+	)
 	kras = {
 		row.kra
-		for holder, rows in _rows_of(in_force(companies=[company])).items()
+		for holder, rows in _rows_of(
+			in_force(employees=[employee, *stood_in_for], companies=[company])
+		).items()
 		for row in rows
 		if employee in (holder, row.backup)
 	}

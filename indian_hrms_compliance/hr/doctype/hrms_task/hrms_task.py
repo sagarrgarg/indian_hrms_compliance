@@ -12,6 +12,7 @@ from frappe.utils import add_days, add_months, create_batch, flt, formatdate, ge
 from indian_hrms_compliance.hr import approvers, work
 from indian_hrms_compliance.hr.day_counts import get_employee_holidays
 from indian_hrms_compliance.hr.kpi import LOWER_IS_BETTER, MISSED_SQL, employee_companies
+from indian_hrms_compliance.mixins.pwa_notifications import tell_quietly
 
 # who does a job (done_by): whoever holds its KRA, or everybody a rule matches
 KRA_HOLDERS = "KRA Holders"
@@ -1069,7 +1070,7 @@ def _create_task_instance(task, employee, period_info, cover=None, given=None):
 	if to_user and given is not None:
 		given[to_user].append(goal)
 	elif to_user:
-		_safe_pwa_notification(
+		tell_quietly(
 			to_user=to_user,
 			message=_("Task assigned: {0} for {1}, due {2}.").format(
 				task.task_name, period_info["label"], period_info["due_date"]
@@ -1085,35 +1086,12 @@ def _tell_of_tasks(user, tasks, about_one, about_many, shown: int = 3):
 	"""One message to a person about all their tasks of a run: the text of the one task, which
 	opens it, or their number and the first few names."""
 	if len(tasks) == 1:
-		_safe_pwa_notification(user, about_one(tasks[0]), "Goal", tasks[0].name)
+		tell_quietly(user, about_one(tasks[0]), "Goal", tasks[0].name)
 		return
 	names = ", ".join(t.goal_name for t in tasks[:shown])
 	if len(tasks) > shown:
 		names = _("{0} and {1} more").format(names, len(tasks) - shown)
-	_safe_pwa_notification(user, about_many.format(len(tasks), names), "Goal", None)
-
-
-def _safe_pwa_notification(to_user, message, ref_type, ref_name):
-	"""Insert a PWA Notification, swallowing sibling chain errors."""
-	msg_count_before = len(getattr(frappe.local, "message_log", []) or [])
-	try:
-		frappe.get_doc(
-			{
-				"doctype": "PWA Notification",
-				"to_user": to_user,
-				"from_user": frappe.session.user or "Administrator",
-				"message": message,
-				"reference_document_type": ref_type,
-				"reference_document_name": ref_name,
-			}
-		).insert(ignore_permissions=True)
-	except Exception:
-		try:
-			if hasattr(frappe.local, "message_log") and frappe.local.message_log:
-				frappe.local.message_log = frappe.local.message_log[:msg_count_before]
-		except Exception:
-			pass
-		frappe.log_error(title="Task Instance notification failed", message=frappe.get_traceback())
+	tell_quietly(user, about_many.format(len(tasks), names), "Goal", None)
 
 
 def _logins(employees) -> dict:
@@ -1173,7 +1151,7 @@ def send_upcoming_task_reminders():
 			when = _("due today") if days_left <= 0 else _("due {0} (in {1} day(s))").format(
 				g.due_date, days_left
 			)
-			_safe_pwa_notification(
+			tell_quietly(
 				to_user=emp_user,
 				message=_("Upcoming task: {0} — {1}. Best to start now.").format(g.goal_name, when),
 				ref_type="Goal",

@@ -770,11 +770,11 @@ def tell(user, subject, doc):
 	"""In the desk and in the app."""
 	from frappe.desk.doctype.notification_log.notification_log import enqueue_create_notification
 
-	from indian_hrms_compliance.hr.doctype.hrms_task.hrms_task import _safe_pwa_notification
+	from indian_hrms_compliance.mixins.pwa_notifications import tell_quietly
 
 	if user == frappe.session.user:
 		return
-	_safe_pwa_notification(to_user=user, message=subject, ref_type=doc.doctype, ref_name=doc.name)
+	tell_quietly(to_user=user, message=subject, ref_type=doc.doctype, ref_name=doc.name)
 	enqueue_create_notification(
 		[user],
 		{

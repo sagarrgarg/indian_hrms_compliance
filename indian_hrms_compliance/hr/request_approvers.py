@@ -16,6 +16,7 @@ from frappe import _
 from frappe.utils import get_fullname
 
 from indian_hrms_compliance.hr import approvers, people
+from indian_hrms_compliance.hr.employee_access import own
 
 # document: its approver field, the field on the Employee, the table on the Department
 KINDS = {
@@ -129,10 +130,7 @@ def check_choice(doc):
 def is_about(doc, user=None) -> bool:
 	"""Whether the document is the user's own, or a grievance that names them."""
 	people = [doc.get(f) for f in ("employee", "raised_by", "employee_responsible") if doc.get(f)]
-	return bool(
-		people
-		and frappe.db.exists("Employee", {"name": ("in", people), "user_id": user or frappe.session.user})
-	)
+	return not own(user or frappe.session.user).isdisjoint(people)
 
 
 def forbid_own_record(doc, method=None):

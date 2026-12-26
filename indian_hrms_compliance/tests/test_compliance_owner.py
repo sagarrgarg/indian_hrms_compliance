@@ -205,7 +205,7 @@ class TestWhoLooksAfterIt(ComplianceFixtures):
 	def test_nobody_at_all_leaves_it_to_hr(self):
 		filing = self.filing()
 		self.assertIsNone(filing.responsible_person)
-		with patch.object(calendar, "_safe_pwa_notification", return_value=True) as sent:
+		with patch.object(calendar, "tell_quietly", return_value=True) as sent:
 			calendar._notify_compliance_filing(filing, "Due Today")
 		self.assertIn(HR_HEAD, [call.kwargs["to_user"] for call in sent.call_args_list])
 
@@ -505,7 +505,7 @@ class TestReminders(ComplianceFixtures):
 		"""The nightly job; returns who was told, by filing."""
 		told = []
 		with (
-			patch.object(calendar, "_safe_pwa_notification", side_effect=lambda **kw: told.append(kw) or True),
+			patch.object(calendar, "tell_quietly", side_effect=lambda **kw: told.append(kw) or True),
 			patch.object(calendar.frappe, "sendmail"),
 			patch.object(calendar, "today", return_value=str(day or today())),
 			patch.object(documents, "today", return_value=str(day or today())),

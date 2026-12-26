@@ -12,8 +12,8 @@ from pypika.terms import Criterion
 import frappe
 from frappe import _
 from frappe.query_builder import Case
-from frappe.query_builder.functions import Coalesce, Count, Extract, Sum
-from frappe.utils import cint, cstr, getdate
+from frappe.query_builder.functions import Coalesce, Count, Max, Min, Sum
+from frappe.utils import cint, cstr, get_last_day, getdate
 from frappe.utils.nestedset import get_descendants_of
 
 from erpnext.accounts.utils import build_qb_match_conditions
@@ -237,7 +237,8 @@ def get_total_days_in_month(filters: Filters) -> int:
 
 def get_date_condition(docfield: Field, filters: Filters) -> Criterion:
 	if filters.filter_based_on == "Month":
-		return (Extract("month", docfield) == filters.month) & (Extract("year", docfield) == filters.year)
+		start = getdate(f"{cint(filters.year)}-{cint(filters.month)}-01")
+		return docfield[start : get_last_day(start)]
 	if filters.filter_based_on == "Date Range":
 		return (docfield >= filters.start_date) & (docfield <= filters.end_date)
 
@@ -759,16 +760,18 @@ def get_entry_exits_summary(employee: str, filters: Filters) -> dict[str, float]
 def get_attendance_years() -> str:
 	"""Returns all the years for which attendance records exist"""
 	Attendance = frappe.qb.DocType("Attendance")
-	year_list = (
-		frappe.qb.from_(Attendance).select(Extract("year", Attendance.attendance_date).as_("year")).distinct()
-	).run(as_dict=True)
-
-	if year_list:
-		year_list.sort(key=lambda d: d.year, reverse=True)
-	else:
-		year_list = [frappe._dict({"year": getdate().year})]
-
-	return "\n".join(cstr(entry.year) for entry in year_list)
+	# the first and the last day come straight from the index; the years between are looked up
+	first, last = (
+		frappe.qb.from_(Attendance).select(Min(Attendance.attendance_date), Max(Attendance.attendance_date))
+	).run()[0]
+	if not first:
+		return cstr(getdate().year)
+	return "\n".join(
+		cstr(year)
+		for year in range(last.year, first.year - 1, -1)
+		if year in (first.year, last.year)
+		or frappe.db.exists("Attendance", {"attendance_date": ("between", [f"{year}-01-01", f"{year}-12-31"])})
+	)
 
 
 def get_chart_data(attendance_map: dict, filters: Filters) -> dict:

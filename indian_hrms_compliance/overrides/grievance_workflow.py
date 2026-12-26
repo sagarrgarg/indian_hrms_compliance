@@ -20,6 +20,7 @@ from collections import defaultdict
 import frappe
 from frappe import _
 from frappe.utils import add_days, getdate, today
+from indian_hrms_compliance.mixins.pwa_notifications import tell_quietly
 from indian_hrms_compliance.utils.settings import hr_alerts_role
 from indian_hrms_compliance.utils.settings import hr_setting as _hr_setting
 
@@ -288,7 +289,7 @@ def send_overdue_grievance_reminders():
 			pluck="allocated_to",
 		)
 		for user in set(todo_users):
-			_safe_pwa_notification(
+			tell_quietly(
 				to_user=user,
 				message=_(
 					"Overdue Grievance [{0}]: {1} — SLA was {2}."
@@ -450,25 +451,3 @@ def setup_grievance_workflow():
 
 
 # ---- helpers ----
-
-
-def _safe_pwa_notification(to_user, message, ref_type, ref_name):
-	msg_count_before = len(getattr(frappe.local, "message_log", []) or [])
-	try:
-		frappe.get_doc(
-			{
-				"doctype": "PWA Notification",
-				"to_user": to_user,
-				"from_user": frappe.session.user or "Administrator",
-				"message": message,
-				"reference_document_type": ref_type,
-				"reference_document_name": ref_name,
-			}
-		).insert(ignore_permissions=True)
-	except Exception:
-		try:
-			if hasattr(frappe.local, "message_log") and frappe.local.message_log:
-				frappe.local.message_log = frappe.local.message_log[:msg_count_before]
-		except Exception:
-			pass
-		frappe.log_error(title="Grievance PWA notification failed", message=frappe.get_traceback())

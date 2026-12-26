@@ -77,7 +77,7 @@ class TestWorkHandedIn(AppFixtures):
 		frappe.db.set_value("Goal", {"employee": self.anna}, "last_reminder_sent_on", today())
 		for number in range(5):
 			self.goal(goal_name=f"ZZ Late {number}", due_date=add_days(today(), -3))
-		with patch.object(hrms_task, "_safe_pwa_notification") as told:
+		with patch.object(hrms_task, "tell_quietly") as told:
 			hrms_task.send_overdue_task_reminders()
 		messages = [call.args[1] for call in told.call_args_list if call.args[0] == ANNA]
 		self.assertEqual(len(messages), 1)
