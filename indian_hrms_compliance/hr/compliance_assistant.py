@@ -19,6 +19,8 @@ import frappe
 from frappe import _
 from frappe.utils import now, today
 
+TIMEOUT = 180  # seconds the analysis waits for the model
+
 # Idempotent seeders re-run to (re)apply India-aligned defaults. Order mirrors
 # the patch sequence; each is wrapped so one failure doesn't abort the rest.
 STATUTORY_SEEDERS = (
@@ -131,28 +133,47 @@ def _flow_model() -> str:
 
 
 def _ask_flow_model(prompt: str) -> str:
-	"""One synchronous completion on a Flow Model, through LiteLLM (as Frappe Flow reaches every vendor)."""
-	import litellm
+	"""One model turn on a Flow Model, through Frappe Flow's own model layer (flow_harness), the way
+	Flow's chat calls a model. Frappe 16.68 removed LiteLLM; 16.65 has the same harness interface."""
+	import asyncio
 
-	from frappe.flow.lib.model import litellm_route, model_config
+	from flow_harness.events import AssistantMessage, TextContent, UserMessage
+	from flow_harness.model import ModelRequest, ProviderError, get_model
+
+	from frappe.flow.lib.model import model_config
 
 	# The caller is already limited to HR Manager / System Manager, who may not hold Flow Model read access.
 	config = model_config(_flow_model(), check_permission=False)
-	model_id, api_base = litellm_route(config["model"], config.get("api_base"))
 	kwargs = {
-		**(config.get("model_params") or {}),
-		"model": model_id,
 		"api_key": config.get("api_key"),
-		"messages": [{"role": "user", "content": prompt}],
-		"timeout": 180,
+		"api_base": config.get("api_base"),
+		"params": config.get("model_params") or None,
 	}
-	if api_base:
-		kwargs["api_base"] = api_base
+	if config.get("api"):  # a custom provider's API (Frappe 16.68); 16.65's get_model takes no api
+		kwargs["api"] = config["api"]
+	model = get_model(config["model"], **kwargs)
+	request = ModelRequest(messages=[UserMessage(content=prompt)], stream=False)
+
+	async def answer():
+		turn = None
+		async for event in model.run(request):
+			if isinstance(event, AssistantMessage):
+				turn = event
+		return turn
+
 	try:
-		response = litellm.completion(**kwargs)
-	except Exception as e:
-		frappe.throw(_("The AI model could not answer: {0}").format(str(e)[:300] or type(e).__name__))
-	return response.choices[0].message.content or ""
+		turn = asyncio.run(asyncio.wait_for(answer(), TIMEOUT))
+	except ProviderError as e:
+		frappe.throw(_("The AI model could not answer: {0}").format(e.detail[:300]))
+	except TimeoutError:
+		frappe.throw(_("The AI model could not answer in {0} seconds.").format(TIMEOUT))
+	if turn is None or turn.stop_reason == "error":
+		frappe.throw(
+			_("The AI model could not answer: {0}").format(
+				((turn and turn.error_message) or _("no answer"))[:300]
+			)
+		)
+	return "".join(block.text for block in turn.content if isinstance(block, TextContent))
 
 
 def _build_analysis_prompt() -> str:
