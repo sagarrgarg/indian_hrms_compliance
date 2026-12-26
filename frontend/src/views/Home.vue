@@ -21,7 +21,7 @@
 					<div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
 						<TaskCalendar :tasks="tasks" />
 						<PreviewList
-							:title="__('My Tasks')"
+							:title="__('My Work')"
 							:items="taskItems"
 							:empty="__('No pending tasks 🎉')"
 							:more-to="{ name: 'TasksDashboard' }"
@@ -145,7 +145,7 @@ const allLinks = [
 	},
 	{
 		icon: markRaw(TaskIcon),
-		title: __("My Tasks"),
+		title: __("My Work"),
 		route: "TasksDashboard",
 		color: "fuchsia",
 	},

@@ -1292,6 +1292,7 @@ TASK_INSTANCE_FIELDS = [
 	"delegated_from",
 	"performed_by",
 	"accountable_parent",
+	"cannot_do_reason",
 	# Approval cycle — lets the PWA distinguish "awaiting approval" from "sent
 	# back", and show the approver's reason instead of a bare status.
 	"submitted_at",
@@ -1305,7 +1306,7 @@ TASK_INSTANCE_FIELDS = [
 ]
 
 # Template attributes the PWA needs per instance. Fetched once per template.
-_TEMPLATE_META_FIELDS = ("requires_approval", "risk_tier", "playbook", "assign_to_head")
+_TEMPLATE_META_FIELDS = ("requires_approval", "risk_tier", "playbook")
 
 
 def _annotate_template_meta(tasks: list[dict]) -> None:
@@ -1331,12 +1332,6 @@ def _annotate_template_meta(tasks: list[dict]) -> None:
 		t["risk_tier"] = meta.get("risk_tier") or "Routine"
 		t["playbook"] = meta.get("playbook") or None
 		t["is_adhoc"] = 1 if not template else 0
-		# Distribution (Assign-to-Head): a top Accountable instance can be split
-		# to reports; a child (has accountable_parent) can be bounced back.
-		t["is_distributed_child"] = 1 if t.get("accountable_parent") else 0
-		t["can_distribute"] = (
-			1 if (meta.get("assign_to_head") and not t.get("accountable_parent")) else 0
-		)
 		# Derived UI state, so every screen agrees on what "pending" means.
 		t["awaiting_approval"] = 1 if (t.get("submitted_at") and t.get("status") == "In Progress") else 0
 		t["was_sent_back"] = (
@@ -1351,14 +1346,12 @@ def _annotate_template_meta(tasks: list[dict]) -> None:
 				)
 			t["approved_by_name"] = name_cache[approver]
 
-	# One bulk query: which distributable instances have ALREADY been distributed
-	# (have children), so the PWA shows "awaiting reports" instead of "Distribute".
-	distributable = [t["name"] for t in tasks if t.get("can_distribute")]
-	if distributable and frappe.get_meta("Goal").has_field("accountable_parent"):
+	# One bulk query: which of them are done only when their parts are.
+	if tasks and frappe.get_meta("Goal").has_field("accountable_parent"):
 		with_children = set(
 			frappe.get_all(
 				"Goal",
-				filters={"accountable_parent": ("in", distributable)},
+				filters={"accountable_parent": ("in", [t["name"] for t in tasks])},
 				pluck="accountable_parent",
 			)
 		)
@@ -1401,66 +1394,6 @@ def get_my_task_instances(status_filter: str | None = None, period: str | None =
 	)
 	_annotate_template_meta(tasks)
 	return tasks
-
-
-@frappe.whitelist()
-def get_my_scorecard() -> list[dict]:
-	"""The current employee's KPI scorecard: the latest snapshot per measured
-	task, with a short trend (recent periods) for a sparkline. Live between
-	appraisals — driven by the weekly KPI Snapshot rollup.
-	"""
-	if not frappe.db.table_exists("KPI Snapshot"):
-		return []
-	employee = get_current_employee()
-	# Dial 2: the KPI scorecard is a Growth+ surface. A Startup-profile company
-	# stays lean — no scorecard ceremony.
-	from indian_hrms_compliance.api.governance import profile_at_least
-
-	company = frappe.db.get_value("Employee", employee, "company")
-	if not profile_at_least(company, "Growth"):
-		return []
-	rows = frappe.get_all(
-		"KPI Snapshot",
-		filters={"employee": employee},
-		fields=[
-			"task_template",
-			"task_name",
-			"kra",
-			"period_label",
-			"snapshot_date",
-			"target_value",
-			"actual_value",
-			"achievement_pct",
-			"measurement_unit",
-			"rollup_method",
-			"kpi_direction",
-		],
-		# Tie-break: a whole run shares snapshot_date=today, so add creation to
-		# keep "latest per task" and the trend order deterministic.
-		order_by="snapshot_date desc, creation desc",
-	)
-	by_task: dict[str, dict] = {}
-	for r in rows:
-		card = by_task.get(r.task_template)
-		if card is None:
-			by_task[r.task_template] = {
-				"task_template": r.task_template,
-				"task_name": r.task_name,
-				"kra": r.kra,
-				"period_label": r.period_label,
-				"target_value": r.target_value,
-				"actual_value": r.actual_value,
-				"achievement_pct": r.achievement_pct,
-				"measurement_unit": r.measurement_unit,
-				"rollup_method": r.rollup_method,
-				"kpi_direction": r.kpi_direction,
-				"trend": [],
-			}
-			card = by_task[r.task_template]
-		# Oldest→newest trend, capped, for a sparkline.
-		if len(card["trend"]) < 8:
-			card["trend"].insert(0, r.achievement_pct)
-	return list(by_task.values())
 
 
 @frappe.whitelist()
@@ -1623,7 +1556,7 @@ def complete_task_instance(
 	goal.submitted_by = frappe.session.user
 	# A re-submission starts a fresh approval cycle: drop the previous decision
 	# so a stale "sent back" note can't be mistaken for this attempt's verdict.
-	for field in ("approved_by", "approved_at", "approval_notes"):
+	for field in ("approved_by", "approved_at", "approval_notes", "cannot_do_reason"):
 		if goal.meta.has_field(field):
 			goal.set(field, None)
 	# Goal.validate() derives status from progress via set_status(); set both so the
@@ -1925,7 +1858,7 @@ def reopen_task_instance(goal_name: str) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# Head distribution (Assign-to-Head → split to reports → roll up)
+# Jobs in parts: the whole is done when its parts are
 # --------------------------------------------------------------------------- #
 def _has_open_children(parent_name: str) -> bool:
 	"""Does this Accountable instance have any not-yet-Completed distributed child?"""
@@ -1978,214 +1911,20 @@ def _maybe_complete_accountable_parent(parent_name: str) -> None:
 		_pwa_refetch(list(_REQUESTER_CACHE_KEYS_BY_DOCTYPE["Goal"]), user=head_user)
 
 
-@frappe.whitelist()
-def distribute_task(goal_name: str, employees: str | list) -> dict:
-	"""The head splits their Accountable instance into child instances for chosen
-	reports. Each child carries `accountable_parent` (rollup lineage) and
-	`delegated_from` (the head). The parent stays open and auto-completes when all
-	children finish.
-
-	Only the instance's own owner (the head) can distribute, only to their active
-	DIRECT reports, and only an instance from an 'Assign to Head' task that hasn't
-	already been distributed.
-	"""
-	if isinstance(employees, str):
-		employees = frappe.parse_json(employees)
-	employees = [e for e in (employees or []) if e]
-	if not employees:
-		frappe.throw(_("Pick at least one report to distribute to."))
-
-	from indian_hrms_compliance.hr.doctype.hrms_task.hrms_task import _safe_pwa_notification
-
-	me = get_current_employee()
-	parent = frappe.get_doc("Goal", goal_name)
-	if parent.goal_type != "Task Instance" or parent.employee != me:
-		frappe.throw(_("You can only distribute your own task."), frappe.PermissionError)
-	if not frappe.get_meta("Goal").has_field("accountable_parent"):
-		frappe.throw(_("Distribution is not available on this site yet."))
-	if parent.get("accountable_parent"):
-		frappe.throw(_("This is already a distributed sub-task and can't be split again."))
-	# Only an 'Assign to Head' instance may be distributed — otherwise an
-	# individually-assigned (or leave-cover) instance could be offloaded and have
-	# its accountability laundered away when a report ticks the child.
-	template = parent.get("task_template")
-	if not (template and frappe.db.get_value("HRMS Task", template, "assign_to_head")):
-		frappe.throw(
-			_("Only an 'Assign to Head' task can be distributed to your reports."),
-			frappe.PermissionError,
-		)
-	# Don't distribute an instance that's already done or shelved.
-	if parent.status not in ("Pending", "In Progress"):
-		frappe.throw(_("Only an open task can be distributed."))
-	if _has_open_children(parent.name):
-		frappe.throw(_("This task has already been distributed."))
-
-	# Reports must be the caller's own active direct reports IN THE SAME COMPANY
-	# (tasks never cross company boundaries, mirroring the scheduler's fan-out).
-	my_reports = set(
-		frappe.get_all(
-			"Employee",
-			filters={"reports_to": me, "status": "Active", "company": parent.company},
-			pluck="name",
-		)
-	)
-	invalid = [e for e in employees if e not in my_reports]
-	if invalid:
-		frappe.throw(
-			_("You can only distribute to your own active direct reports: {0} are not.").format(
-				", ".join(invalid)
-			)
-		)
-
-	# Children inherit the task's approval routing so an approval-gated sub-task
-	# reaches the right approver (the head, under 'Reports To') instead of
-	# stranding in HR's backstop queue.
-	from indian_hrms_compliance.hr.doctype.hrms_task.hrms_task import resolve_instance_approver
-
-	tmpl = frappe.get_doc("HRMS Task", template)
-	has_role_field = frappe.get_meta("Goal").has_field("approver_role")
-
-	created = []
-	for emp in employees:
-		e = frappe.db.get_value(
-			"Employee",
-			emp,
-			["employee_name", "company", "user_id", "reports_to"],
-			as_dict=True,
-		)
-		approver_user, approver_role = resolve_instance_approver(tmpl, e)
-		values = {
-			"doctype": "Goal",
-			"goal_name": parent.goal_name,
-			"employee": emp,
-			"employee_name": e.employee_name,
-			"company": e.company or parent.company,
-			"goal_type": "Task Instance",
-			"status": "Pending",
-			"progress": 0,
-			"kra": parent.get("kra"),
-			"task_template": template,
-			"period_label": parent.get("period_label"),
-			"start_date": parent.get("start_date"),
-			"end_date": parent.get("end_date"),
-			"due_date": parent.get("due_date"),
-			"accountable_parent": parent.name,
-			"delegated_from": me,
-			"approver_user": approver_user,
-		}
-		if approver_role and has_role_field:
-			values["approver_role"] = approver_role
-		child = frappe.get_doc(values)
-		child.flags.ihc_governed_write = True
-		child.insert(ignore_permissions=True)
-		# A distributed child has NO performer until its assignee completes it.
-		# `delegated_from` carries the head for lineage, but the head must NOT be
-		# recorded as the doer — otherwise the segregation-of-duties gate would
-		# refuse the head from approving their reports' sub-tasks.
-		if child.get("performed_by"):
-			frappe.db.set_value("Goal", child.name, "performed_by", None, update_modified=False)
-		created.append(child.name)
-		if e.user_id:
-			_safe_pwa_notification(
-				to_user=e.user_id,
-				message=_("{0} distributed a task to you: {1}").format(
-					frappe.db.get_value("Employee", me, "employee_name") or me, parent.goal_name
-				),
-				ref_type="Goal",
-				ref_name=child.name,
-			)
-			_pwa_refetch(list(_REQUESTER_CACHE_KEYS_BY_DOCTYPE["Goal"]), user=e.user_id)
-
-	# The parent is now awaiting its children — mark it In Progress so it isn't
-	# mistaken for actionable-by-the-head work.
-	if parent.status == "Pending":
-		frappe.db.set_value("Goal", parent.name, {"status": "In Progress", "progress": 1}, update_modified=False)
-	frappe.db.commit()
-	return {"parent": parent.name, "children": created}
-
-
-@frappe.whitelist()
-def bounce_task(goal_name: str, comment: str) -> dict:
-	"""Catchball-lite: a report returns a distributed sub-task to the head with a
-	reason, instead of doing it. The child goes back to the head (who can
-	re-distribute or do it), carrying the note."""
-	from indian_hrms_compliance.hr.doctype.hrms_task.hrms_task import _safe_pwa_notification
-
-	if not comment or not strip_html(comment).strip():
-		frappe.throw(_("Say why you're bouncing it back."))
-	me = get_current_employee()
-	child = frappe.get_doc("Goal", goal_name)
-	if child.goal_type != "Task Instance" or child.employee != me:
-		frappe.throw(_("You can only bounce back your own task."), frappe.PermissionError)
-	if not child.get("accountable_parent"):
-		frappe.throw(_("This task wasn't distributed to you, so there's nothing to bounce."))
-	if child.status not in ("Pending", "In Progress"):
-		frappe.throw(_("This task is {0}, so it cannot be bounced back.").format(_(child.status)))
-
-	parent = frappe.db.get_value(
-		"Goal", child.accountable_parent, ["employee", "employee_name"], as_dict=True
-	)
-	if not parent:
-		frappe.throw(_("The originating task no longer exists."))
-
-	reason = strip_html(comment).strip()
-	note = _("Bounced back by {0}: {1}").format(child.employee_name or me, reason)
-	# Return the sub-task to the head, keeping the lineage + the reason.
-	frappe.db.set_value(
-		"Goal",
-		child.name,
-		{"employee": parent.employee, "employee_name": parent.employee_name, "status": "Pending", "progress": 0},
-		update_modified=False,
-	)
-	if frappe.get_meta("Goal").has_field("task_notes"):
-		frappe.db.set_value("Goal", child.name, "task_notes", note, update_modified=False)
-	head_user = frappe.db.get_value("Employee", parent.employee, "user_id")
-	if head_user:
-		_safe_pwa_notification(
-			to_user=head_user,
-			message=_("A distributed task was bounced back to you: {0}").format(note),
-			ref_type="Goal",
-			ref_name=child.name,
-		)
-		_pwa_refetch(list(_REQUESTER_CACHE_KEYS_BY_DOCTYPE["Goal"]), user=head_user)
-	frappe.db.commit()
-	return {"name": child.name, "returned_to": parent.employee}
-
-
-def _is_manager_of(manager_emp: str, report_emp: str) -> bool:
-	"""Is manager_emp somewhere ABOVE report_emp in the reports_to chain?"""
-	cur = frappe.db.get_value("Employee", report_emp, "reports_to")
-	seen = set()
-	for _ in range(50):
-		if not cur or cur in seen:
-			return False
-		if cur == manager_emp:
-			return True
-		seen.add(cur)
-		cur = frappe.db.get_value("Employee", cur, "reports_to")
-	return False
-
-
 def _caller_is_hr() -> bool:
 	return bool({"HR Manager", "HR User", "System Manager"} & set(frappe.get_roles()))
 
 
 @frappe.whitelist()
 def reassign_task_instance(goal_name: str, to_employee: str | None = None) -> dict:
-	"""MOVE an open task instance — delegate it to a direct report, or pull it back
-	to yourself. (Distinct from distribute_task, which SPLITS an assign-to-head
-	instance into rollup children; this reassigns the single instance.)
+	"""Give an open task instance to somebody else, or take it over (to_employee empty).
 
-	- **Delegate** (to_employee is someone else): only the current owner may hand
-	  it down, and only to their own active DIRECT report in the same company.
-	  Records `delegated_from` for lineage and re-resolves the approver.
-	- **Assign to me** (to_employee omitted / == caller): the delegator, a manager
-	  above the current assignee, or HR may pull it back to themselves.
-
-	Open (Pending / In Progress) instances only; never a distributed parent (it has
-	children — use distribute/bounce) or a done/locked one. Approver is always
-	re-resolved for the new doer so segregation-of-duties (approver != doer) holds.
+	Whoever has it gives it to somebody below them; a manager gives anything below them to
+	anybody below them, or takes it over; HR gives it to anybody of the company
+	(hr/task_moves.py: may_have). Records `delegated_from` for lineage. The approver is
+	always re-resolved for the new doer so segregation-of-duties (approver != doer) holds.
 	"""
+	from indian_hrms_compliance.hr import task_moves
 	from indian_hrms_compliance.hr.doctype.hrms_task.hrms_task import (
 		_safe_pwa_notification,
 		resolve_instance_approver,
@@ -2197,37 +1936,17 @@ def reassign_task_instance(goal_name: str, to_employee: str | None = None) -> di
 	goal = frappe.get_doc("Goal", goal_name)
 	if goal.goal_type != "Task Instance":
 		frappe.throw(_("Only a task instance can be reassigned."))
-	if goal.status not in ("Pending", "In Progress"):
-		frappe.throw(_("Only an open task can be reassigned."))
-	if _has_open_children(goal.name):
-		frappe.throw(_("This task was distributed to your reports — manage it there, not here."))
+	task_moves.check_open(goal)
 
 	target = to_employee or me
 	current = goal.employee
 	if target == current:
 		frappe.throw(_("This task is already assigned to that person."))
-
-	is_pull_back = target == me
-	if is_pull_back:
-		if not (goal.get("delegated_from") == me or _is_manager_of(me, current) or _caller_is_hr()):
-			frappe.throw(
-				_("You can only take back a task you delegated, or one held by someone who reports to you."),
-				frappe.PermissionError,
-			)
-	else:
-		if current != me:
-			frappe.throw(_("You can only delegate a task that's assigned to you."), frappe.PermissionError)
-		direct_reports = set(
-			frappe.get_all(
-				"Employee",
-				filters={"reports_to": me, "status": "Active", "company": goal.company},
-				pluck="name",
-			)
+	if target not in task_moves.may_have(goal):
+		frappe.throw(
+			_("A job goes to somebody who works under you, or HR gives it."), frappe.PermissionError
 		)
-		if target not in direct_reports:
-			frappe.throw(
-				_("You can only delegate to your own active direct reports."), frappe.PermissionError
-			)
+	is_pull_back = target == me
 
 	tgt = frappe.db.get_value(
 		"Employee", target, ["employee_name", "user_id", "company", "status", "reports_to"], as_dict=True
@@ -2260,13 +1979,21 @@ def reassign_task_instance(goal_name: str, to_employee: str | None = None) -> di
 		updates["delegated_from"] = None if target == original else original
 	if meta.has_field("performed_by"):
 		updates["performed_by"] = None  # a reassigned instance has no performer yet
+	reason = goal.get("cannot_do_reason")
+	if meta.has_field("cannot_do_reason"):
+		updates.update({"cannot_do_reason": None, "approval_notes": None})
 	frappe.db.set_value("Goal", goal.name, updates, update_modified=False)
+	goal.add_comment(
+		"Info",
+		_("given to {0}").format(frappe.utils.escape_html(tgt.employee_name or target))
+		+ (f" ({frappe.utils.escape_html(reason)})" if reason else ""),
+	)
 
 	actor_name = frappe.db.get_value("Employee", me, "employee_name") or me
 	keys = list(_REQUESTER_CACHE_KEYS_BY_DOCTYPE["Goal"])
 	# Notify the new assignee (never on a self-assign — they just did it).
 	if tgt.user_id and target != me:
-		verb = _("delegated a task to you") if not is_pull_back else _("assigned a task to you")
+		verb = _("gave you a job")
 		_safe_pwa_notification(
 			to_user=tgt.user_id,
 			message=_("{0} {1}: {2}").format(actor_name, verb, goal.goal_name),
@@ -2279,7 +2006,7 @@ def reassign_task_instance(goal_name: str, to_employee: str | None = None) -> di
 	if prev_user and current != me:
 		_safe_pwa_notification(
 			to_user=prev_user,
-			message=_("{0} reassigned a task away from you: {1}").format(actor_name, goal.goal_name),
+			message=_("{0} gave this job to somebody else: {1}").format(actor_name, goal.goal_name),
 			ref_type="Goal",
 			ref_name=goal.name,
 		)
@@ -4113,6 +3840,26 @@ def _decide_onboarding_task(task: str, done: bool, comment: str | None) -> dict:
 	return {"doctype": "Task", **out}
 
 
+def _pending_jobs_that_cannot_be_done(user: str) -> list[dict]:
+	from indian_hrms_compliance.hr import task_moves
+
+	return task_moves.waiting_for(user)
+
+
+def _decide_job(name: str, needed: bool, comment: str | None) -> dict:
+	from indian_hrms_compliance.hr import task_moves
+
+	out = task_moves.decide(name, needed, comment)
+	_pwa_refetch(list(_INBOX_CACHE_KEYS), user=frappe.session.user)
+	return {"doctype": "Goal", **out}
+
+
+def _is_job_that_cannot_be_done(doctype: str, name: str) -> bool:
+	from indian_hrms_compliance.hr import task_moves
+
+	return doctype == "Goal" and task_moves.is_waiting(name)
+
+
 _APPROVAL_PROVIDERS = (
 	_pending_leave_approvals,
 	_pending_expense_approvals,
@@ -4120,6 +3867,7 @@ _APPROVAL_PROVIDERS = (
 	_pending_shift_approvals,
 	_pending_attendance_approvals,
 	_pending_task_approvals,
+	_pending_jobs_that_cannot_be_done,
 	_pending_resignation_approvals,
 	_pending_clearance_approvals,
 	_pending_profile_change_approvals,
@@ -4969,6 +4717,8 @@ def approve_request(doctype: str, name: str, comment: str | None = None) -> dict
 		return _decide_clearance(name, "Cleared", comment)
 	if doctype == "Task":
 		return _decide_onboarding_task(name, True, comment)
+	if _is_job_that_cannot_be_done(doctype, name):
+		return _decide_job(name, False, comment)  # Not Needed
 
 	doc = frappe.get_doc(doctype, name)
 	_validate_approver(doc)
@@ -5160,6 +4910,8 @@ def reject_request(doctype: str, name: str, comment: str | None = None) -> dict:
 		return _decide_clearance(name, "Held", comment)
 	if doctype == "Task":
 		return _decide_onboarding_task(name, False, comment)
+	if _is_job_that_cannot_be_done(doctype, name):
+		return _decide_job(name, True, comment)  # Has to Be Done
 
 	doc = frappe.get_doc(doctype, name)
 	_validate_approver(doc)

@@ -1,7 +1,7 @@
-# Flow 6 — Who does which work: KRA, jobs, SOPs, returns and company documents
+# Flow 6 — Who does which work, and what it scores: KRA, jobs, SOPs, returns and company documents
 
 **Status**: as built, December 2026.
-**Replaces**: the assignment part of [Flow 3 v2](03_daily_reporting_kpi_appraisal_v2.md). How a job is done, approved and measured is still described there.
+**Replaces**: the assignment part of [Flow 3 v2](03_daily_reporting_kpi_appraisal_v2.md). How a job is approved and what a number is compared with is still described there.
 **Read with**: [Flow 4](04_approvals_access_and_exit.md) (who approves what).
 
 ---
@@ -18,6 +18,7 @@ A designation is a title. Two people with the same title can do different work: 
 | SOP | How the work of a KRA is done, step by step, in numbered versions | HRMS Policy, Kind = SOP |
 | Who does it | The KRAs of one employee, with weights that add up to 100 | KRA Assignment |
 | Usual work | The KRAs a designation may have | Designation, section Work |
+| Score | What one employee's month came to, worked out by the program | Monthly Score |
 
 Who does what is written on the KRA Assignment and nowhere else (`hr/work.py`). Giving a KRA to somebody gives them everything that hangs on it.
 
@@ -56,6 +57,40 @@ When a KRA changes hands, what was given out and not yet touched moves to the ne
 | Nobody ever held it | Nobody; HR sees the finding KRA Without Holder |
 
 Each piece of work keeps the target it was given out with, so a new target does not re-score old work.
+
+### A job somebody cannot do
+
+In the app a job has two buttons: **Done** and **Can't Do**. The second asks for the reason and goes to the manager, or to the HR Head where there is no manager. The job stays with the employee until the manager decides, in the approvals of the app:
+
+- **Give to Someone Else**: to anybody under them, or to themselves.
+- **Not Needed**: the job is Closed. It counts for nobody.
+- **Has to Be Done**: back to the employee, with what the manager wrote.
+
+Without a decision it is missed like any other. A manager can give away any open job of the people under them without being asked, and HR any job but their own. Nobody closes their own job. (`hr/task_moves.py`)
+
+## My Work, in the app
+
+One page has everything: the work to accept, the returns and documents to file or renew within 30 days, the jobs of today and those that are late, the score of the month, and for a manager the notes still to write. A return is filed and a document renewed there, with the same rules as on the form.
+
+## The score of a month
+
+Nobody rates by hand. The score of a KRA is the average of what is measured in it (`hr/scores.py`):
+
+| Measure | Its score |
+|---|---|
+| Each job with a number | The part of the target reached, at most 100%. A number not given costs its part |
+| All other jobs together | Done, of those that fell due |
+| All returns and renewals together | Filed by the due date, of those that fell due |
+
+The month is the KRA scores by weight. A KRA of which nothing fell due is left out. Weights that changed within the month count by days. What waits for the manager's check, was not needed, or is not due yet counts neither way. A return counts for whoever had it when it fell due.
+
+- The employee sees the running month in the app, with what makes it up.
+- On the 5th it is fixed as a Monthly Score. Later changes do not rewrite it.
+- The manager writes one line on it. That is the whole monthly review.
+- When something was wrong with it, a role of **HR Settings > Approvals > Work and Targets** has it worked out again, with the reason. What it was before stays in the comments. Nobody does this for themselves.
+- It has no effect on the salary.
+
+**The year.** An Appraisal takes its KRAs, weights and scores from the months fixed in its cycle, and follows them while it is a draft. The employee writes their reflections and rates nothing. Feedback of others counts half where somebody gave it. Nobody needs an Appraisal Template whose work is on a KRA Assignment. A cycle with Manual Rating stays as it was, and so does an employee without fixed months.
 
 ## SOPs
 
@@ -121,6 +156,8 @@ The patch `work_by_kra`:
 
 The patch `compliance_and_documents` turns the fixed list of returns into Compliance Types with the same names, keeps the person written on an open return, and lets employees read the returns they look after.
 
+The patch `monthly_score_replaces_kpi_snapshot` takes away the weekly KPI Snapshot, which only the app showed. Its table stays in the database. Splitting the head's job into parts is gone as well: a job is given to somebody. Jobs that are split already still finish when their parts do.
+
 The patch `playbook_becomes_sop` carries every Playbook over as an SOP with its steps, copy and comments, and puts it into the jobs that had it. A playbook without a company, used in several, becomes one SOP in each. Nobody is asked to sign what they already work by; the next version asks them. An SOP whose KRA could not be told has an empty KRA: a new version of it asks for one.
 
 ## Setting it up
@@ -131,3 +168,5 @@ The patch `playbook_becomes_sop` carries every Playbook over as an SOP with its 
 4. Draft KRA Assignments, correct each one, send, approve.
 5. The employees accept, and sign the SOPs of their KRAs.
 6. On each KRA, the returns and documents it handles. Enter the documents with their dates.
+
+The HR Command Centre shows what is missing: assignments waiting for approval, employees whose work is not written down, work not accepted after a week, and returns and renewals nobody looks after.

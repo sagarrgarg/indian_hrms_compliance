@@ -70,7 +70,7 @@ def _get_data(filters):
 		frappe.db.get_single_value("HR Settings", "task_compliance_critical_threshold_pct") or 50
 	)
 
-	conditions = ["goal_type = 'Task Instance'"]
+	conditions = ["goal_type = 'Task Instance'", "status != 'Closed'"]  # not needed
 	params = {"from_date": from_date, "to_date": to_date}
 	conditions.append("(due_date BETWEEN %(from_date)s AND %(to_date)s)")
 

@@ -1577,9 +1577,19 @@ def get_custom_fields():
 				"insert_after": "performed_by",
 				"read_only": 1,
 				"description": _(
-					"The head's Accountable instance this child was split from (Distribute). "
-					"The parent auto-completes when all its children are done."
+					"The job of the head this one is a part of. "
+					"That one is done when all its parts are."
 				),
+			},
+			{
+				"fieldname": "cannot_do_reason",
+				"fieldtype": "Small Text",
+				"label": _("Cannot Be Done"),
+				"insert_after": "accountable_parent",
+				"read_only": 1,
+				"no_copy": 1,
+				"depends_on": "cannot_do_reason",
+				"description": _("What the employee wrote. Their manager decides."),
 			},
 			{
 				"fieldname": "goal_type",

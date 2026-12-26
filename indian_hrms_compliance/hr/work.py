@@ -16,7 +16,16 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import add_months, flt, get_first_day, get_link_to_form, getdate, now_datetime, today
+from frappe.utils import (
+	add_days,
+	add_months,
+	flt,
+	get_first_day,
+	get_link_to_form,
+	getdate,
+	now_datetime,
+	today,
+)
 
 from indian_hrms_compliance.hr.doctype.kra.kra import effective_dri
 
@@ -91,6 +100,49 @@ def holders(kra: str, day=None) -> list:
 	if len(doing) > 1:
 		doing.sort(key=lambda e: (_since(e, kra, assignments[e].from_date), e))
 	return doing
+
+
+def held_between(employees, start, end) -> dict:
+	"""{employee: [{kras: {kra: weight}, first, last}]}: the assignments that counted between the
+	two days, one after the other."""
+	if not employees:
+		return {}
+	start, end = getdate(start), getdate(end)
+	rows = frappe.db.sql(
+		"""
+		SELECT s.name, s.employee, s.from_date
+		FROM `tabKRA Assignment` s
+		JOIN `tabEmployee` e ON e.name = s.employee AND e.company = s.company AND e.status = 'Active'
+		WHERE s.docstatus = 1 AND s.from_date <= %s AND s.employee IN %s
+		ORDER BY s.from_date, s.creation
+		""",
+		(end, tuple(employees)),
+		as_dict=True,
+	)
+	by_employee = defaultdict(dict)
+	for row in rows:
+		by_employee[row.employee][getdate(row.from_date)] = row.name  # of one day the last counts
+	kras = defaultdict(dict)
+	for row in frappe.get_all(
+		"KRA Assignment Item",
+		filters={"parent": ("in", [row.name for row in rows] or [""]), "parenttype": ASSIGNMENT},
+		fields=["parent", "kra", "weight"],
+		order_by="parent, idx",
+	):
+		kras[row.parent][row.kra] = flt(row.weight)
+	held = {}
+	for employee, begins in by_employee.items():
+		days = list(begins)
+		spans = [
+			{
+				"kras": kras[begins[day]],
+				"first": max(day, start),
+				"last": min(getdate(add_days(following, -1)), end) if following else end,
+			}
+			for day, following in zip(days, [*days[1:], None], strict=True)
+		]
+		held[employee] = [span for span in spans if span["first"] <= span["last"]]
+	return held
 
 
 def _since(employee, kra, upto):

@@ -217,11 +217,11 @@
 							<div class="flex flex-col gap-1">
 								<FormControl
 									type="checkbox"
-									:label="__('Assign to Head (one Accountable instance)')"
+									:label="__('One job for the head')"
 									v-model="taskForm.assign_to_head"
 								/>
 								<span class="text-xs text-gray-500">
-									{{ __("One instance for the head of the assigned Department (or the accountable person); they distribute it to their reports.") }}
+									{{ __("For the head of the department, or the accountable person, instead of one for everybody. They do it, or give it to somebody.") }}
 								</span>
 							</div>
 							<FormControl

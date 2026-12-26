@@ -39,13 +39,14 @@ class AppraisalCycle(Document):
 		"""Pull employees in appraisee list based on selected filters"""
 		employees = self.get_employees_for_appraisal()
 		appraisal_templates = self.get_appraisal_template_map()
+		scored = self.with_monthly_scores([data.name for data in employees])
 
 		if employees:
 			self.set("appraisees", [])
 			template_missing = False
 
 			for data in employees:
-				if not appraisal_templates.get(data.designation):
+				if not appraisal_templates.get(data.designation) and data.name not in scored:
 					template_missing = True
 
 				self.append(
@@ -94,6 +95,14 @@ class AppraisalCycle(Document):
 
 		return employees
 
+	def with_monthly_scores(self, employees) -> set:
+		"""Those whose KRAs come from their KRA Assignment. They need no template."""
+		from indian_hrms_compliance.hr.work import held_between
+
+		if self.kra_evaluation_method == "Manual Rating":
+			return set()
+		return set(held_between(employees, self.start_date, self.end_date))
+
 	def get_appraisal_template_map(self):
 		designations = frappe.get_all("Designation", fields=["name", "appraisal_template"])
 		appraisal_templates = frappe._dict()
@@ -111,7 +120,8 @@ class AppraisalCycle(Document):
 				_("Please select employees to create appraisals for"), title=_("No Employees Selected")
 			)
 
-		if not all(appraisee.appraisal_template for appraisee in self.appraisees):
+		scored = self.with_monthly_scores([appraisee.employee for appraisee in self.appraisees])
+		if not all(row.appraisal_template or row.employee in scored for row in self.appraisees):
 			self.show_missing_template_message(raise_exception=True)
 
 		if len(self.appraisees) > 30:

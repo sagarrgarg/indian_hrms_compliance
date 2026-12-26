@@ -95,6 +95,7 @@ const INBOX_DOCTYPES = [
 	"Additional Salary",
 	"Salary Structure",
 	"Salary Structure Assignment",
+	"KRA Assignment",
 ]
 
 const filteredItems = computed(() => {

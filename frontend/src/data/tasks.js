@@ -12,16 +12,15 @@ export const myTasks = createResource({
 	cache: "indian_hrms_compliance:my_tasks",
 })
 
-// Single-call payload for the My Tasks PWA screen (5 partitioned buckets).
-// Returns: { summary, today, adhoc, upcoming, overdue, completed_week }.
-// KPI scorecard for the My Tasks screen — target vs actual, from the weekly
-// KPI Snapshot rollup.
-export const myScorecard = createResource({
-	url: "indian_hrms_compliance.api.get_my_scorecard",
+// The My Work page besides the jobs: what to accept, what to file or renew, the
+// score of the month, and the notes a manager still has to write.
+export const myWork = createResource({
+	url: "indian_hrms_compliance.api.my_work.get_my_work",
 	auto: true,
-	cache: "indian_hrms_compliance:my_scorecard",
+	cache: "indian_hrms_compliance:my_work",
 })
 
+// Its jobs, in 5 buckets: { summary, today, adhoc, upcoming, overdue, completed_week }.
 export const myTasksDashboard = createResource({
 	url: "indian_hrms_compliance.api.get_my_tasks_dashboard",
 	auto: true,
@@ -46,18 +45,7 @@ export const createTeamTask = createResource({
 	url: "indian_hrms_compliance.api.create_team_task",
 })
 
-// Head distribution: split an Accountable instance to reports; a report bounces
-// a sub-task back to the head with a reason.
-export const distributeTask = createResource({
-	url: "indian_hrms_compliance.api.distribute_task",
-})
-
-export const bounceTask = createResource({
-	url: "indian_hrms_compliance.api.bounce_task",
-})
-
-// Re-route a single OPEN instance: with to_employee → delegate it to one of the
-// caller's direct reports; without → pull it back to the caller ("assign to me").
-export const reassignTask = createResource({
-	url: "indian_hrms_compliance.api.reassign_task_instance",
+// "I can't do it", with the reason: the manager decides.
+export const cannotDo = createResource({
+	url: "indian_hrms_compliance.hr.task_moves.cannot_do",
 })

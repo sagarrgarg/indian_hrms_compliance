@@ -66,6 +66,9 @@
 			</Button>
 		</div>
 
+		<!-- a job somebody cannot do: the third way out -->
+		<GiveJob v-if="item.give" :job="item.name" @given="emit('actioned')" />
+
 		<Button
 			v-if="item.doctype === 'Attendance Request'"
 			class="w-full !text-gray-600"
@@ -89,6 +92,7 @@ import { toast, FeatherIcon, Button } from "frappe-ui"
 import ChangeDetails from "@/components/ChangeDetails.vue"
 import EmployeeAvatar from "@/components/EmployeeAvatar.vue"
 import FilePreviewModal from "@/components/FilePreviewModal.vue"
+import GiveJob from "@/components/GiveJob.vue"
 import { approveRequest, rejectRequest, requestClarification } from "@/data/approvals"
 
 const __ = inject("$translate")
@@ -176,7 +180,7 @@ async function onReject() {
 		{
 			onSuccess() {
 				busy.value = false
-				showToast(props.item.reject_label ? __("Handed on") : __("Rejected successfully!"))
+				showToast(props.item.reject_label ? __("Saved") : __("Rejected successfully!"))
 				emit("actioned")
 			},
 			onError(err) {

@@ -2,11 +2,12 @@
 # License: GNU General Public License v3. See license.txt
 
 """Which tasks count as done, and what a KPI scores. Used by the Appraisal, the
-weekly KPI Snapshot, the Task Compliance report and the dashboards, so a person
+score of the month, the Task Compliance report and the dashboards, so a person
 is never judged by two different sums.
 
 - Done: completed, or completed and archived since. Not done: past its due date
-  and neither. A task that is not due yet counts neither way.
+  and neither. A task that is not due yet counts neither way, nor does one the manager
+  called not needed (Closed).
 - A reading is the number given with a finished task. Until then the database
   holds 0, which is not a reading.
 - A total (Sum) is compared with the target of the same stretch of time: twelve
@@ -25,7 +26,7 @@ from frappe.utils import add_days, cint, flt, getdate, today
 DONE_FILTERS = {"status": ("in", ("Completed", "Archived")), "progress": (">=", 100)}
 # is_done and is_missed below, for counting in the database; `today_d` is a parameter
 DONE_SQL = "(status IN ('Completed', 'Archived') AND progress >= 100)"
-MISSED_SQL = f"(due_date < %(today_d)s AND NOT {DONE_SQL} AND NOT (status = 'In Progress' AND submitted_at IS NOT NULL))"
+MISSED_SQL = f"(due_date < %(today_d)s AND status != 'Closed' AND NOT {DONE_SQL} AND NOT (status = 'In Progress' AND submitted_at IS NOT NULL))"
 
 LOWER_IS_BETTER = "Lower is better"
 # The task frequency whose period is the target's own period
@@ -66,7 +67,9 @@ def is_done(row) -> bool:
 def is_missed(row) -> bool:
 	"""Past its due date and not done. Work handed in and waiting for its approver is
 	not the employee's miss."""
-	if is_done(row) or not row.get("due_date") or getdate(row.get("due_date")) >= getdate(today()):
+	if is_done(row) or row.get("status") == "Closed":
+		return False
+	if not row.get("due_date") or getdate(row.get("due_date")) >= getdate(today()):
 		return False
 	return not (row.get("submitted_at") and row.get("status") == "In Progress")
 

@@ -88,6 +88,8 @@ def kra_compliance(employee: str, start, end) -> dict:
 		},
 		fields=["kra", "status", "progress", "due_date", "submitted_at"],
 	):
+		if row.status == "Closed":
+			continue  # not needed
 		kras[row.kra]["done" if is_done(row) else "missed" if is_missed(row) else "open"] += 1
 	for row in kras.values():
 		due = row["done"] + row["missed"]

@@ -8,6 +8,7 @@ from frappe.query_builder.functions import Avg
 from frappe.utils import flt, get_link_to_form, now
 
 from indian_hrms_compliance.hr.doctype.appraisal_cycle.appraisal_cycle import validate_active_appraisal_cycle
+from indian_hrms_compliance.hr.scores import year_rows
 from indian_hrms_compliance.hr.utils import validate_active_employee
 from indian_hrms_compliance.mixins.appraisal import AppraisalMixin
 from indian_hrms_compliance.payroll.utils import sanitize_expression
@@ -20,6 +21,9 @@ class Appraisal(Document, AppraisalMixin):
 		validate_active_employee(self.employee)
 		validate_active_appraisal_cycle(self.appraisal_cycle)
 		self.validate_duplicate()
+		if not self.docstatus and (self.from_monthly_scores or not (self.appraisal_kra or self.goals)):
+			# a draft follows the months that are fixed after it was made
+			self.take_monthly_scores()
 		self.validate_total_weightage("appraisal_kra", "KRAs")
 		self.validate_total_weightage("self_ratings", "Self Ratings")
 
@@ -90,10 +94,31 @@ class Appraisal(Document, AppraisalMixin):
 
 		if appraisal_template:
 			self.appraisal_template = appraisal_template
-			self.set_kras_and_rating_criteria()
+		self.set_kras_and_rating_criteria()
+
+	def take_monthly_scores(self) -> bool:
+		"""The KRAs the employee had in the cycle, by weight, and what the months fixed so far
+		scored (hr/scores.py). Nobody rates them by hand, the employee neither: they write their
+		reflections. False where no month is fixed."""
+		self.from_monthly_scores = 0
+		if self.rate_goals_manually or not (self.employee and self.appraisal_cycle):
+			return False
+		rows = year_rows(
+			self.employee,
+			*frappe.db.get_value("Appraisal Cycle", self.appraisal_cycle, ["start_date", "end_date"]),
+		)
+		if not rows:
+			return False
+		self.from_monthly_scores = 1
+		self.set("appraisal_kra", rows)
+		self.set("self_ratings", [])
+		self.set("goals", [])
+		return True
 
 	@frappe.whitelist()
 	def set_kras_and_rating_criteria(self):
+		if self.take_monthly_scores():
+			return self
 		if not self.appraisal_template:
 			return
 
@@ -204,6 +229,10 @@ class Appraisal(Document, AppraisalMixin):
 
 			sanitized_formula = sanitize_expression(formula)
 			final_score = frappe.safe_eval(sanitized_formula, data)
+		elif self.from_monthly_scores:
+			final_score = flt(self.total_score)
+			if flt(self.avg_feedback_score):  # counts where somebody gave it
+				final_score = (final_score + flt(self.avg_feedback_score)) / 2
 		else:
 			final_score = (flt(self.total_score) + flt(self.avg_feedback_score) + flt(self.self_score)) / 3
 
@@ -237,6 +266,10 @@ class Appraisal(Document, AppraisalMixin):
 		return feedback
 
 	def set_goal_score(self, update=False):
+		if self.from_monthly_scores:
+			self.calculate_total_score()
+			return self
+
 		for kra in self.appraisal_kra:
 			# update progress for all goals as KRA linked could be removed or changed
 			Goal = frappe.qb.DocType("Goal")

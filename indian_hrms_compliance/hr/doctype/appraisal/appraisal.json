@@ -23,6 +23,7 @@
   "kra_tab",
   "appraisal_template",
   "rate_goals_manually",
+  "from_monthly_scores",
   "section_break_kras",
   "appraisal_kra",
   "goal_score_percentage",
@@ -159,7 +160,8 @@
    "fieldname": "self_score",
    "fieldtype": "Float",
    "label": "Total Self Score",
-   "read_only": 1
+   "read_only": 1,
+   "depends_on": "eval:!doc.from_monthly_scores"
   },
   {
    "fieldname": "avg_feedback_score",
@@ -190,7 +192,7 @@
    "fieldtype": "Link",
    "in_standard_filter": 1,
    "label": "Appraisal Template",
-   "mandatory_depends_on": "eval:!doc.__islocal",
+   "mandatory_depends_on": "eval:!doc.__islocal && !doc.from_monthly_scores",
    "oldfieldname": "kra_template",
    "oldfieldtype": "Link",
    "options": "Appraisal Template"
@@ -246,7 +248,8 @@
    "fieldname": "rate_goals_manually",
    "fieldtype": "Check",
    "label": "Rate Goals Manually",
-   "read_only": 1
+   "read_only": 1,
+   "depends_on": "eval:!doc.from_monthly_scores"
   },
   {
    "fieldname": "start_date",
@@ -277,7 +280,8 @@
   {
    "fieldname": "self_ratings",
    "fieldtype": "Table",
-   "options": "Employee Feedback Rating"
+   "options": "Employee Feedback Rating",
+   "depends_on": "eval:!doc.from_monthly_scores"
   },
   {
    "fieldname": "section_break_aeb0",
@@ -291,6 +295,16 @@
    "in_list_view": 1,
    "label": "Final Score",
    "read_only": 1
+  },
+  {
+   "fieldname": "from_monthly_scores",
+   "fieldtype": "Check",
+   "label": "From Monthly Scores",
+   "read_only": 1,
+   "no_copy": 1,
+   "default": "0",
+   "depends_on": "from_monthly_scores",
+   "description": "The KRAs and their scores are those of the months in this cycle. They are not rated by hand."
   }
  ],
  "icon": "fa fa-thumbs-up",
@@ -298,7 +312,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2025-09-24 15:40:29.669135",
+ "modified": "2026-12-27 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Appraisal",

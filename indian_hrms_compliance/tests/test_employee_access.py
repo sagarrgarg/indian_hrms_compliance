@@ -9,7 +9,7 @@ import frappe
 from frappe.permissions import get_role_permissions
 from frappe.utils import today
 
-from indian_hrms_compliance.api import bounce_task, file_grievance, get_my_profile_details
+from indian_hrms_compliance.api import file_grievance, get_my_profile_details
 from indian_hrms_compliance.hr import employee_access
 from indian_hrms_compliance.hr.employee_records import OWN, TEAM
 from indian_hrms_compliance.overrides.employee_master import get_timeline_data
@@ -319,23 +319,6 @@ class TestEmployeeAccess(HiringFixtures):
 		self.as_user(STAFF)
 		mine = get_my_profile_details()
 		self.assertEqual((mine["name"], mine["bank_ac_no"]), (self.staff, "111122223333"))
-
-	def test_a_finished_task_is_not_bounced_back(self):
-		def goal(name, employee, **extra):
-			frappe.get_doc(
-				{"doctype": "Goal", "name": name, "goal_name": name, "employee": employee, **extra}
-			).db_insert()
-
-		goal("ZZ-PARENT", self.manager)
-		goal("ZZ-TASK", self.staff, goal_type="Task Instance", accountable_parent="ZZ-PARENT")
-		self.as_user(STAFF)
-		with patch.object(frappe.db, "commit"):
-			for status in ("Completed", "Closed"):
-				frappe.db.set_value("Goal", "ZZ-TASK", "status", status)
-				self.assertRaises(frappe.ValidationError, bounce_task, "ZZ-TASK", "Not mine")
-			frappe.db.set_value("Goal", "ZZ-TASK", "status", "Pending")
-			bounce_task("ZZ-TASK", "Not mine")
-		self.assertEqual(frappe.db.get_value("Goal", "ZZ-TASK", "employee"), self.manager)
 
 	def test_the_attendance_dates_on_the_form_are_not_for_everybody(self):
 		self.as_user(OUTSIDE)

@@ -1,0 +1,70 @@
+{
+ "actions": [],
+ "creation": "2026-12-27 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "editable_grid": 1,
+ "field_order": [
+  "kra",
+  "weight",
+  "measured",
+  "score",
+  "detail"
+ ],
+ "fields": [
+  {
+   "fieldname": "kra",
+   "fieldtype": "Link",
+   "label": "KRA",
+   "options": "KRA",
+   "in_list_view": 1,
+   "columns": 3,
+   "read_only": 1
+  },
+  {
+   "fieldname": "weight",
+   "fieldtype": "Percent",
+   "label": "Weight %",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "measured",
+   "fieldtype": "Check",
+   "label": "Measured",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1,
+   "description": "Off: nothing of it fell due in the month, so it does not count."
+  },
+  {
+   "fieldname": "score",
+   "fieldtype": "Percent",
+   "label": "Score %",
+   "in_list_view": 1,
+   "columns": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "detail",
+   "fieldtype": "Small Text",
+   "label": "What Was Measured",
+   "in_list_view": 1,
+   "columns": 4,
+   "read_only": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-27 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "HR",
+ "name": "Monthly Score KRA",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1
+}

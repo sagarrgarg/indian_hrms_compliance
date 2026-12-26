@@ -208,6 +208,7 @@ permission_query_conditions = {
 	"HRMS Notice": "indian_hrms_compliance.hr.doctype.hrms_notice.hrms_notice.get_permission_query_conditions",
 	"Employee Policy Acknowledgement": "indian_hrms_compliance.hr.doctype.employee_policy_acknowledgement.employee_policy_acknowledgement.get_permission_query_conditions",
 	"Goal": "indian_hrms_compliance.overrides.goal.get_permission_query_conditions",
+	"Monthly Score": "indian_hrms_compliance.hr.doctype.monthly_score.monthly_score.get_permission_query_conditions",
 	"POSH Complaint": "indian_hrms_compliance.overrides.posh_access.posh_complaint_query",
 	"Job Requisition": "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.get_permission_query_conditions",
 	"Job Opening": "indian_hrms_compliance.hr.doctype.job_requisition.job_requisition.opening_query_conditions",
@@ -227,6 +228,7 @@ has_permission = {
 	"HRMS Policy": "indian_hrms_compliance.hr.doctype.hrms_policy.hrms_policy.has_permission",
 	"HRMS Notice": "indian_hrms_compliance.hr.doctype.hrms_notice.hrms_notice.has_permission",
 	"Employee Policy Acknowledgement": "indian_hrms_compliance.hr.doctype.employee_policy_acknowledgement.employee_policy_acknowledgement.has_permission",
+	"Monthly Score": "indian_hrms_compliance.hr.doctype.monthly_score.monthly_score.has_permission",
 	"POSH Complaint": "indian_hrms_compliance.overrides.posh_access.posh_complaint_has_permission",
 	# Row-level teeth for Task Instances — query conditions only scope reads, so
 	# without this an Employee could save any other employee's Task Instance.
@@ -674,6 +676,8 @@ scheduler_events = {
 		"indian_hrms_compliance.hr.doctype.hrms_task.hrms_task.send_upcoming_task_reminders",
 		"indian_hrms_compliance.hr.doctype.hrms_task.hrms_task.send_overdue_task_reminders",
 		"indian_hrms_compliance.hr.doctype.hrms_task.hrms_task.archive_old_completed_task_instances",
+		# from the 5th on: the month before, for everybody it is not fixed for yet
+		"indian_hrms_compliance.hr.scores.fix_scores",
 		"indian_hrms_compliance.hr.doctype.org_integrity_finding.org_integrity_finding.run_org_integrity_check",
 		"indian_hrms_compliance.overrides.grievance_workflow.send_overdue_grievance_reminders",
 		"indian_hrms_compliance.hr.doctype.posh_complaint.posh_complaint.send_posh_overdue_reminders",
@@ -693,7 +697,6 @@ scheduler_events = {
 	],
 	"weekly": [
 		"indian_hrms_compliance.controllers.employee_reminders.send_reminders_in_advance_weekly",
-		"indian_hrms_compliance.hr.doctype.kpi_snapshot.kpi_snapshot.snapshot_kpis",
 	],
 	"monthly": [
 		"indian_hrms_compliance.controllers.employee_reminders.send_reminders_in_advance_monthly",

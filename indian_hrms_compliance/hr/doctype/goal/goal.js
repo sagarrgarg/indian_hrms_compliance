@@ -101,56 +101,33 @@ frappe.ui.form.on("Goal", {
 			frm.doc.goal_type === "Task Instance" &&
 			!["Completed", "Closed", "Archived"].includes(doc_status);
 		if (routable) {
-			frm.add_custom_button(
-				__("Delegate…"),
-				() => {
-					const d = new frappe.ui.Dialog({
-						title: __("Delegate task"),
-						fields: [
+			// the people it may go to: those under the user, or the company for HR
+			frappe
+				.xcall("indian_hrms_compliance.hr.task_moves.people_to_give", { goal_name: frm.doc.name })
+				.then((people) => {
+					if (!people.length || frm.doc.__unsaved) return;
+					frm.add_custom_button(__("Give to Someone Else"), () =>
+						frappe.prompt(
 							{
-								fieldname: "employee",
-								fieldtype: "Link",
-								options: "Employee",
-								label: __("To (your direct report)"),
+								fieldname: "to_employee",
+								fieldtype: "Autocomplete",
+								label: __("Employee"),
+								options: people,
 								reqd: 1,
-								get_query: () => ({
-									filters: { status: "Active", company: frm.doc.company },
-								}),
 							},
-						],
-						primary_action_label: __("Delegate"),
-						primary_action(values) {
-							frappe.call({
-								method: "indian_hrms_compliance.api.reassign_task_instance",
-								args: { goal_name: frm.doc.name, to_employee: values.employee },
-								freeze: true,
-								callback: () => {
-									d.hide();
-									frappe.show_alert({ message: __("Delegated"), indicator: "green" });
-									frm.reload_doc();
-								},
-							});
-						},
-					});
-					d.show();
-				},
-				__("Assign"),
-			);
-			frm.add_custom_button(
-				__("Assign to me"),
-				() => {
-					frappe.call({
-						method: "indian_hrms_compliance.api.reassign_task_instance",
-						args: { goal_name: frm.doc.name },
-						freeze: true,
-						callback: () => {
-							frappe.show_alert({ message: __("Assigned to you"), indicator: "green" });
-							frm.reload_doc();
-						},
-					});
-				},
-				__("Assign"),
-			);
+							(values) =>
+								frappe
+									.call({
+										method: "indian_hrms_compliance.api.reassign_task_instance",
+										args: { goal_name: frm.doc.name, ...values },
+										freeze: true,
+									})
+									.then(() => frm.reload_doc()),
+							__("Give to Someone Else"),
+							__("Give"),
+						),
+					);
+				});
 		}
 
 		// the SOP of the job one click away, as the app shows it inside the job

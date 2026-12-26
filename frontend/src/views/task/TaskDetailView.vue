@@ -144,95 +144,21 @@
 						</ul>
 					</div>
 
-					<!-- This instance is already split across the team. -->
+					<div
+						v-if="task.cannot_do_reason"
+						class="flex flex-col gap-1 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"
+					>
+						<span class="font-semibold">{{ __("Cannot be done. Your manager decides.") }}</span>
+						<span>{{ task.cannot_do_reason }}</span>
+					</div>
+
+					<!-- Parts of it went to other people before: it is done when theirs are -->
 					<div
 						v-if="task.has_distributed_children"
 						class="flex flex-row items-center gap-2 rounded border border-blue-200 bg-blue-50 p-3 text-sm text-blue-900"
 					>
 						<FeatherIcon name="users" class="h-4 w-4 shrink-0" />
-						<span>{{ __("Distributed to your reports — completes when they all finish.") }}</span>
-					</div>
-
-					<!-- Head: distribute this Accountable instance to reports. -->
-					<div
-						v-else-if="canDistribute && !isLocked"
-						class="flex flex-col gap-2 bg-white rounded p-4"
-					>
-						<span class="text-sm font-semibold text-gray-800">{{ __("Distribute to your team") }}</span>
-						<span class="text-xs text-gray-500">
-							{{ __("Split this into sub-tasks for your reports, or just do it yourself below.") }}
-						</span>
-						<label
-							v-for="m in myReports"
-							:key="m.name"
-							class="flex flex-row items-center gap-2 text-sm text-gray-800"
-						>
-							<input type="checkbox" :value="m.name" v-model="selectedReports" />
-							{{ m.employee_name }}
-						</label>
-						<span v-if="!myReports.length" class="text-xs text-gray-400">
-							{{ __("You have no direct reports to distribute to.") }}
-						</span>
-						<Button
-							v-if="myReports.length"
-							variant="subtle"
-							:loading="distributing"
-							:disabled="!selectedReports.length"
-							@click="onDistribute"
-						>
-							{{ __("Distribute to {0} report(s)", [selectedReports.length]) }}
-						</Button>
-					</div>
-
-					<!-- Report: bounce a distributed sub-task back to the head. -->
-					<div v-if="task.is_distributed_child && !isLocked" class="flex justify-end">
-						<Button variant="ghost" class="text-amber-700" @click="onBounce">
-							<template #prefix><FeatherIcon name="corner-up-left" class="h-4 w-4" /></template>
-							{{ __("Bounce back to manager") }}
-						</Button>
-					</div>
-
-					<!-- Delegate the whole instance to one direct report — distinct
-					     from Distribute, which splits it into sub-tasks. Reuses the
-					     same reports list the Distribute panel loads. -->
-					<div
-						v-if="canDelegate && myReports.length"
-						class="flex flex-col gap-2 bg-white rounded p-4"
-					>
-						<span class="text-sm font-semibold text-gray-800">{{ __("Delegate to a report") }}</span>
-						<span class="text-xs text-gray-500">
-							{{ __("Hand this task over to one of your direct reports.") }}
-						</span>
-						<FormControl
-							type="autocomplete"
-							:options="reportOptions"
-							v-model="delegateTo"
-							:placeholder="__('Select a report')"
-						/>
-						<Button
-							variant="subtle"
-							:loading="reassigning"
-							:disabled="!delegateTo?.value"
-							@click="onDelegate"
-						>
-							<template #prefix><FeatherIcon name="user-plus" class="h-4 w-4" /></template>
-							{{ __("Delegate") }}
-						</Button>
-					</div>
-
-					<!-- Pull this instance back to yourself. Allowed for the delegator,
-					     a manager above the current doer, or HR — the server enforces
-					     it and rejects with a clear message otherwise. -->
-					<div v-if="!isLocked" class="flex justify-end">
-						<Button
-							variant="ghost"
-							class="text-blue-700"
-							:loading="reassigning"
-							@click="onAssignToMe"
-						>
-							<template #prefix><FeatherIcon name="user-check" class="h-4 w-4" /></template>
-							{{ __("Assign to me") }}
-						</Button>
+						<span>{{ __("Parts of it are with your people. It is done when theirs are.") }}</span>
 					</div>
 
 					<div v-if="!isLocked" class="flex flex-col gap-4">
@@ -280,7 +206,9 @@
 						/>
 					</div>
 
-					<div v-else class="flex flex-col gap-3 bg-gray-50 rounded p-4 border">
+					<GiveJob v-if="!isLocked" :job="task.name" @given="onGiven" />
+
+					<div v-if="isLocked" class="flex flex-col gap-3 bg-gray-50 rounded p-4 border">
 						<div
 							v-if="task.numeric_value || (task.completion_type === 'Numeric Entry' && (isClosed || isAwaiting))"
 							class="flex flex-row justify-between"
@@ -311,7 +239,15 @@
 		</ion-content>
 
 		<ion-footer v-if="task && !isLocked" class="ion-no-border">
-			<div class="w-full sm:max-w-3xl sm:mx-auto bg-white p-4 border-t">
+			<div class="w-full sm:max-w-3xl sm:mx-auto bg-white p-4 border-t flex flex-row gap-3">
+				<Button
+					variant="subtle"
+					class="w-1/3 py-5 text-base"
+					:loading="cannotDo.loading"
+					@click="onCannotDo"
+				>
+					{{ __("Can't Do") }}
+				</Button>
 				<Button
 					variant="solid"
 					class="w-full py-5 text-base"
@@ -319,7 +255,7 @@
 					:disabled="isSubmitDisabled"
 					@click="onComplete"
 				>
-					{{ requiresApproval ? __("Submit for Approval") : __("Mark Complete") }}
+					{{ requiresApproval ? __("Done, for Approval") : __("Done") }}
 				</Button>
 			</div>
 		</ion-footer>
@@ -365,10 +301,11 @@
 <script setup>
 import { inject, computed, ref, watch, reactive } from "vue"
 import { useRouter } from "vue-router"
-import { IonPage, IonHeader, IonContent, IonFooter, IonBadge } from "@ionic/vue"
+import { IonPage, IonHeader, IonContent, IonFooter, IonBadge, alertController } from "@ionic/vue"
 import { Button, FormControl, FeatherIcon, toast, createResource } from "frappe-ui"
 
 import EmptyState from "@/components/EmptyState.vue"
+import GiveJob from "@/components/GiveJob.vue"
 import { FileAttachment } from "@/composables"
 
 import {
@@ -376,10 +313,7 @@ import {
 	myTaskSummary,
 	completeTask,
 	reopenTask,
-	myTeam,
-	distributeTask,
-	bounceTask,
-	reassignTask,
+	cannotDo,
 } from "@/data/tasks"
 import { employees } from "@/data/employees"
 import { showError, showSuccess } from "@/utils/toasts"
@@ -410,82 +344,32 @@ const employeeOptions = computed(() =>
 const task = computed(() => tasks.data?.find((t) => t.name === props.id))
 const requiresApproval = computed(() => !!task.value?.requires_approval)
 
-// --- Head distribution (Assign-to-Head) ---
-const distributing = ref(false)
-const selectedReports = ref([])
-const myReports = computed(() => (myTeam.data || []).filter((m) => !m.is_self))
-const canDistribute = computed(
-	() => !!task.value?.can_distribute && !task.value?.has_distributed_children,
-)
-async function onDistribute() {
-	if (!selectedReports.value.length) return
-	distributing.value = true
-	try {
-		await distributeTask.submit({ goal_name: task.value.name, employees: selectedReports.value })
-		tasks.reload()
-		selectedReports.value = []
-		showSuccess(__("Distributed to your reports"))
-	} catch (e) {
-		showError(e?.messages?.[0] || __("Could not distribute"))
-	} finally {
-		distributing.value = false
-	}
-}
-async function onBounce() {
-	const reason = window.prompt(__("Why are you bouncing this back to your manager?"))
-	if (!reason || !reason.trim()) return
-	try {
-		await bounceTask.submit({ goal_name: task.value.name, comment: reason })
-		tasks.reload()
-		router.back()
-		showSuccess(__("Bounced back to your manager"))
-	} catch (e) {
-		showError(e?.messages?.[0] || __("Could not bounce"))
-	}
+function onGiven() {
+	tasks.reload()
+	myTaskSummary.reload()
+	router.back()
 }
 
-// --- Re-route a single instance: delegate to a report, or pull it back to me. ---
-const reassigning = ref(false)
-const delegateTo = ref(null)
-// Same direct-reports source the Distribute panel uses (myReports off myTeam).
-const reportOptions = computed(() =>
-	myReports.value.map((m) => ({ label: m.employee_name, value: m.name })),
-)
-// Delegate applies to a plain open instance you own — not a distributed parent
-// (auto-completed from children) or a sub-task already routed to you.
-const canDelegate = computed(
-	() =>
-		!isLocked.value &&
-		!task.value?.is_distributed_child &&
-		!task.value?.has_distributed_children,
-)
-async function onDelegate() {
-	if (!delegateTo.value?.value) return
-	reassigning.value = true
+async function onCannotDo() {
+	const alert = await alertController.create({
+		header: __("Why can't you do it?"),
+		message: __("Your manager gives it to somebody else, or decides that it is not needed."),
+		inputs: [{ name: "reason", type: "textarea" }],
+		buttons: [
+			{ text: __("Cancel"), role: "cancel" },
+			{ text: __("Send"), role: "confirm" },
+		],
+	})
+	await alert.present()
+	const { role, data } = await alert.onDidDismiss()
+	const reason = (data?.values?.reason || "").trim()
+	if (role !== "confirm" || !reason) return
 	try {
-		await reassignTask.submit({ goal_name: task.value.name, to_employee: delegateTo.value.value })
+		await cannotDo.submit({ goal_name: task.value.name, reason })
 		tasks.reload()
-		myTaskSummary.reload()
-		delegateTo.value = null
-		showSuccess(__("Delegated to your report"))
-		router.back()
+		showSuccess(__("Sent to your manager"))
 	} catch (e) {
-		showError(e?.messages?.[0] || __("Could not delegate"))
-	} finally {
-		reassigning.value = false
-	}
-}
-async function onAssignToMe() {
-	reassigning.value = true
-	try {
-		await reassignTask.submit({ goal_name: task.value.name })
-		tasks.reload()
-		myTaskSummary.reload()
-		showSuccess(__("Assigned to you"))
-	} catch (e) {
-		showError(e?.messages?.[0] || __("Could not assign"))
-	} finally {
-		reassigning.value = false
+		showError(e?.messages?.[0] || __("Could not send"))
 	}
 }
 

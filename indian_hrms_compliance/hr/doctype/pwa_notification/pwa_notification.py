@@ -54,6 +54,10 @@ class PWANotification(Document):
 		elif self.reference_document_type == "Goal":
 			# Task Instances are Goals under the hood; the PWA routes them at /tasks.
 			return f"{base_url}/tasks/{self.reference_document_name}"
+		elif self.reference_document_type in ("KRA Assignment", "Monthly Score"):
+			return f"{base_url}/tasks"
+		elif self.reference_document_type == "Compliance Filing":
+			return f"{base_url}/due/{quote(self.reference_document_name, safe='')}"
 		elif self.reference_document_type == "HRMS Notice":
 			return f"{base_url}/notices/{self.reference_document_name}"
 		elif self.reference_document_type == "Training Event":

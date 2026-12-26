@@ -69,6 +69,7 @@ class Goal(NestedSet):
 			"approved_by",
 			"approved_at",
 			"approval_notes",
+			"cannot_do_reason",
 		)
 		for f in stamp_fields:
 			if not self.meta.has_field(f):
@@ -102,7 +103,19 @@ class Goal(NestedSet):
 						title=_("Not Allowed"),
 					)
 
-		# 3. An approval-gated instance may not reach Completed without a sign-off.
+		# 3. Closed means not needed, and counts for nobody. That is for the manager to say
+		#    (hr/task_moves.py), or for HR about somebody else.
+		if self.status == "Closed" and (not before or before.status != "Closed"):
+			user = frappe.session.user
+			own = frappe.db.get_value("Employee", self.employee, "user_id") == user
+			if own or not {"HR Manager", "HR User", "System Manager"} & set(frappe.get_roles(user)):
+				frappe.throw(
+					_("Say that you cannot do it. Your manager decides whether it is needed."),
+					frappe.PermissionError,
+					title=_("Not Allowed"),
+				)
+
+		# 4. An approval-gated instance may not reach Completed without a sign-off.
 		#    `task_template` is now proven unchanged (frozen above), so reading
 		#    requires_approval from it is trustworthy.
 		if is_done(self) and not self.get("approved_by"):

@@ -49,6 +49,12 @@ const routes = [
 		component: () => import("@/views/task/TaskDetailView.vue"),
 	},
 	{
+		name: "DueView",
+		path: "/due/:id",
+		props: true,
+		component: () => import("@/views/task/DueView.vue"),
+	},
+	{
 		name: "ExitDashboard",
 		path: "/exit",
 		component: () => import("@/views/exit/Dashboard.vue"),

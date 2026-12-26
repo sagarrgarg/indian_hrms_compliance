@@ -148,6 +148,10 @@ function markAsRead(name) {
 const SCREENS = {
 	"POSH Complaint": (name) => name && { name: "POSHDetailView", params: { id: name } },
 	Goal: (name) => name && { name: "TaskDetailView", params: { id: name } },
+	// one's work, its score, and what has to be filed or renewed
+	"KRA Assignment": () => ({ name: "TasksDashboard" }),
+	"Monthly Score": () => ({ name: "TasksDashboard" }),
+	"Compliance Filing": (name) => name && { name: "DueView", params: { id: name } },
 	"Exit Request": () => ({ name: "ExitDashboard" }),
 	"Employee Grievance": () => ({ name: "GrievancesDashboard" }),
 	"Employee Policy Acknowledgement": () => ({ name: "PoliciesDashboard" }),

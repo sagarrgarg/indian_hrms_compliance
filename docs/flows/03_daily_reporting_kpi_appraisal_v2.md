@@ -279,7 +279,7 @@ On Task Instance approve/submit:
 ```
 
 **As built (2026-12-26, `hr/kpi.py`)**: one module scores tasks and KPIs for the Appraisal, the
-weekly KPI Snapshot (scorecard in the app), the Task Compliance report and the dashboards.
+score of the month ([Flow 6](06_work_sop_compliance.md)), the Task Compliance report and the dashboards.
 
 - **Done** is Completed, or Archived at 100% progress. The housekeeping archives finished tasks after
   90 days; they stay done, and their evidence stays in the control register and the evidence export.
@@ -294,8 +294,7 @@ weekly KPI Snapshot (scorecard in the app), the Task Compliance report and the d
 - **Better When** on the HRMS Task: with "Lower is better" the target is a limit. At or under it is
   100%, twice the limit is 50%, and a limit of 0 means none allowed. A missed reading does not widen
   a limit.
-- **The scorecard** measures a month at least, and scores the last period again for two weeks after it
-  ended, for readings that came late.
+- **Not needed** is Closed by the manager. It counts for nobody.
 
 **Days off**: a daily task is not made for a holiday or weekly off of the employee (Holiday List
 Assignment, Employee, then Company). Each night the scheduler also takes away daily tasks nobody has

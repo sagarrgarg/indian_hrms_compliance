@@ -1,5 +1,5 @@
 <template>
-	<BaseLayout :pageTitle="__('My Tasks')" back>
+	<BaseLayout :pageTitle="__('My Work')" back>
 		<template #body>
 			<div class="flex flex-col mt-5 mb-7 px-4 py-2 gap-5">
 				<!-- Summary tiles -->
@@ -26,6 +26,13 @@
 					/>
 				</div>
 
+				<WorkToAccept
+					v-for="sheet in work.to_accept || []"
+					:key="sheet.name"
+					:sheet="sheet"
+					@done="myWork.reload()"
+				/>
+
 				<!-- Always-visible primary action: self-assign or assign to team -->
 				<button
 					class="flex items-center justify-center gap-2 w-full py-3 rounded-xl bg-indigo-600 text-white text-sm font-medium active:scale-[0.99]"
@@ -40,33 +47,31 @@
 					:message="__('Loading your tasks...')"
 				/>
 
-				<!-- KPI scorecard — target vs actual, live between appraisals -->
-				<div v-if="scorecard.length" class="flex flex-col gap-2">
-					<div class="text-sm font-semibold text-gray-800">{{ __("Scorecard") }}</div>
-					<div
-						v-for="c in scorecard"
-						:key="c.task_template"
-						class="bg-white rounded-lg border border-gray-100 p-3 flex flex-col gap-1"
+				<!-- What has to be filed or renewed: it hangs on the KRA, or on the person -->
+				<div v-if="work.due?.length" class="flex flex-col gap-2">
+					<h3 class="text-base font-semibold text-gray-900">
+						{{ __("Returns and Documents") }}
+						<span class="text-sm font-normal text-gray-500">({{ work.due.length }})</span>
+					</h3>
+					<router-link
+						v-for="row in work.due"
+						:key="row.name"
+						:to="{ name: 'DueView', params: { id: row.name } }"
+						class="flex items-center justify-between bg-white rounded p-4"
 					>
-						<div class="flex flex-row items-center justify-between">
-							<span class="text-sm text-gray-800 truncate">{{ c.task_name }}</span>
-							<span
-								class="text-sm font-semibold"
-								:class="(c.achievement_pct||0) >= 90 ? 'text-green-600' : (c.achievement_pct||0) >= 70 ? 'text-amber-600' : 'text-red-600'"
-							>{{ Math.round(c.achievement_pct || 0) }}%</span>
-						</div>
-						<div class="flex flex-row items-center justify-between text-xs text-gray-500">
-							<span>{{ __("Actual") }} {{ c.actual_value }} / {{ c.kpi_direction === "Lower is better" ? __("At most") : __("Target") }} {{ c.target_value }} {{ c.measurement_unit || "" }}</span>
-							<span>{{ c.period_label }}</span>
-						</div>
-						<div class="h-1.5 rounded-full bg-gray-100 overflow-hidden">
-							<div
-								class="h-full rounded-full"
-								:class="(c.achievement_pct||0) >= 90 ? 'bg-green-500' : (c.achievement_pct||0) >= 70 ? 'bg-amber-500' : 'bg-red-500'"
-								:style="{ width: Math.min(100, Math.max(2, c.achievement_pct || 0)) + '%' }"
-							/>
-						</div>
-					</div>
+						<span class="flex flex-col gap-0.5">
+							<span class="text-base font-medium text-gray-800">
+								{{ row.title }}{{ row.period ? ` · ${row.period}` : "" }}
+							</span>
+							<span class="text-xs text-gray-500">{{ row.company }}</span>
+						</span>
+						<span
+							class="shrink-0 text-sm font-medium"
+							:class="row.days_left < 0 ? 'text-red-600' : row.days_left <= 7 ? 'text-amber-600' : 'text-gray-600'"
+						>
+							{{ whenDue(row) }}
+						</span>
+					</router-link>
 				</div>
 
 				<!-- Stacked sections — partitioned so a task appears in exactly one bucket -->
@@ -104,9 +109,31 @@
 					:collapsible="true"
 				/>
 
+				<!-- What the month scores so far, and the months before -->
+				<MonthScore v-if="work.month || work.fixed?.length" :month="work.month" :fixed="work.fixed || []" />
+
+				<!-- A manager writes one line on each month of their people -->
+				<div v-if="work.notes?.length" class="flex flex-col gap-2">
+					<h3 class="text-base font-semibold text-gray-900">{{ __("Write a Note") }}</h3>
+					<button
+						v-for="row in work.notes"
+						:key="row.name"
+						class="flex items-center justify-between bg-white rounded p-4 text-left"
+						@click="writeNote(row)"
+					>
+						<span class="flex flex-col gap-0.5">
+							<span class="text-base font-medium text-gray-800">{{ row.employee_name }}</span>
+							<span class="text-xs text-gray-500">{{ row.label }}</span>
+						</span>
+						<span class="text-sm font-semibold text-gray-700">{{ Math.round(row.score) }}%</span>
+					</button>
+				</div>
+
 				<EmptyState
 					v-if="
 						!myTasksDashboard.loading &&
+						!work.due?.length &&
+						!work.to_accept?.length &&
 						!overdue.length &&
 						!today.length &&
 						!adhoc.length &&
@@ -122,15 +149,20 @@
 
 <script setup>
 import { computed, h, inject, onMounted, onBeforeUnmount } from "vue"
-import { FeatherIcon } from "frappe-ui"
+import { alertController } from "@ionic/vue"
+import { FeatherIcon, createResource } from "frappe-ui"
 
+const __ = inject("$translate")
 const socket = inject("$socket")
 
 import BaseLayout from "@/components/BaseLayout.vue"
 import EmptyState from "@/components/EmptyState.vue"
+import MonthScore from "@/components/MonthScore.vue"
 import TaskCard from "@/components/TaskCard.vue"
+import WorkToAccept from "@/components/WorkToAccept.vue"
 
-import { myTasksDashboard, myScorecard } from "@/data/tasks"
+import { myTasksDashboard, myWork } from "@/data/tasks"
+import { showError, showSuccess } from "@/utils/toasts"
 
 // --- Small inline components -------------------------------------------------
 
@@ -187,13 +219,44 @@ TaskSection.props = ["title", "subtitle", "tasks", "indicator", "emptyHint", "co
 // --- State -----------------------------------------------------------------
 
 const data = computed(() => myTasksDashboard.data || {})
-const scorecard = computed(() => myScorecard.data || [])
+const work = computed(() => myWork.data || {})
 const summary = computed(() => data.value.summary || {})
 const today = computed(() => data.value.today || [])
 const adhoc = computed(() => data.value.adhoc || [])
 const upcoming = computed(() => data.value.upcoming || [])
 const overdue = computed(() => data.value.overdue || [])
 const completedWeek = computed(() => data.value.completed_week || [])
+
+function whenDue(row) {
+	if (row.days_left < 0) return __("{0} days late", [-row.days_left])
+	return row.days_left === 0 ? __("Today") : __("in {0} days", [row.days_left])
+}
+
+const noteResource = createResource({
+	url: "indian_hrms_compliance.hr.doctype.monthly_score.monthly_score.write_note",
+})
+async function writeNote(row) {
+	const alert = await alertController.create({
+		header: `${row.employee_name}, ${row.label}`,
+		message: __("What went well, and what to do better next month."),
+		inputs: [{ name: "note", type: "textarea" }],
+		buttons: [
+			{ text: __("Cancel"), role: "cancel" },
+			{ text: __("Save"), role: "confirm" },
+		],
+	})
+	await alert.present()
+	const { role, data: given } = await alert.onDidDismiss()
+	const note = (given?.values?.note || "").trim()
+	if (role !== "confirm" || !note) return
+	try {
+		await noteResource.submit({ name: row.name, note })
+		showSuccess(__("Saved"))
+		myWork.reload()
+	} catch (e) {
+		showError(e?.messages?.[0] || __("Could not save"))
+	}
+}
 
 // Goal is the only doctype that lands new tasks here (Task Instance = Goal).
 // Subscribing makes externally-created tasks (scheduler, manager, etc.) show
@@ -202,6 +265,7 @@ function onGoalUpdate(d) {
 	if (d?.doctype === "Goal") myTasksDashboard.reload()
 }
 onMounted(() => {
+	myWork.reload()
 	socket.emit("doctype_subscribe", "Goal")
 	socket.on("list_update", onGoalUpdate)
 })

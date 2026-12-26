@@ -15,7 +15,6 @@ from frappe.utils import add_days, get_datetime, getdate
 from indian_hrms_compliance import api
 from indian_hrms_compliance.api import governance
 from indian_hrms_compliance.hr.doctype.hrms_task import hrms_task
-from indian_hrms_compliance.hr.doctype.kpi_snapshot import kpi_snapshot
 from indian_hrms_compliance.hr.kpi import (
 	DONE_SQL,
 	LOWER_IS_BETTER,
@@ -324,8 +323,9 @@ class TestTaskScores(HiringFixtures):
 		self.months(task, [100])
 		self.goal(task, date(2025, 2, 10), status="Archived", progress=0, submitted_at=None)
 		self.goal(task, date(2025, 3, 10), status="Closed")
-		self.assertEqual(kra_compliance(self.worker, *YEAR)[self.kra], self.counts(1, 2, 0, 33.3))
-		self.assertEqual(self.report().overdue, 2)
+		# the closed one was not needed (hr/task_moves.py)
+		self.assertEqual(kra_compliance(self.worker, *YEAR)[self.kra], self.counts(1, 1, 0, 50))
+		self.assertEqual(self.report().overdue, 1)
 
 	def test_what_is_not_due_yet_counts_neither_way(self):
 		task = self.task()
@@ -525,74 +525,7 @@ class TestTaskScores(HiringFixtures):
 		held = [r.delegated_from for r in self.made(task) if r.employee == self.manager]
 		self.assertCountEqual(held, [None, self.worker])
 
-	# ------------------------------------------------------------ scorecard, appraisal
-	def snapshots(self, task, on):
-		with (
-			patch.object(kpi_snapshot, "today", return_value=on),
-			patch.object(hrms_task, "today", return_value=on),
-		):
-			kpi_snapshot.snapshot_kpis()
-		return frappe.get_all(
-			"KPI Snapshot",
-			filters={"task_template": task.name},
-			fields=["period_label", "snapshot_date", "target_value", "actual_value", "achievement_pct"],
-			order_by="snapshot_date asc",
-		)
-
-	def test_the_scorecard_adds_up_the_month_and_closes_the_last_one(self):
-		task = self.task(frequency="Daily", target_value=10)
-		for day in (date(2025, 6, 2), date(2025, 6, 3)):
-			self.goal(task, day, 10)
-		rows = self.snapshots(task, "2025-06-08")
-		self.assertEqual(
-			[(r.period_label, r.target_value, r.achievement_pct) for r in rows], [("June 2025", 20, 100)]
-		)
-
-		self.goal(task, date(2025, 6, 30), 40)
-		self.goal(task, date(2025, 7, 1), 5)
-		rows = self.snapshots(task, "2025-07-06")
-		self.assertEqual(
-			[(r.period_label, getdate(r.snapshot_date), r.achievement_pct) for r in rows],
-			[("June 2025", date(2025, 6, 30), 200), ("July 2025", date(2025, 7, 6), 50)],
-		)
-		# a changed target counts for the work given out from then on
-		frappe.db.set_value("HRMS Task", task.name, "target_value", 20)
-		self.goal(task, date(2025, 7, 2), 10)
-		rows = self.snapshots(task, "2025-07-20")
-		self.assertEqual([(r.target_value, r.achievement_pct) for r in rows], [(30, 200), (30, 50)])
-
-	def test_the_scorecard_shows_a_limit_of_none(self):
-		task = self.task(target_value=0, kpi_direction=LOWER_IS_BETTER)
-		self.goal(task, MONDAY, 0)
-		self.goal(self.task(target_value=0), MONDAY, 5)  # no target: nothing to score
-		self.assertEqual([r.achievement_pct for r in self.snapshots(task, "2025-06-22")], [100])
-		with (
-			patch.object(governance, "profile_at_least", return_value=True),
-			patch.object(api, "get_current_employee", return_value=self.worker),
-		):
-			cards = api.get_my_scorecard()
-		self.assertEqual(
-			[(c["task_template"], c["kpi_direction"]) for c in cards], [(task.name, LOWER_IS_BETTER)]
-		)
-
-	def test_the_window_follows_a_longer_target_period(self):
-		task = frappe._dict(kpi_rollup_method="Sum")
-		with (
-			patch.object(kpi_snapshot, "today", return_value="2025-06-22"),
-			patch.object(hrms_task, "today", return_value="2025-06-22"),
-		):
-			for frequency, period, labels in (
-				("Daily", "Per Period", ["June 2025"]),
-				("Weekly", "Per Period", ["Week 24 2025", "Week 25 2025"]),
-				("Weekly", "Per Month", ["June 2025"]),
-				("Monthly", "Per Year", ["2025"]),
-				("Yearly", "Per Month", ["2025"]),
-				("On-demand", "Per Month", ["June 2025"]),
-				("On-demand", "Per Period", ["Last 12 months"]),
-			):
-				task.update({"frequency": frequency, "target_period": period})
-				self.assertEqual([w[2] for w in kpi_snapshot._windows_for(task)], labels, (frequency, period))
-
+	# ------------------------------------------------------------ appraisal
 	def appraisal(self):
 		cycle = frappe.get_doc(
 			{

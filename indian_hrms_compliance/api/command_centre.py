@@ -32,7 +32,7 @@ from frappe.utils import (
 )
 
 from indian_hrms_compliance.compat import agg
-from indian_hrms_compliance.hr import approvers, employee_papers
+from indian_hrms_compliance.hr import approvers, employee_papers, work
 from indian_hrms_compliance.hr.doctype.exit_request import exit_request
 from indian_hrms_compliance.hr.employee_lock import unapproved_accounts
 from indian_hrms_compliance.hr.pay_assignment import without_working_assignment
@@ -608,6 +608,7 @@ def _actions(scope):
 				tone="red",
 				hint=_("Give this role to somebody, or choose another under Approvals in HR Settings."),
 			)
+	_work(actions, scope, add, where)
 	add(
 		_("Draft salary slips"),
 		"Salary Slip",
@@ -802,6 +803,47 @@ def _actions(scope):
 	_checks_not_enforced(actions)
 
 	return sorted(actions, key=lambda row: TONE_ORDER.get(row["tone"], 3))
+
+
+def _work(actions, scope, add, where):
+	"""Who does which work, on their KRA Assignments."""
+	add(
+		_("KRA Assignments to approve"),
+		work.ASSIGNMENT,
+		where({"docstatus": 0, "approval_status": "Pending Approval"}),
+		age_field="modified",
+		hint=_("Approved by the role {0}. The work starts on its From Date once approved.").format(
+			approvers.named(approvers.WORK)
+		),
+	)
+	if not frappe.db.exists(work.ASSIGNMENT, {"docstatus": 1}):
+		return  # not started with yet
+	people = frappe.get_all(
+		"Employee",
+		filters=_employees(scope, {"status": "Active", "date_of_joining": ("<=", add_days(scope.today, -7))}),
+		fields=["name", "company"],
+	)
+	present = work.in_force(scope.today, employees=[row.name for row in people])
+	companies = {row.company for row in people if row.name in present}
+	_names_action(
+		actions,
+		_("Employees whose work is not written down"),
+		"Employee",
+		[row.name for row in people if row.name not in present and row.company in companies],
+		tone="blue",
+		hint=_("They have no KRA Assignment: no jobs, no targets and no score."),
+	)
+	add(
+		_("Work not accepted after a week"),
+		work.ASSIGNMENT,
+		{
+			"name": ("in", [row.name for row in present.values()]),
+			"accepted_on": ("is", "not set"),
+			"approved_on": ("<", add_days(scope.today, -7)),
+		},
+		tone="blue",
+		hint=_("It counts all the same. Ask them to read and accept it in the app."),
+	)
 
 
 def _checks_not_enforced(actions):

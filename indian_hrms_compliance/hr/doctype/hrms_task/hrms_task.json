@@ -206,9 +206,9 @@
   {
    "fieldname": "assign_to_head",
    "fieldtype": "Check",
-   "label": "Assign to Head (one Accountable instance)",
+   "label": "One Job for the Head",
    "in_standard_filter": 1,
-   "description": "Instead of fanning out to everyone in scope, materialise ONE instance for the head of the assigned Department (or the KRA's DRI). The head then distributes it to their reports, or does it solo."
+   "description": "Instead of one for everybody in scope, one job for the head of the department (or the accountable person of the KRA). They do it, or give it to somebody."
   },
   {
    "fieldname": "col_break_scope",
@@ -457,7 +457,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-27 09:00:00.000000",
+ "modified": "2026-12-27 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HRMS Task",
