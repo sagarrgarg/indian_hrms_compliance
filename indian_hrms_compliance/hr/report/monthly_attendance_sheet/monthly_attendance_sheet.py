@@ -267,16 +267,14 @@ def get_data(filters: Filters, attendance_map: dict) -> list[dict]:
 	if filters.group_by:
 		group_by_column = frappe.scrub(filters.group_by)
 
-		for value in group_by_param_values:
-			if not value:
-				continue
-
+		# people who have no such value come last, they are not left out
+		for value in sorted(group_by_param_values, key=lambda value: not value):
 			records = get_rows(
 				employee_details[value], filters, employee_holiday_map, attendance_map, summaries
 			)
 
 			if records:
-				data.append({group_by_column: value})
+				data.append({group_by_column: value} if value else {group_by_column: _("Not Set"), "no_group": 1})
 				data.extend(records)
 
 	else:

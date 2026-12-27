@@ -34,6 +34,12 @@ def shows_login(doctype, fieldname) -> bool:
 	return fieldname == "user" and _is_of("frappe", doctype)
 
 
+def may_see_login(doctype, fieldname) -> bool:
+	"""Whether this user is shown the login there: only somebody who may change such records. Any
+	other user can name the field in a search as well, and would get everybody's address."""
+	return shows_login(doctype, fieldname) and bool(frappe.has_permission(doctype, "write"))
+
+
 def is_ours(doctype) -> bool:
 	return doctype in OF_ERPNEXT or _is_of(APP, doctype)
 
@@ -50,7 +56,7 @@ def search_link(doctype: str, txt: str = "", **kwargs):
 
 	kwargs.pop("cmd", None)
 	rows = frappe.call(search, doctype=doctype, txt=txt, **kwargs)
-	if doctype != "User" or shows_login(kwargs.get("reference_doctype"), kwargs.get("link_fieldname")):
+	if doctype != "User" or may_see_login(kwargs.get("reference_doctype"), kwargs.get("link_fieldname")):
 		return rows
 	return _by_name(rows, _company_in(kwargs.get("filters")))
 
@@ -180,7 +186,7 @@ def user_query(
 	form sends it), or for it by a User Permission, and can sign in. Everywhere else Frappe's own
 	answer."""
 	filters = frappe._dict(filters) if isinstance(filters, dict) else frappe._dict()
-	if not is_ours(reference_doctype) or shows_login(reference_doctype, link_fieldname):
+	if not is_ours(reference_doctype) or may_see_login(reference_doctype, link_fieldname):
 		from frappe.core.doctype.user.user import user_query as of_frappe
 
 		filters.pop("company", None)

@@ -782,6 +782,19 @@ class TestAttendanceSheet(Counting):
 		present = next(d["values"] for d in chart["data"]["datasets"] if d["name"] == "Present")
 		self.assertEqual(sum(present), 1)
 
+	def test_people_without_the_value_grouped_by_come_last(self):
+		frappe.db.set_value("Employee", self.bina, "designation", None)
+		for employee in (self.anna, self.bina):
+			self.mark("2024-02-01", employee)
+		filters = {"filter_based_on": "Month", "month": "2", "year": "2024", "group_by": "Designation"}
+		for view in ({}, {"summarized_view": 1}):
+			rows = sheet_report.execute(frappe._dict(company=self.company, **filters, **view))[1]
+			self.assertEqual(
+				[row.get("employee") or row["designation"] for row in rows],
+				[self.title, self.anna, "Not Set", self.bina],
+			)
+			self.assertEqual([bool(row.get("no_group")) for row in rows], [False, False, True, False])
+
 	def test_more_people_ask_no_more(self):
 		def summary(people):
 			frappe.db.set_value("Attendance", {"company": self.company}, "docstatus", 2)

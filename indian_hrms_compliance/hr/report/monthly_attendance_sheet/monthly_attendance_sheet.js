@@ -156,7 +156,9 @@ frappe.query_reports["Monthly Attendance Sheet"] = {
 		});
 	},
 	formatter: function (value, row, column, data, default_formatter) {
-		value = default_formatter(value, row, column, data);
+		// "Not Set" is a heading, not a record to open
+		if (!(data?.no_group && column.colIndex === 1))
+			value = default_formatter(value, row, column, data);
 		const summarized_view = frappe.query_report.get_filter_value("summarized_view");
 		const group_by = frappe.query_report.get_filter_value("group_by");
 

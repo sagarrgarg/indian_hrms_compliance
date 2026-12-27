@@ -10,6 +10,7 @@ from frappe.desk.search import search_widget
 
 from indian_hrms_compliance import api
 from indian_hrms_compliance.hr import people
+from indian_hrms_compliance.tests.test_hiring_flow import HR_HEAD
 from indian_hrms_compliance.tests.test_work import ANNA, BINA, CARL, WorkFixtures
 
 SEARCH = "frappe.desk.search.search_link"
@@ -91,6 +92,17 @@ class TestPeople(WorkFixtures):
 		self.assertTrue(people.shows_login("User Permission", "user"))
 		self.assertFalse(people.shows_login("Employee Boarding Activity", "user"))
 		self.assertFalse(people.shows_login(None, "user"))
+
+	def test_the_login_is_for_whoever_may_change_the_record(self):
+		asked = {"reference_doctype": "Employee", "link_fieldname": "user_id"}
+		frappe.set_user(HR_HEAD)
+		self.assertIn(ANNA, next(r for r in self.search(ANNA, **asked) if r["value"] == ANNA)["description"])
+		frappe.set_user(ANNA)
+		for asked_for in (asked, {"reference_doctype": "User Permission", "link_fieldname": "user"}):
+			rows = self.search(**asked_for)
+			self.assertTrue(rows)
+			for row in rows:
+				self.assertNotIn(row["value"], f"{row['label']} {row['description']}")
 
 	def test_outside_hr_everybody_is_found_and_still_no_address(self):
 		rows = self.search(reference_doctype="ToDo", link_fieldname="allocated_to")
