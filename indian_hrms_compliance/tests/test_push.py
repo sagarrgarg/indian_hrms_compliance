@@ -16,6 +16,7 @@ from indian_hrms_compliance.hr import push
 from indian_hrms_compliance.hr.report.employees_without_app_notifications.employees_without_app_notifications import (
 	execute,
 )
+from indian_hrms_compliance.hr.salary_approval import tell
 from indian_hrms_compliance.mixins.pwa_notifications import tell_quietly
 from indian_hrms_compliance.tests.test_hiring_flow import MANAGER
 from indian_hrms_compliance.tests.test_scores import ScoreFixtures
@@ -204,6 +205,12 @@ class TestJobs(PushFixtures):
 		(many,) = self.bell(MANAGER, subject="ZZ about three")
 		self.assertIn("goal", many.link)
 		self.assertFalse(frappe.db.exists("Notification Log", {"subject": "ZZ something else"}))
+
+	def test_the_bell_says_it_once(self):
+		goal = self.given()
+		tell(MANAGER, "ZZ cannot be done", frappe.get_doc("Goal", goal.name))
+		self.assertEqual(len(self.bell(MANAGER, document_name=goal.name)), 1)
+		self.assertEqual(len(self.told(MANAGER, goal)), 1)
 
 	def test_the_bell_keeps_to_the_settings_of_the_user(self):
 		goal = self.given()

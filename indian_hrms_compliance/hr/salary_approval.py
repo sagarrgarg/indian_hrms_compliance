@@ -775,6 +775,8 @@ def tell(user, subject, doc):
 	if user == frappe.session.user:
 		return
 	tell_quietly(to_user=user, message=subject, ref_type=doc.doctype, ref_name=doc.name)
+	if doc.doctype == "Goal":
+		return  # PWA Notification shows those on the desk itself
 	enqueue_create_notification(
 		[user],
 		{
