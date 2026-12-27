@@ -263,7 +263,7 @@ frappe.ui.form.on("Payroll Entry", {
 				}).addClass("btn-primary").each(indian_hrms_compliance.es_button_style);
 			} else if (!r.message.has_bank_entries_for_withheld_salaries) {
 				frm.add_custom_button(__("Release Withheld Salaries"), function () {
-					make_bank_entry(frm, (for_withheld_salaries = 1));
+					make_bank_entry(frm, 1);
 				}).addClass("btn-primary").each(indian_hrms_compliance.es_button_style);
 			}
 		});

@@ -35,6 +35,10 @@ const props = defineProps({
 	doc: {
 		type: Object,
 	},
+	workflowStateField: {
+		type: String,
+		required: false,
+	},
 })
 
 const status = computed(() => {

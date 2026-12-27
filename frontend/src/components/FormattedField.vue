@@ -17,7 +17,7 @@
 		v-else-if="props.fieldtype === 'Check'"
 		type="checkbox"
 		label=""
-		v-model="props.value"
+		:modelValue="props.value"
 		:disabled="true"
 		class="rounded-sm text-gray-800"
 	/>

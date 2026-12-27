@@ -82,7 +82,8 @@ class JobApplicant(Document):
 		if self.employee_referral:
 			self.set_status_for_employee_referral()
 
-		if not self.applicant_name and self.email_id:
+		# some mail programs send the address as the name
+		if self.email_id and (not self.applicant_name or "@" in self.applicant_name):
 			guess = self.email_id.split("@")[0]
 			self.applicant_name = " ".join([p.capitalize() for p in guess.split(".")])
 

@@ -111,7 +111,7 @@ router.isReady().then(async () => {
 		})
 	}
 
-	await translationsPlugin.isReady();
+	translationsPlugin.load()
 
 	const boot = window.frappe?.boot
 	if (boot?.lang) document.documentElement.lang = boot.lang

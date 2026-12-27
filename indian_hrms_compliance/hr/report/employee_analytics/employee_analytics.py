@@ -4,11 +4,8 @@ from copy import deepcopy
 
 import frappe
 from frappe import _
-from frappe.query_builder import Criterion
-from frappe.query_builder.functions import Count
 
-from erpnext.accounts.utils import build_qb_match_conditions
-
+from indian_hrms_compliance.compat import agg
 from indian_hrms_compliance.hr.employee_access import own_team_only
 
 PARAMETERS = ("Branch", "Grade", "Department", "Designation", "Employment Type")
@@ -77,33 +74,25 @@ def get_parameters(filters):
 
 
 def get_chart_data(parameters, filters):
-	if not parameters:
-		parameters = []
-	datasets = []
-	parameter_field_name = filters.get("parameter").lower().replace(" ", "_")
-	label = []
-	employee = frappe.qb.DocType("Employee")
-	for parameter in parameters:
-		if parameter:
-			total_employee = (
-				frappe.qb.from_(employee)
-				.select(Count(employee.name).as_("count"))
-				.where(employee.company == filters.get("company"))
-				.where(employee.status == "Active")
-				.where(employee[parameter_field_name] == parameter)
-				.where(Criterion.all(build_qb_match_conditions("Employee")))
-			).run()
-			if total_employee[0][0]:
-				label.append(parameter)
-			datasets.append(total_employee[0][0])
+	"""How many of the people the user may see are in each branch, grade, and so on."""
+	field = filters.get("parameter").lower().replace(" ", "_")
+	counts = dict(
+		frappe.get_list(
+			"Employee",
+			filters={"company": filters.get("company"), "status": "Active"},
+			fields=[field, agg("COUNT", "*", "count")],
+			group_by=field,
+			order_by=field,
+			as_list=True,
+		)
+	)
 
-	values = [value for value in datasets if value != 0]
+	labels = [parameter for parameter in parameters if counts.get(parameter)]
+	values = [counts[label] for label in labels]
 
-	total_employee = frappe.db.count("Employee", {"status": "Active", "company": filters.get("company")})
-	others = total_employee - sum(values)
-
-	label.append("Not Set")
-	values.append(others)
-	chart = {"data": {"labels": label, "datasets": [{"name": "Employees", "values": values}]}}
-	chart["type"] = "donut"
-	return chart
+	labels.append("Not Set")
+	values.append(sum(counts.values()) - sum(values))
+	return {
+		"data": {"labels": labels, "datasets": [{"name": "Employees", "values": values}]},
+		"type": "donut",
+	}

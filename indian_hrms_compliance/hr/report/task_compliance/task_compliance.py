@@ -5,9 +5,11 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, getdate, today
 
+from indian_hrms_compliance.hr.employee_access import readable_only
 from indian_hrms_compliance.hr.kpi import DONE_SQL, MISSED_SQL
 
 
+@readable_only
 def execute(filters=None):
 	filters = filters or {}
 	columns = _get_columns()

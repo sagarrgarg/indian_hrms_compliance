@@ -3779,8 +3779,6 @@ def _pending_grievance_approvals(user: str) -> list[dict]:
 	"""Open Employee Grievances awaiting HR triage. Approve = mark Investigated
 	(intermediate acknowledgement — the full Resolved transition needs more
 	fields and is done on the Grievance form). Reject = mark Invalid."""
-	from indian_hrms_compliance.hr.request_approvers import is_about
-
 	if not _is_hr_user(user):
 		return []
 	filters: dict = {"status": "Open"}
@@ -3801,9 +3799,11 @@ def _pending_grievance_approvals(user: str) -> list[dict]:
 		fields=["name", "raised_by", "employee_responsible", "employee_name", "subject", "date"],
 		order_by="date desc",
 	)
+	# as request_approvers.is_about, asked once for all of them
+	mine = set(frappe.get_all("Employee", filters={"user_id": user}, pluck="name"))
 	out = []
 	for r in rows:
-		if is_about(r, user):
+		if not mine.isdisjoint((r.raised_by, r.employee_responsible)):
 			continue
 		out.append(
 			{

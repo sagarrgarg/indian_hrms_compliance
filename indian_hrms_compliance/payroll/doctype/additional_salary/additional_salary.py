@@ -571,7 +571,7 @@ def get_additional_salaries(employee, start_date, end_date, component_type):
 	comp_type = "Earning" if component_type == "earnings" else "Deduction"
 	# a recurring row cannot run past the relieving date: for a leaver, the last day of the
 	# pay is that day and not the end of the month
-	relieving_date = frappe.db.get_value("Employee", employee, "relieving_date")
+	relieving_date = frappe.get_cached_value("Employee", employee, "relieving_date")
 	last_day = getdate(end_date)
 	if relieving_date and getdate(start_date) <= getdate(relieving_date) < last_day:
 		last_day = getdate(relieving_date)

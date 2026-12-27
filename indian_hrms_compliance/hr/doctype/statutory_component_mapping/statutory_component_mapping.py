@@ -21,6 +21,7 @@ real enforcement lives in the validator that consumes this mapping.
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils.caching import request_cache
 
 
 # Components considered essential for any minimally compliant Indian
@@ -87,7 +88,17 @@ class StatutoryComponentMapping(Document):
 
 def get_mapping_for_company(company):
 	"""Return the Statutory Component Mapping doc for a Company, or None."""
-	name = frappe.db.exists("Statutory Component Mapping", {"company": company})
-	if not name:
-		return None
-	return frappe.get_cached_doc("Statutory Component Mapping", name)
+	doctype = "Statutory Component Mapping"
+	# a salary slip asks several times: the name is the company's, and that answer is kept
+	if company and frappe.db.exists(doctype, company, cache=True):
+		doc = frappe.get_cached_doc(doctype, company)
+		if doc.company == company:
+			return doc
+	name = _named_otherwise(company)
+	return frappe.get_cached_doc(doctype, name) if name else None
+
+
+@request_cache
+def _named_otherwise(company):
+	"""A company renamed since: its mapping keeps the name the company had."""
+	return frappe.db.exists("Statutory Component Mapping", {"company": company})

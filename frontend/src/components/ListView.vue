@@ -115,7 +115,7 @@
 					:filterConfig="filterConfig"
 					@applyFilters="applyFilters"
 					@clearFilters="clearFilters"
-					v-model:filters="filterMap"
+					:filters="filterMap"
 				/>
 			</template>
 		</CustomIonModal>

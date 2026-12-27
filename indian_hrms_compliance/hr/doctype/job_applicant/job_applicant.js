@@ -109,7 +109,7 @@ frappe.ui.form.on("Job Applicant", {
 		frappe.route_options = {
 			job_applicant: frm.doc.name,
 			applicant_name: frm.doc.applicant_name,
-			designation: frm.doc.job_opening || frm.doc.designation,
+			designation: frm.doc.designation,
 		};
 		frappe.new_doc("Job Offer");
 	},

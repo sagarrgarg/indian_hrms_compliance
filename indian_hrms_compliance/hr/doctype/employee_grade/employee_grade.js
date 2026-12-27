@@ -12,13 +12,5 @@ frappe.ui.form.on("Employee Grade", {
 				},
 			};
 		});
-
-		frm.set_query("default_leave_policy", function () {
-			return {
-				filters: {
-					docstatus: 1,
-				},
-			};
-		});
 	},
 });

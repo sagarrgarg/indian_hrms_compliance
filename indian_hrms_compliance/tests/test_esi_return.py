@@ -229,16 +229,19 @@ class TestWhoIsToldAsHavingLeft(unittest.TestCase):
 				"get_all",
 				# a slip is named like its employee, or given as (slip, employee): those of
 				# last month, and ``before`` those of the month before it
-				return_value=[
+				side_effect=lambda doctype, **kwargs: [
 					frappe._dict(
 						name=slip, employee=employee, employee_name=employee.lower(), start_date=month
 					)
 					for month, given in ((DECEMBER, slips), (NOVEMBER, before))
 					for slip, employee in (e if isinstance(e, tuple) else (e, e) for e in given)
+				]
+				if doctype == "Salary Slip"
+				else [
+					frappe._dict(name=name, **values)
+					for name, values in employees.items()
+					if name in kwargs["filters"]["name"][1]
 				],
-			),
-			patch.object(
-				frappe.db, "get_value", side_effect=lambda dt, name, *a, **k: frappe._dict(employees[name])
 			),
 			patch.object(
 				frappe.db,

@@ -154,18 +154,54 @@ def own_team_only(execute, doctype="Employee"):
 		result = execute(filters)
 		user = frappe.session.user
 		if not as_employee_only(doctype, user):
-			return result
-		columns, data = result[0], result[1] or []
-		at = next((i for i, c in enumerate(columns) if _is_employee_column(c)), None)
-		names = seen("Employee", user)
-		rows = []
-		for row in data:
-			employee = row.get("employee") if isinstance(row, dict) else (at is not None and row[at])
-			if employee in names:
-				rows.append(row)
-		return columns, rows
+			return _readable_rows(result)
+		return _rows_of(result, seen("Employee", user))
 
 	return limited
+
+
+def readable_only(execute):
+	"""Around the execute of a report that reads past permissions and whose rows Frappe cannot
+	judge: they name the employee and the company, not the department or the branch."""
+
+	@wraps(execute)
+	def limited(filters=None):
+		return _readable_rows(execute(filters))
+
+	return limited
+
+
+def narrowed(user: str) -> frozenset | None:
+	"""The employees of whoever User Permissions keep to less than a company: a department, a
+	branch, certain people. None for everybody else. A company alone is held against the Company
+	filter: the register of a month keeps whoever moved to a sister company since."""
+	from frappe.core.doctype.user_permission.user_permission import get_user_permissions
+
+	links = {df.options for df in frappe.get_meta("Employee").get_link_fields() if not df.ignore_user_permissions}
+	if ({"Employee", *links} - {"Company"}).isdisjoint(get_user_permissions(user)):
+		return None
+	return frozenset(frappe.get_list("Employee", pluck="name", limit_page_length=0))
+
+
+def _readable_rows(result):
+	names = narrowed(frappe.session.user)
+	if names is None or all(employee in names for employee in _employees_of(result) if employee):
+		return result
+	return _rows_of(result, names)
+
+
+def _rows_of(result, names):
+	"""The rows of these employees, without the chart and the totals."""
+	columns, data = result[0], result[1] or []
+	return columns, [
+		row for row, employee in zip(data, _employees_of(result), strict=True) if employee in names
+	]
+
+
+def _employees_of(result) -> list:
+	columns, data = result[0], result[1] or []
+	at = next((i for i, column in enumerate(columns) if _is_employee_column(column)), None)
+	return [row.get("employee") if isinstance(row, dict) else (at is not None and row[at]) for row in data]
 
 
 def within_companies(execute):
@@ -179,7 +215,7 @@ def within_companies(execute):
 
 		scope = _hr_company_scope(frappe.session.user)
 		if scope is None:
-			return execute(filters)
+			return _readable_rows(execute(filters))
 		filters = frappe._dict(filters or {})
 		if not filters.company and len(scope) > 1:
 			frappe.throw(_("Choose the Company first."))
@@ -188,9 +224,15 @@ def within_companies(execute):
 			frappe.throw(
 				_("You do not have access to company {0}.").format(filters.company), frappe.PermissionError
 			)
-		return execute(filters)
+		return _readable_rows(execute(filters))
 
 	return limited
+
+
+def may_be_read(Employee):
+	"""Of a query on Employee, the records the user may read. ERPNext's build_qb_match_conditions
+	compares the manager, and not the employee, where a User Permission names employees."""
+	return Employee.name.isin(frappe.get_list("Employee", pluck="name", limit_page_length=0) or [""])
 
 
 def _is_employee_column(column) -> bool:

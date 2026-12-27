@@ -21,7 +21,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt, formatdate, getdate
 
-from indian_hrms_compliance.hr.employee_access import within_companies
+from indian_hrms_compliance.hr.employee_access import narrowed, within_companies
 from indian_hrms_compliance.payroll.utils import pay_to
 
 
@@ -85,6 +85,10 @@ def _get_slips(filters):
 	"""The salaries still to be paid; when all of them are, the whole month as a record of what
 	went to the bank. Never a withheld one."""
 	conds = [["docstatus", "=", 1], ["status", "!=", "Withheld"], ["company", "=", filters.company]]
+	# the rows carry a name and no employee, so nothing after this could tell whose they are
+	names = narrowed(frappe.session.user)
+	if names is not None:
+		conds.append(["employee", "in", list(names) or [""]])
 	if filters.get("from_date"):
 		conds.append(["start_date", ">=", filters.from_date])
 	if filters.get("to_date"):

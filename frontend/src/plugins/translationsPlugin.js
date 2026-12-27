@@ -2,29 +2,10 @@ function makeTranslationFunction() {
 	let messages = {};
 	return {
 		translate,
-		load: () => Promise.allSettled([
-			setup(),
-			// TODO: load dayjs locales
-		]),
-	}
-
-	async function setup() {
-		if (window.frappe?.boot?.__messages) {
-			messages = window.frappe?.boot?.__messages;
-			return;
-		}
-
-		const url = new URL("/api/method/frappe.translate.load_all_translations", location.origin);
-		url.searchParams.append("lang", window.frappe?.boot?.lang ?? navigator.language);
-		url.searchParams.append("hash", window.frappe?.boot?.translations_hash || window._version_number || Math.random()); // for cache busting
-		// url.searchParams.append("app", "indian_hrms_compliance");
-
-		try {
-			const response = await fetch(url);
-			messages = await response.json() || {}
-		} catch (error) {
-			console.error("Failed to fetch translations:", error)
-		}
+		// the page brings them along (www/indian_hrms_compliance.py)
+		load: () => {
+			messages = window.frappe?.boot?.__messages || {};
+		},
 	}
 
 	function translate(txt, replace, context = null) {
@@ -68,9 +49,7 @@ const { translate, load } = makeTranslationFunction();
 export const __ = translate;
 
 export const translationsPlugin = {
-	async isReady() {
-		await load();
-	},
+	load,
 	install(/** @type {import('vue').App} */ app, options) {
 		const __ = translate;
 		// app.mixin({ methods: { __ } })

@@ -87,7 +87,6 @@
 </template>
 
 <script setup>
-import { computed } from "vue"
 import FormField from "@/components/FormField.vue"
 import { Autocomplete } from "frappe-ui"
 
@@ -102,7 +101,7 @@ const props = defineProps({
 	},
 })
 
-const emit = defineEmits(["apply-filters", "clear-filters", "update:filters"])
+const emit = defineEmits(["apply-filters", "clear-filters"])
 const numberOperators = [
 	{ label: "=", value: "=" },
 	{ label: ">", value: ">" },
@@ -116,20 +115,9 @@ const filterConditionMap = {
 	Currency: numberOperators,
 }
 
-const filters = computed({
-	get() {
-		return props.filters
-	},
-	set(value) {
-		emit("update:filters", value)
-	},
-})
-
+// the list's own filters, changed here in place
 function setStatusFilter(fieldname, value) {
-	if (filters.value[fieldname].value === value) {
-		filters.value[fieldname].value = ""
-	} else {
-		filters.value[fieldname].value = value
-	}
+	const filter = props.filters[fieldname]
+	filter.value = filter.value === value ? "" : value
 }
 </script>

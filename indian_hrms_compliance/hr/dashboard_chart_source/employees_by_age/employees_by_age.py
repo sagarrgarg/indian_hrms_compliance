@@ -7,11 +7,11 @@ from dateutil.relativedelta import relativedelta
 import frappe
 from frappe import _
 from frappe.utils import getdate
-from frappe.utils.dashboard import cache_source
 
 
+# Not in Frappe's cache of charts: that keeps one result for everybody, and this one depends on
+# whom the user may see and on the filters.
 @frappe.whitelist()
-@cache_source
 def get_data(
 	chart_name=None,
 	chart=None,

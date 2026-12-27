@@ -84,6 +84,20 @@ def shown_name(full_name, record) -> str:
 	return _("Name not available")
 
 
+def refuse_address_as_name(doc, method=None):
+	"""A person is shown by their name everywhere, so an address typed as the name would be shown
+	everywhere. What a record had before does not stop its other changes."""
+	# ERPNext's test helper names its people by their login
+	if frappe.flags.in_test and not frappe.flags.get("check_names"):
+		return
+	for field in ("first_name", "middle_name", "last_name", "employee_name"):
+		if "@" in cstr(doc.get(field)) and (doc.is_new() or doc.has_value_changed(field)):
+			frappe.throw(
+				_("{0} is the person's name, not an email address.").format(_(doc.meta.get_label(field))),
+				title=_("Write the name"),
+			)
+
+
 def records(users, company=None) -> dict:
 	"""{login: its active employee record}, the one in the company first, then the main one."""
 	users = [user for user in set(users or []) if user]

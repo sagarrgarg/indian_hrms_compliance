@@ -88,7 +88,7 @@ $.extend(indian_hrms_compliance, {
 
 	validate_mandatory_fields: (frm, selected_rows, items = "Employees") => {
 		const missing_fields = [];
-		for (d in frm.fields_dict) {
+		for (const d in frm.fields_dict) {
 			if (frm.fields_dict[d].df.reqd && !frm.doc[d] && d !== "__newname")
 				missing_fields.push(frm.fields_dict[d].df.label);
 		}

@@ -120,6 +120,7 @@ frappe.ui.form.on("Expense Claim", {
 
 	validate: function (frm) {
 		frm.trigger("calculate_total");
+		frm.events.set_child_cost_center(frm);
 	},
 
 	add_ledger_buttons: function (frm) {
@@ -179,8 +180,9 @@ frappe.ui.form.on("Expense Claim", {
 		let total_sanctioned_amount = 0;
 
 		frm.doc.expenses.forEach((row) => {
-			total_claimed_amount += row.amount;
-			total_sanctioned_amount += row.sanctioned_amount;
+			// a row just added has no amount yet
+			total_claimed_amount += flt(row.amount);
+			total_sanctioned_amount += flt(row.sanctioned_amount);
 		});
 
 		frm.set_value(
@@ -276,10 +278,6 @@ frappe.ui.form.on("Expense Claim", {
 	},
 
 	cost_center: function (frm) {
-		frm.events.set_child_cost_center(frm);
-	},
-
-	validate: function (frm) {
 		frm.events.set_child_cost_center(frm);
 	},
 
@@ -471,7 +469,7 @@ frappe.ui.form.on("Expense Taxes and Charges", {
 	calculate_tax_amount: function (frm) {
 		frm.doc.total_taxes_and_charges = 0;
 		(frm.doc.taxes || []).forEach(function (d) {
-			frm.doc.total_taxes_and_charges += d.tax_amount;
+			frm.doc.total_taxes_and_charges += flt(d.tax_amount);
 		});
 		frm.trigger("calculate_grand_total");
 	},

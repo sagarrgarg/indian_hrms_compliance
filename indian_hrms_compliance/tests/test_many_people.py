@@ -11,21 +11,29 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import add_days, add_months, getdate, today
 
-from indian_hrms_compliance.hr import request_approvers, work
+from indian_hrms_compliance import api
+from indian_hrms_compliance.hr import employee_access, request_approvers, work
 from indian_hrms_compliance.hr.dashboard_chart_source.employees_by_age import employees_by_age
 from indian_hrms_compliance.hr.dashboard_chart_source.hiring_vs_attrition_count import (
 	hiring_vs_attrition_count,
 )
 from indian_hrms_compliance.hr.doctype.leave_application import leave_application as leave
 from indian_hrms_compliance.hr.doctype.pwa_notification.pwa_notification import PWANotification
+from indian_hrms_compliance.hr.doctype.statutory_component_mapping.statutory_component_mapping import (
+	get_mapping_for_company,
+)
 from indian_hrms_compliance.hr.employee_facts import fact, read_once
 from indian_hrms_compliance.hr.leave_book import LeaveBook
+from indian_hrms_compliance.hr.report.employee_analytics import employee_analytics
+from indian_hrms_compliance.hr.report.employee_birthday import employee_birthday
 from indian_hrms_compliance.hr.report.employee_leave_balance import employee_leave_balance
 from indian_hrms_compliance.hr.report.employee_leave_balance_summary import employee_leave_balance_summary
 from indian_hrms_compliance.hr.report.monthly_attendance_sheet import monthly_attendance_sheet as sheet_report
 from indian_hrms_compliance.mixins.pwa_notifications import tell_quietly
 from indian_hrms_compliance.overrides import esi_generator as esi
 from indian_hrms_compliance.overrides import pf_ecr_generator as pf
+from indian_hrms_compliance.payroll.report.salary_bank_statement import salary_bank_statement
+from indian_hrms_compliance.tests.test_hiring_flow import HR_HEAD
 from indian_hrms_compliance.tests.test_work import ANNA, BINA, WorkFixtures
 
 KINDS = ("ZZ Book Casual", "ZZ Book Earned")
@@ -415,6 +423,23 @@ class TestStatutoryRegisters(Counting):
 			)
 			self.assertEqual(more, 0, build.__name__)
 
+	def test_more_who_may_have_left_ask_no_more(self):
+		everybody = [self.anna, self.bina, self.carl]
+		for employee in everybody:
+			slip = frappe.new_doc("Salary Slip")
+			slip.update({"employee": employee, "company": self.company, "start_date": "2026-09-01"})
+			slip.name = f"ZZLAST-{employee}"
+			slip.db_insert()
+
+		def leavers(people):
+			frappe.db.set_value("Salary Slip", {"name": ("like", "ZZLAST-%")}, "docstatus", 0)
+			frappe.db.set_value(
+				"Salary Slip", {"name": ("in", [f"ZZLAST-{p}" for p in people])}, "docstatus", 1
+			)
+			self.rows(esi, esi.build_esi_rows, [])
+
+		self.assertEqual(self.grows(leavers, [self.anna], everybody), 0)
+
 	def test_facts_are_read_once_and_only_inside(self):
 		with read_once([self.anna, self.bina]):
 			with queries() as sent:
@@ -460,9 +485,40 @@ class TestWhoseWork(Counting):
 		self.assertTrue(about(frappe._dict(raised_by=self.carl, employee_responsible=self.bina), BINA))
 		self.assertFalse(about(frappe._dict(), BINA))
 		with queries() as sent:
-			for _ in range(5):
-				about(frappe._dict(employee=self.anna), ANNA)
-		self.assertEqual(sent, [])
+			about(frappe._dict(employee=self.anna), ANNA)
+		self.assertEqual(len(sent), 1)
+
+	def test_the_inbox_of_grievances_asks_once_and_leaves_out_my_own(self):
+		frappe.db.set_value("Employee", self.carl, "user_id", HR_HEAD)
+
+		def inbox(raised):
+			frappe.db.delete("Employee Grievance")
+			for n, (by, about) in enumerate(raised):
+				doc = frappe.new_doc("Employee Grievance")
+				doc.update(
+					{"raised_by": by, "employee_responsible": about, "subject": "ZZ", "status": "Open"}
+				)
+				doc.update({"name": f"ZZGRV-{n}", "date": today()})
+				doc.db_insert()
+			with queries() as sent:
+				names = {row["name"] for row in api._pending_grievance_approvals(HR_HEAD)}
+			return names, len(sent)
+
+		inbox([])  # what is read once for the whole site is known by now
+		one, few = inbox([(self.anna, self.bina)])
+		all_of_them, many = inbox(
+			[(self.anna, self.bina)] * 4 + [(self.carl, self.bina), (self.anna, self.carl)]
+		)
+		self.assertEqual(one, {"ZZGRV-0"})
+		self.assertEqual(all_of_them, {f"ZZGRV-{n}" for n in range(4)})
+		self.assertEqual(few, many)
+
+	def test_a_login_linked_a_moment_ago_counts(self):
+		mine = frappe._dict(employee=self.carl)
+		frappe.db.set_value("Employee", self.bina, "user_id", None)
+		self.assertFalse(request_approvers.is_about(mine, BINA))
+		frappe.db.set_value("Employee", self.carl, "user_id", BINA)
+		self.assertTrue(request_approvers.is_about(mine, BINA))
 
 
 class TestNotices(WorkFixtures):
@@ -494,7 +550,7 @@ class TestNotices(WorkFixtures):
 class TestCharts(WorkFixtures):
 	def test_a_chart_with_its_filters_cleared(self):
 		frappe.db.set_value("Employee", self.anna, "date_of_joining", add_days(today(), -20))
-		chart = {"chart": frappe.as_json({"name": "ZZ Chart"}), "refresh": 1}
+		chart = {"chart_name": "ZZ Chart"}
 		company = frappe.as_json({"company": self.company})
 		for filters in (None, "{}", company):
 			joined = hiring_vs_attrition_count.get_data(filters=filters, **chart)
@@ -504,27 +560,219 @@ class TestCharts(WorkFixtures):
 			self.assertGreater(sum(ages["datasets"][0]["values"]), 0)
 
 	def test_a_chart_counts_the_company_it_is_asked_for(self):
-		chart = {"chart": frappe.as_json({"name": "ZZ Chart"}), "refresh": 1}
+		chart = {"chart_name": "ZZ Chart"}
 		nobody = frappe.as_json({"company": self.other_company()})
 		self.assertEqual(sum(employees_by_age.get_data(filters=nobody, **chart)["datasets"][0]["values"]), 0)
 		joined = hiring_vs_attrition_count.get_data(filters=nobody, **chart)
 		self.assertEqual(sum(joined["datasets"][0]["values"]), 0)
 
+	def test_a_chart_is_not_the_one_of_who_asked_before(self):
+		"""Frappe keeps one result of a chart for everybody."""
+		chart = {"chart_name": "Employees by Age", "filters": "{}"}
+		before = sum(employees_by_age.get_data(**chart)["datasets"][0]["values"])
+		self.assertGreater(before, 1)
+		frappe.get_doc(
+			{"doctype": "User Permission", "user": HR_HEAD, "allow": "Employee", "for_value": self.anna}
+		).insert(ignore_permissions=True)
+		frappe.set_user(HR_HEAD)
+		self.assertEqual(sum(employees_by_age.get_data(**chart)["datasets"][0]["values"]), 1)
+		joined = hiring_vs_attrition_count.get_data(chart_name="Hiring vs Attrition Count", filters="{}")
+		self.assertLessEqual(sum(joined["datasets"][0]["values"]), 1)
+		frappe.set_user("Administrator")
+		self.assertEqual(sum(employees_by_age.get_data(**chart)["datasets"][0]["values"]), before)
 
-class TestAttendanceSheet(WorkFixtures):
-	def mark(self, day):
+	def test_employee_analytics_counts_whom_the_user_may_see(self):
+		filters = {"company": self.company, "parameter": "Designation"}
+		everybody = frappe.db.count("Employee", {"company": self.company, "status": "Active"})
+
+		def slices():
+			with queries() as sent:
+				chart = employee_analytics.execute(filters)[3]["data"]
+			about = [query for query in sent if "tabEmployee`" in query and "COUNT(" in query.upper()]
+			self.assertLessEqual(len(about), 1)
+			return dict(zip(chart["labels"], chart["datasets"][0]["values"], strict=True))
+
+		frappe.db.set_value("Employee", self.bina, "designation", None)
+		found = slices()
+		self.assertEqual(sum(found.values()), everybody)
+		self.assertGreaterEqual(found["Not Set"], 1)
+		frappe.get_doc(
+			{"doctype": "User Permission", "user": HR_HEAD, "allow": "Employee", "for_value": self.anna}
+		).insert(ignore_permissions=True)
+		frappe.set_user(HR_HEAD)
+		mine = frappe.db.get_value("Employee", self.anna, "designation")
+		self.assertEqual(slices(), {mine: 1, "Not Set": 0})
+
+
+class TestWhoIsShown(WorkFixtures):
+	def setUp(self):
+		super().setUp()
+		frappe.db.set_value(
+			"Employee", self.anna, {"date_of_birth": "1990-05-08", "reports_to": self.manager}
+		)
+		frappe.get_doc(
+			{"doctype": "User Permission", "user": HR_HEAD, "allow": "Employee", "for_value": self.anna}
+		).insert(ignore_permissions=True)
+		frappe.set_user(HR_HEAD)
+
+	def test_birthdays_of_the_employees_the_user_may_see(self):
+		rows = employee_birthday.execute({"month": "May", "company": self.company})[1]
+		self.assertEqual([row[0] for row in rows], [self.anna])
+
+	def pay(self):
+		"""A slip of each this month."""
+		for employee in (self.anna, self.bina):
+			slip = frappe.new_doc("Salary Slip")
+			slip.update({"employee": employee, "employee_name": employee, "company": self.company})
+			slip.update({"start_date": "2026-10-01", "status": "Submitted", "docstatus": 1, "net_pay": 9})
+			slip.name = f"ZZPAID-{employee}"
+			slip.db_insert()
+
+	def test_the_bank_statement_has_the_pay_of_the_employees_the_user_may_see(self):
+		self.pay()
+		filters = frappe._dict(company=self.company, from_date="2026-10-01", to_date="2026-10-31")
+		self.assertEqual([r["employee_name"] for r in salary_bank_statement.execute(filters)[1]], [self.anna])
+		frappe.set_user("Administrator")
+		self.assertEqual(len(salary_bank_statement.execute(filters)[1]), 2)
+
+	def test_a_limit_by_department_holds_for_a_report_without_one(self):
+		frappe.set_user("Administrator")
+		department = frappe.get_doc(
+			{"doctype": "Department", "department_name": "ZZ Shown", "company": self.company}
+		).insert(ignore_permissions=True)
+		frappe.db.set_value("Employee", self.bina, "department", department.name)
+		frappe.db.delete("User Permission", {"user": HR_HEAD})
+		result = (
+			[{"fieldname": "employee", "fieldtype": "Link", "options": "Employee"}],
+			[
+				{"employee": self.anna},
+				{"employee": self.bina},
+				{"total": 2},
+			],
+		)
+		report = employee_access.readable_only(lambda filters: (*result, None, "chart"))
+
+		def limited(allow, value, **more):
+			frappe.set_user("Administrator")
+			frappe.db.delete("User Permission", {"user": HR_HEAD})
+			frappe.get_doc(
+				{"doctype": "User Permission", "user": HR_HEAD, "allow": allow, "for_value": value, **more}
+			).insert(ignore_permissions=True)
+			frappe.clear_cache(user=HR_HEAD)
+			frappe.set_user(HR_HEAD)
+			return report()
+
+		self.assertEqual(limited("Department", department.name), (result[0], [{"employee": self.bina}]))
+		everything = (*result, None, "chart")
+		# a company is held against the filter of the report, not against where somebody is today
+		self.assertEqual(limited("Company", self.other_company()), everything)
+		elsewhere = {"apply_to_all_doctypes": 0, "applicable_for": "Leave Application"}
+		self.assertEqual(limited("Department", department.name, **elsewhere), everything)
+
+	def test_shifts_are_given_to_the_employees_the_user_may_see(self):
+		tool = frappe.new_doc("Shift Assignment Tool")
+		tool.update(
+			{"action": "Assign Shift", "company": self.company, "start_date": today(), "status": "Active"}
+		)
+		self.assertEqual([row.employee for row in tool.get_employees()], [self.anna])
+
+
+class TestMappingOfACompany(WorkFixtures):
+	def setUp(self):
+		super().setUp()
+		frappe.db.delete("Statutory Component Mapping", {"company": self.company})
+		frappe.clear_document_cache("Statutory Component Mapping", self.company)
+		frappe.db.value_cache.clear()
+		frappe.local.request_cache.clear()
+
+	def mapping(self, name=None, company=None):
+		doc = frappe.new_doc("Statutory Component Mapping")
+		doc.company = company or self.company
+		if name:
+			doc.name = name
+			doc.db_insert()
+		else:
+			doc.insert(ignore_permissions=True)
+		return doc.name
+
+	def test_asked_once_and_found_when_it_is_made(self):
+		self.assertIsNone(get_mapping_for_company(self.company))
+		with queries() as sent:
+			self.assertIsNone(get_mapping_for_company(self.company))
+		self.assertEqual(sent, [])
+		self.mapping()
+		self.assertEqual(get_mapping_for_company(self.company).company, self.company)
+		with queries() as sent:
+			get_mapping_for_company(self.company)
+		self.assertEqual(sent, [])
+		self.assertIsNone(get_mapping_for_company(None))
+
+	def test_a_company_that_was_renamed(self):
+		self.mapping("ZZ Its Old Name")
+		self.assertEqual(get_mapping_for_company(self.company).name, "ZZ Its Old Name")
+		# another company bears the old name now: this mapping is not its own
+		self.assertIsNone(get_mapping_for_company("ZZ Its Old Name"))
+
+
+class TestAttendanceSheet(Counting):
+	def mark(self, day, employee=None, **values):
 		doc = frappe.new_doc("Attendance")
 		doc.update(
 			{
-				"employee": self.anna,
+				"employee": employee or self.anna,
 				"company": self.company,
 				"attendance_date": day,
 				"status": "Present",
 				"docstatus": 1,
+				**values,
 			}
 		)
-		doc.name = f"ZZATT-{day}"
+		doc.name = f"ZZATT-{day}-{employee or ''}"
 		doc.db_insert()
+
+	def summary(self, **values):
+		filters = {"filter_based_on": "Month", "month": "2", "year": "2024", "summarized_view": 1, **values}
+		rows = sheet_report.execute(frappe._dict(company=self.company, **filters))[1]
+		return {row["employee"]: row for row in rows if row.get("employee")}
+
+	def test_the_summary_of_a_month(self):
+		leave = frappe.get_all("Leave Type", pluck="name", limit=1)[0]
+		frappe.db.delete("Attendance", {"company": self.company})
+		self.mark("2024-02-01", late_entry=1)
+		self.mark("2024-02-02", status="Absent")
+		self.mark("2024-02-05", status="On Leave", leave_type=leave)
+		self.mark("2024-02-06", status="Half Day", leave_type=leave, leave_application="ZZ", early_exit=1)
+		self.mark("2024-02-01", self.bina, late_entry=1)
+		for grouped in ({}, {"group_by": "Designation"}):
+			rows = self.summary(**grouped)
+			self.assertEqual(set(rows), {self.anna, self.bina})
+			anna, bina = rows[self.anna], rows[self.bina]
+			self.assertEqual(
+				(anna["total_present"], anna["total_leaves"], anna["total_absent"]), (1.5, 1.5, 1)
+			)
+			self.assertEqual((anna[frappe.scrub(leave)], bina[frappe.scrub(leave)]), (1.5, 0))
+			self.assertEqual((anna["total_late_entries"], anna["total_early_exits"]), (1, 1))
+			self.assertEqual((bina["total_late_entries"], bina["total_early_exits"]), (1, 0))
+
+	def test_the_summary_shows_whom_the_sheet_shows(self):
+		for employee in (self.anna, self.bina):
+			self.mark("2024-02-01", employee)
+		frappe.get_doc(
+			{"doctype": "User Permission", "user": HR_HEAD, "allow": "Employee", "for_value": self.anna}
+		).insert(ignore_permissions=True)
+		frappe.set_user(HR_HEAD)
+		self.assertEqual(set(self.summary(summarized_view=0)), {self.anna})
+		self.assertEqual(set(self.summary()), {self.anna})
+
+	def test_more_people_ask_no_more(self):
+		def summary(people):
+			frappe.db.set_value("Attendance", {"company": self.company}, "docstatus", 2)
+			frappe.db.set_value("Attendance", {"employee": ("in", people)}, "docstatus", 1)
+			self.assertEqual(set(self.summary()), set(people))
+
+		for employee in (self.anna, self.bina, self.carl):
+			self.mark("2024-02-01", employee)
+		self.assertEqual(self.grows(summary, [self.anna], [self.anna, self.bina, self.carl]), 0)
 
 	def test_the_years_there_is_attendance_for(self):
 		frappe.db.delete("Attendance")

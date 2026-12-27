@@ -467,13 +467,18 @@ def _exits_to_say(company, month_start, month_end, paid, mapping):
 
 	in_service, covered, exits, waiting = None, {}, {}, set()
 	notes = frappe._dict(held=[], same_ip=[], no_slip=[])
+	people = {
+		row.name: row
+		for row in frappe.get_all(
+			"Employee",
+			filters={"name": ("in", list(set(candidates) - already) or [""])},
+			fields=["name", "esic_ip_number", "relieving_date"],
+		)
+	}
 	for employee, seen in candidates.items():
 		if employee in already:
 			continue
-		emp = (
-			frappe.db.get_value("Employee", employee, ["esic_ip_number", "relieving_date"], as_dict=True)
-			or {}
-		)
+		emp = people.get(employee) or {}
 		if not emp.get("relieving_date") or getdate(emp.relieving_date) > month_end:
 			continue
 		ip, relieved = emp.get("esic_ip_number"), getdate(emp.relieving_date)

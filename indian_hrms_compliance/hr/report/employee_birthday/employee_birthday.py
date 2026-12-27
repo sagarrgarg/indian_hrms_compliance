@@ -4,13 +4,10 @@
 
 import frappe
 from frappe import _
-from frappe.query_builder import Criterion
 from frappe.query_builder.functions import Extract
 from frappe.utils import getdate
 
-from erpnext.accounts.utils import build_qb_match_conditions
-
-from indian_hrms_compliance.hr.employee_access import own_team_only
+from indian_hrms_compliance.hr.employee_access import may_be_read, own_team_only
 
 
 @own_team_only
@@ -55,7 +52,7 @@ def get_employees(filters):
 		)
 		.where(employee.status == "Active")
 		.where(Extract("month", employee.date_of_birth) == month)
-		.where(Criterion.all(build_qb_match_conditions("Employee")))
+		.where(may_be_read(employee))
 	)
 	if filters.get("company"):
 		query = query.where(employee.company == filters.company)

@@ -90,7 +90,6 @@ frappe.ui.form.on("Salary Slip", {
 			if (frm.doc.currency) {
 				var from_currency = frm.doc.currency;
 				if (from_currency != company_currency) {
-					frm.events.hide_loan_section(frm);
 					frappe.call({
 						method: "erpnext.setup.utils.get_exchange_rate",
 						args: {
@@ -120,10 +119,6 @@ frappe.ui.form.on("Salary Slip", {
 
 	exchange_rate: function (frm) {
 		set_totals(frm);
-	},
-
-	hide_loan_section: function (frm) {
-		frm.set_df_property("section_break_43", "hidden", 1);
 	},
 
 	change_form_labels: function (frm) {

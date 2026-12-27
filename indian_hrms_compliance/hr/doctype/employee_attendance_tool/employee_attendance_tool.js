@@ -18,7 +18,7 @@ frappe.ui.form.on("Employee Attendance Tool", {
 
 	reset_tool_actions(frm) {
 		frm.disable_save();
-		get_employees_button = this.cur_frm.fields_dict.get_employees.$input;
+		const get_employees_button = frm.fields_dict.get_employees.$input;
 		get_employees_button.removeClass("btn-default").addClass("btn-primary").each(indian_hrms_compliance.es_button_style);
 	},
 
@@ -54,8 +54,8 @@ frappe.ui.form.on("Employee Attendance Tool", {
 				freeze_message: __("...Fetching Employees"),
 			})
 			.then((r) => {
-				unmarked_employees = r.message["unmarked"].length;
-				half_day_marked_employees = r.message["half_day_marked"].length;
+				const unmarked_employees = r.message["unmarked"].length;
+				const half_day_marked_employees = r.message["half_day_marked"].length;
 				if (r.message["marked"].length > 0) {
 					unhide_field("marked_attendance_section");
 					frm.events.show_marked_employees(frm, r.message["marked"]);
@@ -131,16 +131,6 @@ frappe.ui.form.on("Employee Attendance Tool", {
 		});
 
 		frm.get_field(multicheck_fieldname).refresh_input();
-	},
-
-	show_marked_employees(frm, marked_employees) {
-		const $wrapper = frm.get_field("marked_attendance_html").$wrapper;
-		const summary_wrapper = $(`<div class="summary_wrapper">`).appendTo($wrapper);
-		const columns = frm.events.get_columns_for_marked_attendance_table(frm);
-		const data = marked_employees.map((entry) => {
-			return [`${entry.employee} : ${entry.employee_name}`, entry.status];
-		});
-		frm.events.render_marked_employee_datatable(frm, data, summary_wrapper, columns);
 	},
 
 	get_columns_for_marked_attendance_table() {
@@ -227,7 +217,7 @@ frappe.ui.form.on("Employee Attendance Tool", {
 		}
 	},
 	set_primary_action(frm) {
-		get_employees_button = this.cur_frm.fields_dict.get_employees.$input;
+		const get_employees_button = frm.fields_dict.get_employees.$input;
 		get_employees_button.removeClass("btn-primary").addClass("btn-default");
 		frm.page.set_primary_action(__("Mark Attendance"), () => {
 			const employees_to_mark_full_day =

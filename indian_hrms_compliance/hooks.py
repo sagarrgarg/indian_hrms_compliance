@@ -388,6 +388,7 @@ doc_events = {
 			# the onboarding's tasks required before the employee is made (hr/onboarding_hub.py)
 			"indian_hrms_compliance.hr.onboarding_hub.check_before_joining",
 			"indian_hrms_compliance.hr.joiner_gate.keep_hired_through",
+			"indian_hrms_compliance.hr.people.refuse_address_as_name",
 			"indian_hrms_compliance.overrides.employee_master.validate_statutory_id_formats",
 			"indian_hrms_compliance.overrides.employee_master.validate_unique_statutory_person",
 			"indian_hrms_compliance.overrides.employee_master.validate_person_data_consistency",
@@ -449,6 +450,7 @@ doc_events = {
 	},
 	"Employee Onboarding Application": {
 		"before_insert": "indian_hrms_compliance.hr.doctype.employee_onboarding_application.employee_onboarding_application.before_guest_insert",
+		"validate": "indian_hrms_compliance.hr.people.refuse_address_as_name",
 	},
 	# When a check-in is recorded (manual, biometric import, or PWA), every HR
 	# viewer of the Org Attendance roll-call should see the bucket shift.

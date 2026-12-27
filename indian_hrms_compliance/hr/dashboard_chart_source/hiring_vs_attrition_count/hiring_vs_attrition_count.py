@@ -6,14 +6,14 @@ import frappe
 from frappe import _
 from frappe.desk.doctype.dashboard_chart.dashboard_chart import get_result
 from frappe.utils import add_months, getdate
-from frappe.utils.dashboard import cache_source
 from frappe.utils.dateutils import get_period
 
 from indian_hrms_compliance.compat import agg
 
 
+# Not in Frappe's cache of charts: that keeps one result for everybody, and this one depends on
+# whom the user may see and on the filters.
 @frappe.whitelist()
-@cache_source
 def get_data(
 	chart_name: str | None = None,
 	chart: str | None = None,

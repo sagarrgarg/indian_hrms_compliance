@@ -170,6 +170,44 @@ class TestEmployeeLock(HRMSTestSuite):
 			self.assertIn(says, str(caught.exception))
 
 	# ------------------------------------------------------------------ the lock
+	# ------------------------------------------------------------ an address is not a name
+	def names_are_checked(self):
+		frappe.flags.check_names = True
+		self.addCleanup(frappe.flags.pop, "check_names", None)
+
+	def test_an_address_is_not_taken_as_a_name(self):
+		self.names_are_checked()
+		for field in ("first_name", "last_name"):
+			with self.subTest(field=field), self.assertRaisesRegex(frappe.ValidationError, "not an email address"):
+				self.by_hr({field: "zz.person@example.com"})
+		with self.assertRaisesRegex(frappe.ValidationError, "not an email address"):
+			self.employee("zz.new@example.com")
+		self.assertTrue(self.by_hr({"last_name": "Person-Shah"}))
+
+	def test_a_name_from_before_does_not_stop_other_changes(self):
+		frappe.db.set_value("Employee", self.emp, {"first_name": PERSON, "employee_name": PERSON, "last_name": None})
+		self.names_are_checked()
+		self.assertTrue(self.by_hr({"blood_group": "B+"}))
+		frappe.set_user("Administrator")
+		frappe.flags.check_employee_lock = False
+		doc = frappe.get_doc("Employee", self.emp)
+		doc.blood_group = "A+"
+		doc.save()
+		self.assertEqual(frappe.db.get_value("Employee", self.emp, "blood_group"), "A+")
+
+	def test_an_onboarding_form_and_an_applicant_have_names(self):
+		self.names_are_checked()
+		form = frappe.new_doc("Employee Onboarding Application")
+		form.first_name = "zz.new@example.com"
+		# the hook alone: a form without an accepted offer is refused before it
+		(hook,) = frappe.get_hooks("doc_events")["Employee Onboarding Application"]["validate"]
+		with self.assertRaisesRegex(frappe.ValidationError, "not an email address"):
+			frappe.get_attr(hook)(form)
+		applicant = frappe.new_doc("Job Applicant")
+		applicant.update({"applicant_name": "zz.new@example.com", "email_id": "zz.new@example.com"})
+		applicant.run_method("validate")
+		self.assertEqual(applicant.applicant_name, "Zz New")
+
 	def test_no_role_saves_an_employee_by_hand(self):
 		for user in ("Administrator", HEAD, HR):
 			frappe.set_user(user)
