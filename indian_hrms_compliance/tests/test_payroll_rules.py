@@ -612,6 +612,36 @@ class TestPaymentsOfARun(PayrollFixtures):
 		self.assertEqual((run.status, run.salary_slips_submitted), ("Failed", 0))
 		self.assertIn("Payable account missing", run.error_message)
 
+	def test_a_mail_that_fails_undoes_no_slip_of_the_run(self):
+		frappe.db.set_single_value("Payroll Settings", "email_salary_slip_to_employee", 1)
+		run = self.run_of(self.anna, self.bina)
+		drafts = [
+			self.slip(who, "2026-05-01", "2026-05-31", payroll_entry=run.name, docstatus=0, status="Draft")
+			for who in (self.anna, self.bina)
+		]
+		steps = []
+
+		def mail(slip):
+			steps.append(slip.employee)
+			if slip.employee == self.anna:
+				raise OSError("wkhtmltopdf reported an error")
+
+		path = "indian_hrms_compliance.payroll.doctype.salary_slip.salary_slip.SalarySlip."
+		with (
+			patch("frappe.db.commit", side_effect=lambda: steps.append("saved")),
+			patch("frappe.db.rollback") as undone,
+			patch(path + "submit", autospec=True, side_effect=lambda slip: slip.db_set("docstatus", 1)),
+			patch(path + "email_salary_slip", autospec=True, side_effect=mail),
+			patch.object(frappe, "log_error") as logged,
+		):
+			submit_salary_slips_for_employees(run, [(d.name,) for d in drafts], publish_progress=False)
+		undone.assert_not_called()
+		# the slips are saved before the first mail, and one that fails does not stop the others
+		self.assertEqual(steps[:3], ["saved", self.anna, self.bina])
+		self.assertIn(drafts[0].name, str(logged.call_args))
+		run.reload()
+		self.assertEqual((run.status, run.salary_slips_submitted), ("Submitted", 1))
+
 	def test_slips_are_made_by_the_submitted_run_only(self):
 		run = self.run_of(self.anna)
 		run.docstatus = 0

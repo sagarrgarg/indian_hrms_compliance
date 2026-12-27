@@ -512,8 +512,9 @@ class PayrollEntry(Document):
 
 	def email_salary_slip(self, submitted_ss):
 		if frappe.db.get_single_value("Payroll Settings", "email_salary_slip_to_employee"):
-			for ss in submitted_ss:
-				ss.email_salary_slip()
+			from indian_hrms_compliance.payroll.doctype.salary_slip.salary_slip import email_each
+
+			email_each(submitted_ss)
 
 	def get_salary_component_account(self, salary_component):
 		account = frappe.db.get_value(
@@ -1878,6 +1879,7 @@ def get_existing_salary_slips(employees, args):
 
 
 def submit_salary_slips_for_employees(payroll_entry, salary_slips, publish_progress=True):
+	to_mail = []
 	try:
 		submitted = []
 		unsubmitted = {}
@@ -1906,9 +1908,7 @@ def submit_salary_slips_for_employees(payroll_entry, salary_slips, publish_progr
 					count * 100 / len(salary_slips), title=_("Submitting Salary Slips...")
 				)
 
-		if submitted:
-			# Each slip posts its own GL directly on submit — no run-level accrual JE.
-			payroll_entry.email_salary_slip(submitted)
+		# Each slip posts its own GL directly on submit — no run-level accrual JE.
 
 		# A slip that could not be submitted keeps the run open, and says why on the run
 		# itself: a queued job has nobody to show a message to.
@@ -1924,6 +1924,7 @@ def submit_salary_slips_for_employees(payroll_entry, salary_slips, publish_progr
 		)
 
 		show_payroll_submission_status(submitted, unsubmitted, payroll_entry)
+		to_mail = submitted
 
 	except Exception as e:
 		frappe.db.rollback()
@@ -1934,6 +1935,9 @@ def submit_salary_slips_for_employees(payroll_entry, salary_slips, publish_progr
 		frappe.publish_realtime("completed_salary_slip_submission", user=frappe.session.user)
 
 	frappe.flags.via_payroll_entry = False
+	# only now that the slips are saved: a PDF or a mail that fails must not undo the run
+	if to_mail:
+		payroll_entry.email_salary_slip(to_mail)
 
 
 @frappe.whitelist()

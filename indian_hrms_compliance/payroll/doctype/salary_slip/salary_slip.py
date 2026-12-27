@@ -4688,6 +4688,15 @@ def enqueue_email_salary_slips(names) -> None:
 
 
 def email_salary_slips(names) -> None:
-	for name in names:
-		salary_slip = frappe.get_doc("Salary Slip", name)
-		salary_slip.email_salary_slip()
+	email_each([frappe.get_doc("Salary Slip", name) for name in names if frappe.db.exists("Salary Slip", name)])
+
+
+def email_each(salary_slips) -> None:
+	"""One that cannot be printed or sent is logged and does not keep the others from theirs."""
+	for salary_slip in salary_slips:
+		try:
+			salary_slip.email_salary_slip()
+		except Exception:
+			frappe.log_error(
+				title=f"Salary Slip {salary_slip.name} was not emailed", message=frappe.get_traceback()
+			)

@@ -816,9 +816,9 @@ accounting_dimension_doctypes = [
 
 bank_reconciliation_doctypes = ["Expense Claim"]
 
-# Salary Slip posts its own GL (create_gl_entries), so Repost Accounting Ledger can
-# regenerate it after a data correction — no cancel/amend of the slip needed.
-repost_allowed_doctypes = ["Salary Slip"]
+# Both post their own GL, so Repost Accounting Ledger can regenerate it after a data
+# correction — no cancel/amend needed.
+repost_allowed_doctypes = ["Salary Slip", "Expense Claim"]
 
 # Documents whose submitted changes the Audit Trail reviews (Frappe HR v16)
 audit_trail_doctypes = ["Expense Claim", "Payroll Entry", "Salary Slip", "Leave Encashment", "Gratuity"]
