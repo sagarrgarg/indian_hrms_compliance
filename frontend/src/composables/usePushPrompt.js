@@ -2,6 +2,8 @@ import { alertController } from "@ionic/vue"
 
 import { arePushNotificationsEnabled } from "@/data/notifications"
 import { isNativeApp } from "@/composables/useNativePush"
+import { sessionUser } from "@/data/session"
+import { isPushOff } from "@/utils/pushChoice"
 
 const DISMISS_KEY = "ihc-push-prompt-dismissed-until"
 // Re-ask after this many days if the user tapped "Maybe later".
@@ -54,6 +56,10 @@ export async function maybePromptForPush(translate) {
 
 	// Gate 3: already enabled on THIS device → nothing to do.
 	if (pn.isNotificationEnabled()) return
+	// allowed before: the app registers the device itself as it opens (main.js)
+	if (typeof Notification !== "undefined" && Notification.permission === "granted") return
+	// turned off in Settings: a choice, not something to be asked about again
+	if (isPushOff(sessionUser())) return
 
 	// Gate 4: the device/browser must actually support it (HTTPS + SW + FCM).
 	try {

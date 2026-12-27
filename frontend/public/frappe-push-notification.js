@@ -152,6 +152,47 @@ class FrappePushNotification {
 	}
 
 	/**
+	 * Register again, as the app opens, a device whose user has allowed notifications before.
+	 * Asks for nothing. The relay may have lost the token, or never have got it.
+	 *
+	 * @returns {Promise<boolean>} whether the device is registered now
+	 */
+	async refreshRegistration() {
+		if (!this.initialized || !(await isSupported())) return false
+		if (typeof Notification === "undefined" || Notification.permission !== "granted") return false
+		await this.registerDevice()
+		return true
+	}
+
+	/**
+	 * Get the token and register it, also when it is the one from before.
+	 *
+	 * @returns {Promise<string>} the token
+	 */
+	async registerDevice() {
+		const key = `firebase_token_${this.projectName}`
+		const oldToken = localStorage.getItem(key)
+		const vapidKey = await this.fetchVapidPublicKey()
+		const newToken = await getToken(this.messaging, {
+			vapidKey: vapidKey,
+			serviceWorkerRegistration: this.serviceWorkerRegistration,
+		})
+		if (oldToken && oldToken !== newToken) {
+			await this.unregisterTokenHandler(oldToken)
+			localStorage.removeItem(key)
+		}
+		const registered = await this.registerTokenHandler(newToken)
+		if (registered !== true) {
+			// refused: not registered, whatever was saved before. Without an answer (null) nobody knows.
+			if (registered === false) localStorage.removeItem(key)
+			throw new Error("Failed to subscribe to push notification")
+		}
+		localStorage.setItem(key, newToken)
+		this.token = newToken
+		return newToken
+	}
+
+	/**
 	 * Enable notification
 	 * This will return notification permission status and token
 	 *
@@ -176,31 +217,9 @@ class FrappePushNotification {
 				token: "",
 			}
 		}
-		// check in local storage for old token
-		let oldToken = localStorage.getItem(`firebase_token_${this.projectName}`)
-		const vapidKey = await this.fetchVapidPublicKey()
-		let newToken = await getToken(this.messaging, {
-			vapidKey: vapidKey,
-			serviceWorkerRegistration: this.serviceWorkerRegistration,
-		})
-		// register new token if token is changed
-		if (oldToken !== newToken) {
-			// unsubscribe old token
-			if (oldToken) {
-				await this.unregisterTokenHandler(oldToken)
-			}
-			// subscribe push notification and register token
-			let isSubscriptionSuccessful = await this.registerTokenHandler(newToken)
-			if (isSubscriptionSuccessful === false) {
-				throw new Error("Failed to subscribe to push notification")
-			}
-			// save token to local storage
-			localStorage.setItem(`firebase_token_${this.projectName}`, newToken)
-		}
-		this.token = newToken
 		return {
 			permission_granted: true,
-			token: newToken,
+			token: await this.registerDevice(),
 		}
 	}
 
@@ -239,27 +258,28 @@ class FrappePushNotification {
 	/**
 	 * Register Token Handler
 	 *
-	 * @param {string} token - FCM token returned by {@link enableNotification} method
-	 * @returns {promise<boolean>}
+	 * The site answers 200 also when the relay refused the token; `success` in the reply counts.
+	 *
+	 * @param {string} token - FCM token
+	 * @returns {promise<boolean|null>} null when there was no answer
 	 */
 	async registerTokenHandler(token) {
 		try {
-			let response = await fetch(
-				"/api/method/frappe.push_notification.subscribe?fcm_token=" +
-					token +
-					"&project_name=" +
-					this.projectName,
-				{
-					method: "GET",
-					headers: {
-						"Content-Type": "application/json",
-					},
-				}
-			)
-			return response.status === 200
+			const response = await fetch("/api/method/indian_hrms_compliance.hr.push.subscribe", {
+				method: "POST",
+				headers: {
+					"Content-Type": "application/json",
+					Accept: "application/json",
+					"X-Frappe-CSRF-Token": window.csrf_token || "",
+				},
+				body: JSON.stringify({ fcm_token: token }),
+			})
+			if (response.status !== 200) return null
+			const reply = await response.json()
+			return reply?.message?.success === true
 		} catch (e) {
 			console.error(e)
-			return false
+			return null
 		}
 	}
 

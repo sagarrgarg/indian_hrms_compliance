@@ -3,9 +3,11 @@
 from urllib.parse import quote
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
 
 import indian_hrms_compliance
+from indian_hrms_compliance.hr.push import PROJECT
 
 
 class PWANotification(Document):
@@ -15,35 +17,74 @@ class PWANotification(Document):
 	def after_insert(self):
 		from indian_hrms_compliance.api import are_push_notifications_enabled
 
+		if self.reference_document_type == "Goal":
+			self.show_on_the_desk()
+
 		# a call to another server: neither the request nor the night's jobs wait for it
 		if are_push_notifications_enabled():
 			frappe.enqueue(push, queue="short", enqueue_after_commit=True, notification=self.name)
+
+	def show_on_the_desk(self):
+		"""What the app says about a job, on the bell of the desk as well. As an Alert, which
+		sends no email. Nothing about it stops the message of the app."""
+		from frappe.desk.doctype.notification_settings.notification_settings import is_notifications_enabled
+
+		if frappe.db.get_value("User", self.to_user, "user_type") != "System User":
+			return
+		if not is_notifications_enabled(self.to_user):
+			return
+		frappe.db.savepoint("desk_bell")
+		try:
+			frappe.get_doc(
+				{
+					"doctype": "Notification Log",
+					"type": "Alert",
+					"for_user": self.to_user,
+					"from_user": self.from_user,
+					"subject": self.message,
+					"document_type": "Goal",
+					"document_name": self.reference_document_name,
+					# several jobs in one message: the list
+					"link": None if self.reference_document_name else frappe.utils.get_url_to_list("Goal"),
+				}
+			).insert(ignore_permissions=True)
+		except Exception:
+			frappe.db.rollback(save_point="desk_bell")
+			self.log_error(f"Not shown on the desk: {self.name}")
 
 	def send_push_notification(self):
 		try:
 			from frappe.push_notification import PushNotification
 
-			# Project name is what Frappe's push-notification relay
-			# (push-notification-relay.frappe.cloud) keys Firebase project + VAPID
-			# config under. The relay only knows pre-registered projects;
-			# "indian_hrms_compliance" isn't on its allowlist but "hrms" is, and
-			# this app is a fork of Frappe HRMS so reusing the official project
-			# is appropriate. Switch to a self-hosted relay if you need
-			# Firebase isolation.
-			push_notification = PushNotification("hrms")
+			push_notification = PushNotification(PROJECT)
 			if push_notification.is_enabled():
-				push_notification.send_notification_to_user(
+				sent = push_notification.send_notification_to_user(
 					self.to_user,
-					self.reference_document_type,
+					_("Job") if self.reference_document_type == "Goal" else self.reference_document_type,
 					self.message,
 					link=self.get_notification_link(),
 					icon=f"{frappe.utils.get_url()}/assets/indian_hrms_compliance/manifest/favicon-196.png",
 				)
+				if not sent:
+					self.log_error(
+						f"Push notification not sent: {self.name}",
+						f"The relay took no message for {self.to_user}. Their phone or browser may not be "
+						"registered: see the report Employees Without App Notifications.",
+					)
 		except ImportError:
 			# push notifications are not supported in the current framework version
 			pass
 		except Exception:
 			self.log_error(f"Error sending push notification: {self.name}")
+
+	def waits_for_reader(self) -> bool:
+		"""Whether the message asks somebody else than the doer to decide about the job."""
+		job = self.reference_document_name and frappe.db.get_value(
+			"Goal", self.reference_document_name, ["employee", "status", "submitted_at", "cannot_do_reason"], as_dict=True
+		)
+		if not job or frappe.db.get_value("Employee", job.employee, "user_id") == self.to_user:
+			return False
+		return bool(job.cannot_do_reason or (job.submitted_at and job.status == "In Progress"))
 
 	def get_notification_link(self):
 		base_url = f"{frappe.utils.get_url()}/indian_hrms_compliance"
@@ -55,6 +96,8 @@ class PWANotification(Document):
 		elif self.reference_document_type == "Attendance Request":
 			# no name: a prompt to raise one (missing attendance alerts)
 			return f"{base_url}/attendance-requests/{self.reference_document_name or 'new'}"
+		elif self.reference_document_type == "Goal" and self.waits_for_reader():
+			return f"{base_url}/approvals"
 		elif self.reference_document_type == "Goal":
 			# Task Instances are Goals under the hood; the PWA routes them at /tasks.
 			return f"{base_url}/tasks/{self.reference_document_name or ''}".rstrip("/")

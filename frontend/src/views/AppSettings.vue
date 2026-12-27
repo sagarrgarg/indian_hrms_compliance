@@ -111,6 +111,8 @@ import { computed, inject, onBeforeUnmount, onMounted, ref } from "vue"
 import LocationHelp from "@/components/LocationHelp.vue"
 import { getPosition, locationState, readLocationState } from "@/composables/location"
 import { arePushNotificationsEnabled } from "@/data/notifications"
+import { session } from "@/data/session"
+import { rememberPushChoice } from "@/utils/pushChoice"
 
 const __ = inject("$translate")
 const router = useRouter()
@@ -196,6 +198,8 @@ const togglePushNotifications = (newValue) => {
 		enablePushNotifications()
 	} else {
 		isLoading.value = true
+		// first, so that nothing registers the phone again meanwhile
+		rememberPushChoice(session.user, false)
 		window.frappePushNotification
 			.disableNotification()
 			.then(() => {
@@ -224,6 +228,7 @@ const togglePushNotifications = (newValue) => {
 }
 const enablePushNotifications = () => {
 	isLoading.value = true
+	rememberPushChoice(session.user, true)
 
 	window.frappePushNotification
 		.enableNotification()

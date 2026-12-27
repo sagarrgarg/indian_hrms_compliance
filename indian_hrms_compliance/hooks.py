@@ -883,7 +883,7 @@ override_doctype_dashboards = {
 #
 # auto_cancel_exempted_doctypes = ["Auto Repeat"]
 
-ignore_links_on_delete = ["PWA Notification"]
+ignore_links_on_delete = ["PWA Notification", "Push Registration"]
 
 # User Data Protection
 # --------------------

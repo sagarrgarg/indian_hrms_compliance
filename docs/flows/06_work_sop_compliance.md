@@ -76,6 +76,14 @@ Without a decision it is missed like any other. A manager can give away any open
 
 One page has everything: the work to accept, the returns and documents to file or renew within 30 days, the jobs of today and those that are late, the score of the month, and for a manager the notes still to write. A return is filed and a document renewed there, with the same rules as on the form.
 
+### Messages about a job
+
+What the app says about a job (given, due soon, late, sent back, not needed) is also on the bell of the desk, for users who have one. It sends no email.
+
+When a job that needs approval is handed in, whoever approves it gets a message, which opens the approvals. Handing it in again before they looked does not send another.
+
+**Push messages** need the phone or browser to be registered with Frappe's relay (`hr/push.py`). The app registers it again each time it opens, if the user allowed notifications before and has not turned them off in the app's Settings. A registration counts only when the relay says it took it. HR finds who was never registered in the report **Employees Without App Notifications**; it does not show who was registered once and lost it or turned it off since. A message the relay does not take is in the Error Log.
+
 ## The score of a month
 
 Nobody rates by hand. The score of a KRA is the average of what is measured in it (`hr/scores.py`):

@@ -1592,6 +1592,8 @@ def complete_task_instance(
 	if goal.task_template:
 		requires_approval = frappe.db.get_value("HRMS Task", goal.task_template, "requires_approval") or 0
 
+	# handed in again before the approver looked at it: they know already
+	already_waiting = bool(goal.submitted_at and goal.status == "In Progress")
 	goal.submitted_at = frappe.utils.now()
 	goal.submitted_by = frappe.session.user
 	# A re-submission starts a fresh approval cycle: drop the previous decision
@@ -1625,7 +1627,14 @@ def complete_task_instance(
 		list(_REQUESTER_CACHE_KEYS_BY_DOCTYPE["Goal"]), user=frappe.session.user
 	)
 	if requires_approval:
+		from indian_hrms_compliance.mixins.pwa_notifications import tell_quietly
+
+		message = _("{0} has finished a job that waits for your approval: {1}").format(
+			frappe.bold(goal.employee_name or goal.employee), goal.goal_name
+		)
 		for user in _task_approver_audience(goal):
+			if not already_waiting:
+				tell_quietly(user, message, "Goal", goal.name)
 			_pwa_refetch(list(_INBOX_CACHE_KEYS), user=user)
 
 	return {"name": goal.name, "status": goal.status, "requires_approval": bool(requires_approval)}

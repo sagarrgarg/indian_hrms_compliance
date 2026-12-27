@@ -26,6 +26,7 @@ import { request } from "@/utils/request"
 import getIonicConfig from "@/utils/ionicConfig"
 
 import FrappePushNotification from "../public/frappe-push-notification"
+import { isPushOff } from "@/utils/pushChoice"
 
 /* Core CSS required for Ionic components to work properly */
 import "@ionic/vue/css/core.css"
@@ -89,7 +90,10 @@ const registerServiceWorker = async () => {
 			.then((registration) => {
 				if (config) {
 					window.frappePushNotification.initialize(registration).then(() => {
-						console.log("Frappe Push Notification initialized")
+						if (!session.isLoggedIn || isPushOff(session.user)) return
+						return window.frappePushNotification.refreshRegistration()
+					}).catch((err) => {
+						console.error("Push registration was not refreshed", err)
 					})
 				}
 			})
