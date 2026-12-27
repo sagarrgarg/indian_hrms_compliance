@@ -122,6 +122,15 @@ class TestPeople(WorkFixtures):
 		with self.assertRaises(frappe.PermissionError):
 			search_widget("User", "", filters={"company": self.company}, reference_doctype="Company Document")
 
+	def test_no_list_has_a_column_of_addresses(self):
+		modules = frappe.get_all("Module Def", {"app_name": people.APP}, pluck="name")
+		for doctype in frappe.get_all("DocType", {"module": ("in", modules), "istable": 0}, pluck="name"):
+			meta = frappe.get_meta(doctype)
+			shown = {f.fieldname for f in meta.fields if f.in_list_view and f.options == "Email"}
+			shown |= {f.fieldname for f in meta.fields if f.in_list_view and "email" in f.fieldname}
+			self.assertFalse(shown, doctype)
+			self.assertNotIn("email", meta.title_field or "", doctype)
+
 	def test_links_to_a_user_show_the_name(self):
 		self.assertTrue(frappe.get_meta("User").show_title_field_in_link)
 		self.assertEqual(frappe.get_meta("User").title_field, "full_name")

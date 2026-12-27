@@ -3313,16 +3313,36 @@ class SalarySlip(AccountsController):
 	def get_tax_components(self) -> list:
 		"""
 		Returns:
-		        list: A list of tax components specific to the company.
-		        If no tax components are defined for the company,
-		        it returns the default tax components.
+		        list: The tax component of the company; if none is defined for the
+		        company, the default one. Never two: each would take the whole tax.
 		"""
 		tax_components = frappe.cache().get_value(
 			TAX_COMPONENTS_BY_COMPANY, self._fetch_tax_components_by_company
 		)
 
 		default_tax_components = tax_components.get("default", [])
-		return tax_components.get(self.company, default_tax_components)
+		found = tax_components.get(self.company, default_tax_components)
+		return [self._tax_component_in_use(found)] if len(found) > 1 else found
+
+	def _tax_component_in_use(self, components) -> str:
+		"""Of several, the one of the employee's last slip, else of the company's last one: tax
+		paid under another component does not count as paid. Else the first by name."""
+		ss, sd = frappe.qb.DocType("Salary Slip"), frappe.qb.DocType("Salary Detail")
+		for whose in (ss.employee == self.employee, ss.company == self.company):
+			last = (
+				frappe.qb.from_(ss)
+				.join(sd)
+				.on(sd.parent == ss.name)
+				.select(sd.salary_component)
+				.where(whose & (ss.company == self.company) & (ss.docstatus == 1))
+				.where((sd.parentfield == "deductions") & sd.salary_component.isin(components) & (sd.amount > 0))
+				.orderby(ss.start_date, order=frappe.qb.desc)
+				.orderby(sd.salary_component)
+				.limit(1)
+			).run()
+			if last:
+				return last[0][0]
+		return min(components)
 
 	def _fetch_tax_components_by_company(self) -> dict:
 		"""

@@ -331,6 +331,56 @@ class TestTaxReport(Counting):
 		result = execute({"company": self.company, "payroll_period": PERIOD, "employee_status": "Active"})
 		self.assertEqual([c["label"] for c in result[0]].count(FREE), 1)
 
+	def test_the_tax_is_taken_once_whatever_components_there_are(self):
+		"""Every company has a row in every component, so each tax component of the site is one of
+		the company; each one takes the whole tax."""
+		frappe.db.set_value("Salary Component", {"variable_based_on_taxable_salary": 1}, "disabled", 1)
+		for name in ("ZZ A Tax", "ZZ B Tax"):
+			insert(
+				"Salary Component",
+				name,
+				salary_component=name,
+				salary_component_abbr=name.replace(" ", ""),
+				type="Deduction",
+				variable_based_on_taxable_salary=1,
+				accounts=[{"company": self.company}],
+			)
+		self.addCleanup(frappe.cache().delete_value, "tax_components_by_company")
+		frappe.cache().delete_value("tax_components_by_company")
+
+		def taxed():
+			slip = frappe.new_doc("Salary Slip")
+			slip.update({"employee": self.anna, "company": self.company, "start_date": "2026-05-01"})
+			return slip.get_tax_components()
+
+		self.assertEqual(taxed(), ["ZZ A Tax"])
+		# the one in use goes on: what was paid under another name is not counted
+		insert(
+			"Salary Slip",
+			"ZZ-SLIP-TAX",
+			docstatus=1,
+			employee=self.anna,
+			company=self.company,
+			start_date="2026-04-01",
+			end_date="2026-04-30",
+			deductions=[
+				{"salary_component": "ZZ B Tax", "amount": 50, "variable_based_on_taxable_salary": 1}
+			],
+		)
+		self.assertEqual(taxed(), ["ZZ B Tax"])
+		frappe.db.set_value("Salary Component", "ZZ B Tax", "disabled", 1)
+		frappe.cache().delete_value("tax_components_by_company")
+		self.assertEqual(taxed(), ["ZZ A Tax"])
+
+	def test_a_structure_names_one_tax(self):
+		doc = frappe.new_doc("Salary Structure")
+		for name in ("ZZ A Tax", "ZZ B Tax"):
+			doc.append("deductions", {"salary_component": name, "variable_based_on_taxable_salary": 1})
+		with self.assertRaisesRegex(frappe.ValidationError, "whole income tax"):
+			doc.validate_component_based_on_tax_slab()
+		doc.deductions.pop()
+		doc.validate_component_based_on_tax_slab()
+
 	def test_who_leaves_is_paid_to_the_last_day(self):
 		self.pay(self.anna)
 		self.pay(self.bina)

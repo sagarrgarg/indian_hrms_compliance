@@ -75,7 +75,7 @@ A login is an email address, and nobody needs it to know who is meant. `hr/peopl
 - The choices are the active people of the company of the document who can sign in, and those of a sister company who have a User Permission on it. HR of one company is offered nobody else.
 - Messages, comments, letters, reports and the app use the name (`people.name_of`). A login without a name reads "Name not available".
 
-The login itself is shown where it is the subject: **User ID** on the Employee, and Frappe's own access records (User, User Permission), and only to somebody who may change such records.
+The login itself is shown where it is the subject: **User ID** on the Employee, and Frappe's own access records (User, User Permission), and only to somebody who may change such records. The list of onboarding applications and of referrals has no column for the candidate's address; the record has it.
 
 Contact addresses that somebody typed in, such as those of an applicant or the company email of an employee, are needed to write to the person and are covered (`hr/addresses.py`, `public/js/utils/addresses.js`):
 

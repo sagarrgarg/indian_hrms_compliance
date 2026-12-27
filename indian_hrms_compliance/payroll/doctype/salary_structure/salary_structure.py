@@ -118,6 +118,14 @@ class SalaryStructure(Document):
 		}
 
 	def validate_component_based_on_tax_slab(self):
+		taxes = [row.salary_component for row in self.deductions if row.variable_based_on_taxable_salary]
+		if len(taxes) > 1:
+			frappe.throw(
+				_("Keep only one of {0}: each of them would deduct the whole income tax.").format(
+					", ".join(frappe.bold(tax) for tax in taxes)
+				),
+				title=_("Income tax twice"),
+			)
 		for row in self.deductions:
 			if row.variable_based_on_taxable_salary and (row.amount or row.formula):
 				frappe.throw(
