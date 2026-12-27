@@ -24,7 +24,6 @@ registerHooks({
 	},
 })
 
-const USER = "somebody@example.com"
 const WEB_KEY = "firebase_token_hrms"
 const SUBSCRIBE = "indian_hrms_compliance.hr.push.subscribe"
 
@@ -33,6 +32,7 @@ const { default: FrappePushNotification } = await (async () => {
 	return import("../public/frappe-push-notification.js")
 })()
 const { isPushOff, rememberPushChoice } = await import("../src/utils/pushChoice.js")
+const { pushGate } = await import("../src/utils/pushGate.js")
 
 const answer = (message, status = 200) => ({ status, json: async () => ({ message }) })
 
@@ -118,11 +118,58 @@ test("without an answer what was saved stays", async () => {
 	assert.equal(localStorage.getItem(WEB_KEY), "T1")
 })
 
-// --------------------------------------------------- the choice in Settings
+// ------------------------------------------------ compulsory, before the app opens
+const IPHONE = (os) => `Mozilla/5.0 (iPhone; CPU iPhone OS ${os} like Mac OS X) AppleWebKit/605.1.15`
+const IPAD = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17.4 Safari/605.1.15"
+const gate = (values) =>
+	pushGate({
+		loggedIn: true,
+		siteHasPush: true,
+		compulsory: true,
+		secure: true,
+		permission: "default",
+		platform: "android-browser",
+		agent: "",
+		...values,
+	})
+
+test("the app opens only with the notifications allowed", () => {
+	assert.equal(gate(), "ask")
+	assert.equal(gate({ permission: "denied" }), "blocked")
+	assert.equal(gate({ permission: "granted" }), null)
+})
+
+test("where HR Settings does not ask for them, the app opens without", () => {
+	for (const permission of ["default", "denied"]) {
+		assert.equal(gate({ compulsory: false, permission }), null)
+	}
+})
+
+test("the login page and a site without push ask for nothing", () => {
+	assert.equal(gate({ loggedIn: false }), null)
+	assert.equal(gate({ siteHasPush: false }), null)
+})
+
+test("an iPhone or iPad has to put the app on the Home Screen first", () => {
+	const safari = { permission: undefined, platform: "iphone-browser" }
+	for (const agent of [IPHONE("16_4"), IPHONE("17_0_1"), IPHONE("26_1"), IPAD]) {
+		assert.equal(gate({ ...safari, agent }), "install", agent)
+	}
+})
+
+test("what can never have notifications is not locked out", () => {
+	for (const os of ["15_8", "16_3_1"]) {
+		assert.equal(gate({ permission: undefined, platform: "iphone-browser", agent: IPHONE(os) }), null)
+	}
+	assert.equal(gate({ permission: undefined }), null)
+	// without https a browser says denied, and no setting undoes it
+	assert.equal(gate({ secure: false, permission: "denied" }), null)
+})
+
 test("push turned off is remembered for the user, not for the phone", () => {
-	rememberPushChoice(USER, false)
-	assert.equal(isPushOff(USER), true)
-	assert.equal(isPushOff("other@example.com"), false)
-	rememberPushChoice(USER, true)
-	assert.equal(isPushOff(USER), false)
+	rememberPushChoice("one@example.com", false)
+	assert.equal(isPushOff("one@example.com"), true)
+	assert.equal(isPushOff("two@example.com"), false)
+	rememberPushChoice("one@example.com", true)
+	assert.equal(isPushOff("one@example.com"), false)
 })

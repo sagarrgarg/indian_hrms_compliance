@@ -15,7 +15,7 @@
  * is installed in the kaam-mobile project; here we just use it if present.
  *
  * On the web (normal browser PWA) every function below no-ops — web push is
- * handled separately by FrappePushNotification / usePushPrompt.
+ * handled separately by FrappePushNotification / PushGate.
  */
 
 import { call } from "frappe-ui"

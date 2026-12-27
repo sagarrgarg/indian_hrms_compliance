@@ -76,12 +76,12 @@ const router = useRouter()
 // Right after login the user lands here.
 //   • Native (Kaam shell): register for native push + subscribe this device to
 //     the site. The OS permission prompt is shown by the native plugin.
-//   • Web (browser PWA): show the soft web-push prompt instead.
-// Both are deferred a beat so they don't fight the first paint, and both
-// self-gate so they never nag.
+//   • Web (browser PWA): show the soft web-push prompt. Where HR Settings makes
+//     notifications compulsory, components/PushGate.vue has asked before.
 onMounted(() => {
 	myTasks.reload()
 	setupNativePush(router)
+	// A beat later, so they don't fight the first paint.
 	setTimeout(async () => {
 		// Hard-stop tier of the policy nudge: if any acknowledgement is overdue,
 		// show the blocking gate. Only fall back to the soft push-permission

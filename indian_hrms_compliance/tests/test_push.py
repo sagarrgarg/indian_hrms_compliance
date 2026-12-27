@@ -20,6 +20,7 @@ from indian_hrms_compliance.mixins.pwa_notifications import tell_quietly
 from indian_hrms_compliance.tests.test_hiring_flow import MANAGER
 from indian_hrms_compliance.tests.test_scores import ScoreFixtures
 from indian_hrms_compliance.tests.test_work import ANNA, BINA
+from indian_hrms_compliance.utils.settings import seed_missing_defaults
 
 RECORD = "Push Registration"
 
@@ -77,6 +78,21 @@ class TestRegistration(PushFixtures):
 		self.assertNotIn(push.subscribe, frappe.guest_methods)
 		frappe.set_user(ANNA)
 		self.assertFalse(frappe.has_permission(RECORD, "read"))
+
+	def test_hr_settings_says_whether_the_app_needs_them(self):
+		frappe.db.delete("Singles", {"doctype": "HR Settings", "field": "push_notifications_required"})
+		frappe.db.value_cache.pop("HR Settings", None)
+		seed_missing_defaults()  # as migrate does
+		self.addCleanup(frappe.db.value_cache.pop, "HR Settings", None)
+		frappe.set_user(ANNA)
+		with patch.object(api, "are_push_notifications_enabled", return_value=1):
+			self.assertEqual(push.get_rules(), {"enabled": True, "compulsory": True}, "unless told otherwise")
+			for value in (0, 1):
+				frappe.db.set_single_value("HR Settings", "push_notifications_required", value)
+				self.assertIs(push.get_rules()["compulsory"], bool(value))
+		with patch.object(api, "are_push_notifications_enabled", return_value=0):
+			self.assertIs(push.get_rules()["enabled"], False)
+		self.assertNotIn(push.get_rules, frappe.guest_methods)
 
 	def test_the_list_for_hr(self):
 		def shown():

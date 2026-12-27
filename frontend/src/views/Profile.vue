@@ -144,7 +144,7 @@
 </template>
 
 <script setup>
-import { computed, inject, markRaw, ref, watch } from "vue"
+import { inject, markRaw, ref, watch } from "vue"
 import { useRouter } from "vue-router"
 import { IonContent, IonModal, IonPage } from "@ionic/vue"
 import { FeatherIcon, createResource, toast } from "frappe-ui"
@@ -164,7 +164,7 @@ import PolicyIcon from "@/components/icons/PolicyIcon.vue"
 import DocumentIcon from "@/components/icons/DocumentIcon.vue"
 import AssetIcon from "@/components/icons/AssetIcon.vue"
 
-import { arePushNotificationsEnabled } from "@/data/notifications"
+import { siteHasPush as allowPushNotifications } from "@/data/pushGate"
 
 const DOCTYPE = "Employee"
 
@@ -245,12 +245,6 @@ const profileLinks = [
 
 const isInfoModalOpen = ref(false)
 const selectedItem = ref(null)
-
-const allowPushNotifications = computed(
-	() =>
-		window.frappe?.boot.push_relay_server_url &&
-		arePushNotificationsEnabled.data
-)
 
 const openInfoModal = async (request) => {
 	selectedItem.value = request

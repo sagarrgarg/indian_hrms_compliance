@@ -13,10 +13,24 @@ import frappe
 from frappe import _
 from frappe.utils import now_datetime
 
+from indian_hrms_compliance.utils.settings import hr_setting
+
 # Frappe's relay (push-notification-relay.frappe.cloud) keeps the Firebase project and the VAPID
 # key under a project name, and knows only names registered with it. "indian_hrms_compliance" is
 # not one of them; "hrms" is, and this app is a fork of Frappe HRMS. The app uses the same name.
 PROJECT = "hrms"
+
+
+@frappe.whitelist()
+def get_rules() -> dict:
+	"""What the app asks for (frontend/src/data/pushGate.js): whether the site sends push messages,
+	and whether the app opens only with them allowed (HR Settings)."""
+	from indian_hrms_compliance.api import are_push_notifications_enabled
+
+	return {
+		"enabled": bool(are_push_notifications_enabled()),
+		"compulsory": bool(hr_setting("push_notifications_required")),
+	}
 
 
 @frappe.whitelist(methods=["POST"])

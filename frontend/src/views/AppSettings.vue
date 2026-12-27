@@ -45,15 +45,31 @@
 						</div>
 
 						<div class="flex flex-col bg-white rounded">
-							<Switch
-								size="md"
-								:label="__('Enable Push Notifications')"
-								:class="description ? 'p-2' : ''"
-								:model-value="pushNotificationState"
-								:disabled="disablePushSetting"
-								:description="description"
-								@update:model-value="togglePushNotifications"
-							/>
+							<div class="flex flex-row items-center justify-between gap-3 p-4">
+								<div class="flex flex-row items-center gap-3">
+									<FeatherIcon name="bell" class="h-5 w-5 text-gray-500 shrink-0" />
+									<div>
+										<div class="text-base font-normal text-gray-800">
+											{{ __("Notifications") }}
+										</div>
+										<div class="text-sm text-gray-600 mt-0.5">
+											{{ pushNote }}
+										</div>
+									</div>
+								</div>
+								<Switch
+									v-if="siteHasPush && !isPushCompulsory"
+									size="md"
+									class="shrink-0"
+									:model-value="pushOn"
+									:disabled="isLoading"
+									@update:model-value="(on) => (on ? enablePush() : disablePush())"
+								/>
+								<Badge v-else-if="siteHasPush && pushOn" :label="__('On')" theme="green" class="shrink-0" />
+								<Button v-else-if="siteHasPush" :loading="isLoading" class="shrink-0" @click="enablePush">
+									{{ __("Turn On") }}
+								</Button>
+							</div>
 						</div>
 
 						<div class="flex flex-col gap-3 bg-white rounded p-4" id="location-setting">
@@ -84,16 +100,6 @@
 								{{ locationLabel.button }}
 							</Button>
 						</div>
-
-						<div
-							v-if="isLoading"
-							class="flex -mt-2 items-center justify-center gap-2"
-						>
-							<LoadingIndicator class="w-3 h-3 text-gray-800" />
-							<span class="text-gray-900 text-sm">
-								{{ pushNotificationState ? __("Disabling Push Notifications...") : __("Enabling Push Notifications...") }}
-							</span>
-						</div>
 					</div>
 				</div>
 			</div>
@@ -104,13 +110,13 @@
 <script setup>
 import { IonPage, IonContent } from "@ionic/vue"
 import { useRouter } from "vue-router"
-import { Badge, FeatherIcon, Switch, toast, LoadingIndicator, Button } from "frappe-ui"
+import { Badge, FeatherIcon, Switch, toast, Button } from "frappe-ui"
 
 import { computed, inject, onBeforeUnmount, onMounted, ref } from "vue"
 
 import LocationHelp from "@/components/LocationHelp.vue"
 import { getPosition, locationState, readLocationState } from "@/composables/location"
-import { arePushNotificationsEnabled } from "@/data/notifications"
+import { isPushCompulsory, siteHasPush } from "@/data/pushGate"
 import { session } from "@/data/session"
 import { rememberPushChoice } from "@/utils/pushChoice"
 
@@ -170,95 +176,51 @@ onMounted(() => {
 })
 onBeforeUnmount(() => document.removeEventListener("visibilitychange", onVisible))
 
-const pushNotificationState = ref(
-	window.frappePushNotification?.isNotificationEnabled()
-)
+// allowed, and registered with the relay
+const pushOn = ref(Boolean(window.frappePushNotification?.isNotificationEnabled()))
 const isLoading = ref(false)
 
-const disablePushSetting = computed(() => {
-	return (
-		!(
-			window.frappe?.boot.push_relay_server_url &&
-			arePushNotificationsEnabled.data
-		) || isLoading.value
-	)
+const pushNote = computed(() => {
+	if (!siteHasPush.value) return __("Push notifications have been disabled on your site")
+	return isPushCompulsory.value
+		? __("Needed to use the app.")
+		: __("Approvals, jobs and notices, even when the app is closed.")
 })
 
-const description = computed(() => {
-	return !(
-		window.frappe?.boot.push_relay_server_url &&
-		arePushNotificationsEnabled.data
-	)
-		? __("Push notifications have been disabled on your site")
-		: ""
-})
-
-const togglePushNotifications = (newValue) => {
-	if (newValue) {
-		enablePushNotifications()
-	} else {
-		isLoading.value = true
-		// first, so that nothing registers the phone again meanwhile
-		rememberPushChoice(session.user, false)
-		window.frappePushNotification
-			.disableNotification()
-			.then(() => {
-				pushNotificationState.value = false
-				toast({
-					title: __("Success"),
-					text: __("Push notifications disabled"),
-					icon: "check-circle",
-					position: "bottom-center",
-					iconClasses: "text-green-500",
-				})
-			})
-			.catch((error) => {
-				toast({
-					title: __("Error"),
-					text: __(error.message),
-					icon: "alert-circle",
-					position: "bottom-center",
-					iconClasses: "text-red-500",
-				})
-			})
-			.finally(() => {
-				isLoading.value = false
-			})
+const disablePush = async () => {
+	isLoading.value = true
+	// first, so that nothing registers the phone again meanwhile
+	rememberPushChoice(session.user, false)
+	try {
+		await window.frappePushNotification.disableNotification()
+		pushOn.value = false
+	} catch (error) {
+		showProblem(__(error.message))
 	}
+	isLoading.value = false
 }
-const enablePushNotifications = () => {
+
+const enablePush = async () => {
 	isLoading.value = true
 	rememberPushChoice(session.user, true)
-
-	window.frappePushNotification
-		.enableNotification()
-		.then((data) => {
-			if (data.permission_granted) {
-				pushNotificationState.value = true
-			} else {
-				toast({
-					title: __("Error"),
-					text: __("Push Notification permission denied"),
-					icon: "alert-circle",
-					position: "bottom-center",
-					iconClasses: "text-red-500",
-				})
-				pushNotificationState.value = false
-			}
-		})
-		.catch((error) => {
-			toast({
-				title: __("Error"),
-				text: __(error.message),
-				icon: "alert-circle",
-				position: "bottom-center",
-				iconClasses: "text-red-500",
-			})
-			pushNotificationState.value = false
-		})
-		.finally(() => {
-			isLoading.value = false
-		})
+	let problem = ""
+	try {
+		const { permission_granted } = await window.frappePushNotification.enableNotification()
+		if (!permission_granted) problem = __("Push Notification permission denied")
+	} catch (error) {
+		problem = __(error.message)
+	}
+	pushOn.value = !problem
+	isLoading.value = false
+	if (problem) showProblem(problem)
 }
 
+const showProblem = (text) =>
+	toast({
+		title: __("Error"),
+		text,
+		icon: "alert-circle",
+		position: "bottom-center",
+		iconClasses: "text-red-500",
+	})
 </script>

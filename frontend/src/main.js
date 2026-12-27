@@ -26,7 +26,7 @@ import { request } from "@/utils/request"
 import getIonicConfig from "@/utils/ionicConfig"
 
 import FrappePushNotification from "../public/frappe-push-notification"
-import { isPushOff } from "@/utils/pushChoice"
+import { isTurnedOff, loadPushRules } from "@/data/pushGate"
 
 /* Core CSS required for Ionic components to work properly */
 import "@ionic/vue/css/core.css"
@@ -89,8 +89,8 @@ const registerServiceWorker = async () => {
 			})
 			.then((registration) => {
 				if (config) {
-					window.frappePushNotification.initialize(registration).then(() => {
-						if (!session.isLoggedIn || isPushOff(session.user)) return
+					window.frappePushNotification.initialize(registration).then(async () => {
+						if (!session.isLoggedIn || (await isTurnedOff())) return
 						return window.frappePushNotification.refreshRegistration()
 					}).catch((err) => {
 						console.error("Push registration was not refreshed", err)
@@ -120,6 +120,8 @@ router.isReady().then(async () => {
 	const boot = window.frappe?.boot
 	if (boot?.lang) document.documentElement.lang = boot.lang
 	document.documentElement.dir = boot?.layout_direction || "ltr"
+	// without an answer the phone goes by what it keeps from before
+	if (session.isLoggedIn) loadPushRules()?.catch?.(() => {})
 	registerServiceWorker()
 	app.mount("#app")
 })

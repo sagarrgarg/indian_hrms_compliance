@@ -82,7 +82,9 @@ What the app says about a job (given, due soon, late, sent back, not needed) is 
 
 When a job that needs approval is handed in, whoever approves it gets a message, which opens the approvals. Handing it in again before they looked does not send another.
 
-**Push messages** need the phone or browser to be registered with Frappe's relay (`hr/push.py`). The app registers it again each time it opens, if the user allowed notifications before and has not turned them off in the app's Settings. A registration counts only when the relay says it took it. HR finds who was never registered in the report **Employees Without App Notifications**; it does not show who was registered once and lost it or turned it off since. A message the relay does not take is in the Error Log.
+**Push messages** need the phone or browser to be registered with Frappe's relay (`hr/push.py`). The app registers it again each time it opens, once the user has allowed notifications (and has not turned them off, where that is allowed). A registration counts only when the relay says it took it. HR finds who was never registered in the report **Employees Without App Notifications**; it does not show who was registered once and lost it since. A message the relay does not take is in the Error Log.
+
+**Notifications are compulsory** while HR Settings > General > Notifications required in the app is ticked (it is, unless HR Settings says otherwise) and the site has push turned on: the app does not open until they are allowed, and shows how to undo a refusal. On an iPhone or iPad the app has to be on the Home Screen first. A device that can never have them (iOS before 16.4, for example) is let in; its user stays in the report. When it is not ticked, the app asks, and the user may say no or turn them off in the app's Settings.
 
 ## The score of a month
 

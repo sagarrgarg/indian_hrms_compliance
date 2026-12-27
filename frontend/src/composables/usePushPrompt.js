@@ -1,6 +1,6 @@
 import { alertController } from "@ionic/vue"
 
-import { arePushNotificationsEnabled } from "@/data/notifications"
+import { isPushCompulsory, siteHasPush } from "@/data/pushGate"
 import { isNativeApp } from "@/composables/useNativePush"
 import { sessionUser } from "@/data/session"
 import { isPushOff } from "@/utils/pushChoice"
@@ -43,16 +43,8 @@ export async function maybePromptForPush(translate) {
 	if (!pn) return
 
 	// Gate 2: push must be configured + enabled on the SITE.
-	if (!window.frappe?.boot?.push_relay_server_url) return
-	if (!arePushNotificationsEnabled.data) {
-		// The resource may not have resolved yet on first paint — give it a beat.
-		try {
-			await arePushNotificationsEnabled.reload()
-		} catch (e) {
-			return
-		}
-		if (!arePushNotificationsEnabled.data) return
-	}
+	// compulsory: components/PushGate.vue asks
+	if (!siteHasPush.value || isPushCompulsory.value) return
 
 	// Gate 3: already enabled on THIS device → nothing to do.
 	if (pn.isNotificationEnabled()) return

@@ -102,7 +102,7 @@ import { IonContent, IonPage } from "@ionic/vue"
 import { RouterLink, useRouter } from "vue-router"
 import { createResource, FeatherIcon } from "frappe-ui"
 
-import { computed, inject, onMounted, ref } from "vue"
+import { inject, onMounted, ref } from "vue"
 import EmployeeAvatar from "@/components/EmployeeAvatar.vue"
 import EmptyState from "@/components/EmptyState.vue"
 import { pendingApprovals } from "@/data/approvals"
@@ -110,8 +110,8 @@ import { pendingApprovals } from "@/data/approvals"
 import {
 	unreadNotificationsCount,
 	notifications,
-	arePushNotificationsEnabled,
 } from "@/data/notifications"
+import { siteHasPush as allowPushNotifications } from "@/data/pushGate"
 
 const dayjs = inject("$dayjs")
 const router = useRouter()
@@ -119,12 +119,6 @@ const __ = inject("$translate")
 const currentStart = ref(0)
 const pageLength = 10
 
-
-const allowPushNotifications = computed(
-	() =>
-		window.frappe?.boot.push_relay_server_url &&
-		arePushNotificationsEnabled.data
-)
 
 const markAllAsRead = createResource({
 	url: "indian_hrms_compliance.api.mark_all_notifications_as_read",

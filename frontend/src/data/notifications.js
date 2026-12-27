@@ -27,9 +27,3 @@ export const notifications = createListResource({
 		unreadNotificationsCount.reload()
 	},
 })
-
-export const arePushNotificationsEnabled = createResource({
-	url: "indian_hrms_compliance.api.are_push_notifications_enabled",
-	cache: "indian_hrms_compliance:push_notifications_enabled",
-	auto: true,
-})
