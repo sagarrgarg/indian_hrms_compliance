@@ -18,6 +18,7 @@ import frappe
 from frappe.utils import add_days, add_months, get_first_day, getdate, nowdate
 
 from indian_hrms_compliance.compat import agg
+from indian_hrms_compliance.hr.employee_access import only_readable, people_of_hr
 from indian_hrms_compliance.hr.kpi import DONE_FILTERS
 
 FILED_STATUSES = ("Filed", "Late Filed", "Waived", "Not Applicable")
@@ -50,12 +51,13 @@ def _scope_company():
 
 
 def _company_employees(company):
-	if not company:
+	if not company and people_of_hr(frappe.session.user) is None:
 		return None
 	from indian_hrms_compliance.overrides.employee_master import exclude_virtual
 
 	# Real staff only — virtual (management-only) records must not inflate KPIs.
-	emps = frappe.get_all("Employee", filters=exclude_virtual({"company": company}), pluck="name")
+	filters = exclude_virtual({"company": company} if company else {})
+	emps = frappe.get_all("Employee", filters=only_readable(filters), pluck="name")
 	return emps or ["__none__"]  # match nothing if the company has no employees
 
 
@@ -178,12 +180,17 @@ def _co(ctx, base=None):
 	return f
 
 
+def _of_employee(ctx, base=None):
+	"""Of a doctype that has the employee next to the company."""
+	return only_readable(_co(ctx, base), "employee")
+
+
 def _emp_co(ctx, base=None):
 	"""Employee count filter — company-scoped AND excluding virtual (management-only)
 	records so headcount / joiner / exit KPIs count only real staff."""
 	from indian_hrms_compliance.overrides.employee_master import exclude_virtual
 
-	return exclude_virtual(_co(ctx, base))
+	return only_readable(exclude_virtual(_co(ctx, base)))
 
 
 def _emp_filter(ctx):
@@ -198,9 +205,9 @@ def _build_kpis(ctx):
 
 	on_leave = _count(
 		"Leave Application",
-		_co(ctx, {"docstatus": 1, "status": "Approved", "from_date": ("<=", today), "to_date": (">=", today)}),
+		_of_employee(ctx, {"docstatus": 1, "status": "Approved", "from_date": ("<=", today), "to_date": (">=", today)}),
 	)
-	present_today = _count("Attendance", _co(ctx, {"attendance_date": today, "status": "Present", "docstatus": 1}))
+	present_today = _count("Attendance", _of_employee(ctx, {"attendance_date": today, "status": "Present", "docstatus": 1}))
 
 	pending_approvals = _approvals_waiting(ctx)
 
@@ -329,7 +336,7 @@ def _build_trends(ctx):
 	for i in range(6, -1, -1):
 		d = add_days(today, -i)
 		ll.append(d.strftime("%d"))
-		lp.append(_count("Leave Application", _co(ctx, {"docstatus": 1, "status": "Approved", "from_date": ("<=", d), "to_date": (">=", d)})))
+		lp.append(_count("Leave Application", _of_employee(ctx, {"docstatus": 1, "status": "Approved", "from_date": ("<=", d), "to_date": (">=", d)})))
 
 	return {
 		"joiners": {"label": "New Joiners (6 mo)", "labels": labels, "points": points},
@@ -360,6 +367,9 @@ def get_org_integrity_summary(status: str = "Open", limit: int = 50) -> dict:
 	filters = {"status": status}
 	if company:
 		filters["company"] = company
+	people = people_of_hr(frappe.session.user)
+	if people is not None:  # what is found about a department or a KRA names people as well
+		filters.update({"reference_doctype": "Employee", "reference_name": ("in", sorted(people) or [""])})
 
 	total = _count("Org Integrity Finding", filters)
 

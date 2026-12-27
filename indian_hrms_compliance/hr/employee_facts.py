@@ -18,6 +18,9 @@ FACTS = (
 	"uan_number",
 	"esic_ip_number",
 	"differently_abled",
+	"gender",
+	"branch",
+	"company",
 )
 
 

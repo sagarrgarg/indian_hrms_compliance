@@ -13,6 +13,7 @@ from indian_hrms_compliance.hr.doctype.job_requisition.job_requisition import (
 	own_employees,
 	team_of,
 )
+from indian_hrms_compliance.hr.employee_access import only_readable
 from indian_hrms_compliance.hr.people_photos import circle, may_see, photo_urls
 from indian_hrms_compliance.hr.untracked import untracked
 
@@ -155,7 +156,7 @@ def _attendance_people(company, user):
 		companies = frappe.get_list("Company", pluck="name")
 		if company and company not in companies:
 			frappe.throw(frappe._("You cannot see company {0}.").format(company), frappe.PermissionError)
-		filters["company"] = ("in", [company] if company else companies or [""])
+		filters = only_readable({**filters, "company": ("in", [company] if company else companies or [""])})
 	else:
 		team = team_of(own_employees(user))
 		if not team:

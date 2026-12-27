@@ -5,7 +5,6 @@
 import re
 import unicodedata
 from contextlib import contextmanager
-from datetime import date
 
 import frappe
 from frappe import _, msgprint
@@ -18,12 +17,10 @@ from frappe.utils import (
 	cint,
 	cstr,
 	date_diff,
-	floor,
 	flt,
 	fmt_money,
 	formatdate,
 	get_first_day,
-	get_last_day,
 	get_link_to_form,
 	getdate,
 	rounded,
@@ -61,7 +58,11 @@ from indian_hrms_compliance.payroll.doctype.salary_slip.salary_slip_loan_utils i
 	process_loan_interest_accrual_and_demand,
 	set_loan_repayment,
 )
-from indian_hrms_compliance.payroll.utils import sanitize_expression
+from indian_hrms_compliance.payroll.utils import (
+	formula_functions,
+	sanitize_expression,
+	take_from_component,
+)
 from indian_hrms_compliance.utils.holiday_list import (
 	get_holiday_list_ranges_for_employee,
 	get_holiday_weekly_off_map,
@@ -148,19 +149,7 @@ class SalarySlip(AccountsController):
 	def __init__(self, *args, **kwargs):
 		super().__init__(*args, **kwargs)
 		self.default_series = f"Sal Slip/{self.employee}/.#####"
-		self.whitelisted_globals = {
-			"int": int,
-			"float": float,
-			"long": int,
-			"round": round,
-			"rounded": rounded,
-			"date": date,
-			"getdate": getdate,
-			"get_first_day": get_first_day,
-			"get_last_day": get_last_day,
-			"ceil": ceil,
-			"floor": floor,
-		}
+		self.whitelisted_globals = formula_functions()
 
 	def autoname(self):
 		if self.has_custom_naming_series:
@@ -214,10 +203,12 @@ class SalarySlip(AccountsController):
 
 	@property
 	def payroll_period(self):
-		if not hasattr(self, "__payroll_period"):
-			self.__payroll_period = get_payroll_period(self.start_date, self.end_date, self.company)
+		asked = (self.start_date, self.end_date, self.company)
+		if getattr(self, "_payroll_period_of", None) != asked:
+			self._payroll_period = get_payroll_period(*asked)
+			self._payroll_period_of = asked
 
-		return self.__payroll_period
+		return self._payroll_period
 
 	@property
 	def actual_start_date(self):
@@ -242,7 +233,6 @@ class SalarySlip(AccountsController):
 		return self.__actual_end_date
 
 	def validate(self):
-		self.set_missing_payment_days_flags()
 		self.check_salary_withholding()
 		self.status = self.get_status()
 		validate_active_employee(self.employee)
@@ -282,16 +272,11 @@ class SalarySlip(AccountsController):
 					alert=True,
 				)
 
-	def set_missing_payment_days_flags(self):
+	def _set_defaults(self):
 		"""Rows normally carry depends_on_payment_days from their structure row; a row
 		added without one (API, import) falls back to the component's default."""
-		for row in self.get("earnings") + self.get("deductions"):
-			if row.get("depends_on_payment_days") is None and row.salary_component:
-				row.depends_on_payment_days = cint(
-					frappe.get_cached_value(
-						"Salary Component", row.salary_component, "depends_on_payment_days"
-					)
-				)
+		take_from_component(self, "depends_on_payment_days")
+		super()._set_defaults()
 
 	def check_salary_withholding(self):
 		withholding = get_salary_withholdings(self.start_date, self.end_date, self.employee)
@@ -480,8 +465,8 @@ class SalarySlip(AccountsController):
 			amt = flt(flt(d.amount) * ex, 2)
 			if not amt:
 				continue
-			acct = self.get_salary_component_account(d.salary_component)
 			advance = self._gl_advance_ref(d)
+			acct = self._gl_advance_account(advance) or self.get_salary_component_account(d.salary_component)
 			for cc, a in self._gl_split(amt, cost_centers):
 				if not a:
 					continue
@@ -627,6 +612,16 @@ class SalarySlip(AccountsController):
 		)
 		if ref and ref.ref_doctype == "Employee Advance" and ref.ref_docname:
 			return ref.ref_docname
+		return None
+
+	def _gl_advance_account(self, advance: str | None) -> str | None:
+		"""Where the advance was booked when it was paid: only there does its recovery settle it,
+		whatever account the Salary Component names. None in another currency than the company's."""
+		account = advance and frappe.db.get_value("Employee Advance", advance, "advance_account")
+		if account and frappe.get_cached_value("Account", account, "account_currency") == (
+			frappe.get_cached_value("Company", self.company, "default_currency")
+		):
+			return account
 		return None
 
 	def _gl_default_cost_center(self):
@@ -3001,15 +2996,21 @@ class SalarySlip(AccountsController):
 		if not getattr(self, "_salary_structure_assignment", None):
 			return
 
+		employee_benefits = self.get_yearly_benefits()
+		if employee_benefits:
+			employee_benefits = self.get_current_period_employee_benefit_amounts(employee_benefits)
+			self.add_current_period_employee_benefits(employee_benefits)
+
+	def get_yearly_benefits(self) -> list:
 		self.benefit_details_parent, self.benefit_details_doctype = get_benefits_details_parent(
 			self.employee, self.payroll_period.name, self._salary_structure_assignment.name
 		)
 		if not self.benefit_details_parent:
-			return
+			return []
 
 		SalaryComponent = frappe.qb.DocType("Salary Component")
 		EmployeeBenefitDetail = frappe.qb.DocType(self.benefit_details_doctype)
-		employee_benefits = (
+		return (
 			frappe.qb.from_(EmployeeBenefitDetail)
 			.join(SalaryComponent)
 			.on(EmployeeBenefitDetail.salary_component == SalaryComponent.name)
@@ -3035,10 +3036,6 @@ class SalarySlip(AccountsController):
 			)
 			.run(as_dict=True)
 		)
-
-		if employee_benefits:
-			employee_benefits = self.get_current_period_employee_benefit_amounts(employee_benefits)
-			self.add_current_period_employee_benefits(employee_benefits)
 
 	def add_current_period_employee_benefits(self, employee_benefits):
 		"""Paid shares go to earnings, accrued shares to Accrued Benefits; both are
@@ -3196,11 +3193,20 @@ class SalarySlip(AccountsController):
 			self.employee, self.start_date, self.end_date, component_type
 		)
 
+		left = {}  # of each advance recovered here
 		for additional_salary in additional_salaries:
 			component_data = get_salary_component_data(additional_salary.component)
 			remove_if_zero_valued = frappe.get_cached_value(
 				"Salary Component", additional_salary.component, "remove_if_zero_valued"
 			)
+			if component_type == "deductions" and additional_salary.ref_doctype == "Employee Advance":
+				advance = additional_salary.ref_docname
+				if advance not in left:
+					left[advance] = self.left_of_advance(advance)
+				additional_salary.amount = min(flt(additional_salary.amount), left[advance])
+				left[advance] -= additional_salary.amount
+				if not additional_salary.amount:
+					continue
 			if flt(additional_salary.amount) == 0 and remove_if_zero_valued:
 				continue
 			if component_type == "earnings" and frappe.get_cached_value(
@@ -3252,6 +3258,15 @@ class SalarySlip(AccountsController):
 						"remarks": remarks,
 					}
 				)
+
+	def left_of_advance(self, name) -> float:
+		"""What is still to be recovered. Since the recovery was planned, part of the advance may
+		have been claimed as expenses, returned in cash or deducted by another salary."""
+		from indian_hrms_compliance.hr.doctype.employee_advance.employee_advance import left_to_recover
+
+		figures = ["paid_amount", "claimed_amount", "return_amount"]
+		advance = frappe.db.get_value("Employee Advance", name, figures, as_dict=True)
+		return left_to_recover(advance) if advance else 0
 
 	def add_tax_components(self):
 		# Calculate variable_based_on_taxable_salary after all components updated in salary slip
@@ -4425,7 +4440,7 @@ def _calculate_surcharge(base_tax, total_income, is_new_regime, slab_tax_fn):
 
 
 def calculate_tax_by_tax_slab(annual_taxable_earning, tax_slab, eval_globals=None, eval_locals=None):
-	from indian_hrms_compliance.hr.utils import calculate_tax_with_marginal_relief
+	from indian_hrms_compliance.regional.india.utils import calculate_tax_with_marginal_relief
 
 	tax_amount = 0
 	total_other_taxes_and_charges = 0
@@ -4448,13 +4463,9 @@ def calculate_tax_by_tax_slab(annual_taxable_earning, tax_slab, eval_globals=Non
 					t += (slab.to_amount - slab.from_amount + 1) * slab.percent_deduction * 0.01
 			return t
 
-		tax_amount = _slab_tax(annual_taxable_earning)
-
-		tax_with_marginal_relief = calculate_tax_with_marginal_relief(
-			tax_slab, tax_amount, annual_taxable_earning
+		tax_amount = calculate_tax_with_marginal_relief(
+			tax_slab, _slab_tax(annual_taxable_earning), annual_taxable_earning
 		)
-		if tax_with_marginal_relief is not None:
-			tax_amount = tax_with_marginal_relief
 
 		# Surcharge on income tax (high earners). New regime caps at 25%.
 		is_new_regime = not cint(tax_slab.get("allow_tax_exemption"))
@@ -4479,19 +4490,10 @@ def calculate_tax_by_tax_slab(annual_taxable_earning, tax_slab, eval_globals=Non
 
 def eval_tax_slab_condition(condition, eval_globals=None, eval_locals=None):
 	if not eval_globals:
-		eval_globals = {
-			"int": int,
-			"float": float,
-			"long": int,
-			"round": round,
-			"date": date,
-			"getdate": getdate,
-			"get_first_day": get_first_day,
-			"get_last_day": get_last_day,
-		}
+		eval_globals = formula_functions()
 
 	try:
-		condition = condition.strip()
+		condition = sanitize_expression(condition)
 		if condition:
 			return frappe.safe_eval(condition, eval_globals, eval_locals)
 	except NameError as err:

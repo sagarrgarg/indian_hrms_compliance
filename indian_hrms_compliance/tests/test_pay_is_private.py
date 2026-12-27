@@ -129,6 +129,19 @@ class TestPayIsPrivate(HiringFixtures):
 		frappe.local.request_cache.clear()
 		self.assertEqual(len(execute()), 4)
 
+	def test_a_report_of_the_own_rows_only_keeps_its_chart(self):
+		def report(rows, columns=None):
+			columns = columns or [{"fieldtype": "Link", "options": "Employee", "fieldname": "employee"}]
+			return employee_access.own_team_only(lambda filters=None: (columns, rows, None, {"chart": 1}))()
+
+		self.as_staff()
+		self.assertEqual(report([[self.staff, 1], [self.staff, 2]])[3], {"chart": 1})
+		self.assertEqual(report([])[3], {"chart": 1})
+		# a row that does not say whose it is, and a report that has no column for it
+		self.assertEqual(report([[self.staff, 1], [None, 2]])[1:], ([[self.staff, 1]],))
+		no_column = [{"fieldtype": "Data", "fieldname": "name"}]
+		self.assertEqual(report([["ZZ", 1]], no_column)[1:], ([],))
+
 	def test_every_report_the_employee_role_runs_is_limited(self):
 		"""A new report for employees has to say whose rows it shows."""
 		from frappe.modules import scrub

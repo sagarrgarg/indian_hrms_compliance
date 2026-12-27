@@ -146,8 +146,9 @@ def guard_company(doc, method=None):
 
 def own_team_only(execute, doctype="Employee"):
 	"""Around the execute of a report the Employee role may run: rows of the employees the user
-	sees, without the chart and the totals, which are worked out over everybody. The rows of a
-	report are read past permissions. ``doctype`` is what the report lists."""
+	sees. The chart and the totals go too, unless every row is of these employees: they are worked
+	out over everybody. The rows of a report are read past permissions. ``doctype`` is what the
+	report lists."""
 
 	@wraps(execute)
 	def limited(filters=None):
@@ -155,7 +156,10 @@ def own_team_only(execute, doctype="Employee"):
 		user = frappe.session.user
 		if not as_employee_only(doctype, user):
 			return _readable_rows(result)
-		return _rows_of(result, seen("Employee", user))
+		names = seen("Employee", user)
+		if all(employee in names for employee in _employees_of(result)):
+			return result
+		return _rows_of(result, names)
 
 	return limited
 
@@ -177,10 +181,42 @@ def narrowed(user: str) -> frozenset | None:
 	filter: the register of a month keeps whoever moved to a sister company since."""
 	from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 
-	links = {df.options for df in frappe.get_meta("Employee").get_link_fields() if not df.ignore_user_permissions}
-	if ({"Employee", *links} - {"Company"}).isdisjoint(get_user_permissions(user)):
+	if _narrowing_doctypes().isdisjoint(get_user_permissions(user)):
 		return None
-	return frozenset(frappe.get_list("Employee", pluck="name", limit_page_length=0))
+	return frozenset(frappe.get_list("Employee", pluck="name", limit_page_length=0, user=user))
+
+
+def _narrowing_doctypes() -> set:
+	links = {df.options for df in frappe.get_meta("Employee").get_link_fields() if not df.ignore_user_permissions}
+	return {"Employee", *links} - {"Company"}
+
+
+@request_cache
+def people_of_hr(user: str) -> frozenset | None:
+	"""The employees whose requests an HR user decides, when User Permissions keep them to less
+	than a company; None for no such limit. The permission on one's own record, which ERPNext
+	gives a login together with the employee, is not one: nobody decides about themselves, and
+	the requests would wait for good without anybody seeing them."""
+	rows = frappe.get_all(
+		"User Permission",
+		filters={"user": user, "allow": ("in", sorted(_narrowing_doctypes()))},
+		fields=["allow", "for_value"],
+	)
+	mine = own(user)
+	if all(row.allow == "Employee" and row.for_value in mine for row in rows):
+		return None
+	return narrowed(user)
+
+
+def looks_after(doc, user=None) -> bool:
+	"""Whether User Permissions leave the company and the employee of a record to this HR user."""
+	from indian_hrms_compliance.api import _hr_company_scope
+
+	user = user or frappe.session.user
+	scope, people = _hr_company_scope(user), people_of_hr(user)
+	return (scope is None or doc.get("company") in scope) and (
+		people is None or doc.get("employee") in people
+	)
 
 
 def _readable_rows(result):
@@ -211,22 +247,43 @@ def within_companies(execute):
 
 	@wraps(execute)
 	def limited(filters=None):
-		from indian_hrms_compliance.api import _hr_company_scope
-
-		scope = _hr_company_scope(frappe.session.user)
-		if scope is None:
-			return _readable_rows(execute(filters))
-		filters = frappe._dict(filters or {})
-		if not filters.company and len(scope) > 1:
-			frappe.throw(_("Choose the Company first."))
-		filters.company = filters.company or scope[0]
-		if filters.company not in scope:
-			frappe.throw(
-				_("You do not have access to company {0}.").format(filters.company), frappe.PermissionError
-			)
-		return _readable_rows(execute(filters))
+		return _readable_rows(execute(with_own_company(filters)))
 
 	return limited
+
+
+def with_own_company(filters):
+	"""The filters with a company the user may see; refused when they name another one."""
+	from indian_hrms_compliance.api import _hr_company_scope
+
+	scope = _hr_company_scope(frappe.session.user)
+	if scope is None:
+		return filters
+	filters = frappe._dict(filters or {})
+	if not filters.company and len(scope) > 1:
+		frappe.throw(_("Choose the Company first."))
+	filters.company = filters.company or scope[0]
+	if filters.company not in scope:
+		frappe.throw(
+			_("You do not have access to company {0}.").format(filters.company), frappe.PermissionError
+		)
+	return filters
+
+
+def whole_company_only():
+	"""For what cannot be split by employee: a return of the company, a payroll run."""
+	if people_of_hr(frappe.session.user) is not None:
+		frappe.throw(
+			_("This is for the whole company, and your User Permissions show you only some of its employees."),
+			frappe.PermissionError,
+		)
+
+
+def only_readable(filters: dict, field: str = "name") -> dict:
+	"""The filters of a query that reads past permissions, kept to the people of an HR user who
+	looks after less than a company."""
+	names = people_of_hr(frappe.session.user)
+	return filters if names is None else {**filters, field: ("in", sorted(names) or [""])}
 
 
 def may_be_read(Employee):

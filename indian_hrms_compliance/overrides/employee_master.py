@@ -1192,9 +1192,12 @@ def get_employee_readiness_summary(company: str | None = None) -> dict:
 	"""Company-wide readiness aggregate (set-based, no per-employee loop).
 	Returns how many Active employees are fully ready vs incomplete, and the
 	count missing each critical check."""
+	from indian_hrms_compliance.hr.employee_access import only_readable
+
 	emp_filter = {"status": "Active"}
 	if company:
 		emp_filter["company"] = company
+	emp_filter = only_readable(emp_filter)
 
 	emps = set(frappe.get_all("Employee", filters=emp_filter, pluck="name"))
 	if not emps:

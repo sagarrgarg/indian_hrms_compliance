@@ -35,6 +35,7 @@ from frappe.utils.data import sha256_hash
 from indian_hrms_compliance.compat import agg
 from indian_hrms_compliance.hr import approvers, employee_papers, work
 from indian_hrms_compliance.hr.doctype.exit_request import exit_request
+from indian_hrms_compliance.hr.employee_access import people_of_hr
 from indian_hrms_compliance.hr.employee_lock import unapproved_accounts
 from indian_hrms_compliance.hr.pay_assignment import without_working_assignment
 from indian_hrms_compliance.hr.statutory_ids import pf_ceiling_today, without_esi_number, without_uan
@@ -65,7 +66,7 @@ def get_command_centre(
 	frappe.only_for(ROLES)
 	scope = get_scope(company, branch, month)
 
-	asked = [scope.companies, scope.branch, str(scope.month_start), scope.show_pay, str(scope.today)]
+	asked = [scope.companies, scope.branch, str(scope.month_start), scope.show_pay, str(scope.today), scope.people]
 	key = f"{CACHE_KEY}:{sha256_hash(frappe.as_json(asked))}"
 	cached = None if cint(refresh) else frappe.cache.get_value(key)
 	if cached and (now_datetime() - get_datetime(cached["as_of"])).total_seconds() < CACHE_SECONDS:
@@ -156,12 +157,15 @@ def get_scope(company=None, branch=None, month=None):
 		company_filter = ("in", permitted or NOBODY)
 
 	month_start = get_first_day(getdate(month)) if month else get_first_day(today)
+	people = people_of_hr(frappe.session.user)
 	scope = frappe._dict(
 		today=today,
 		company=company or None,
 		companies=[company] if company else permitted,
 		company_filter=company_filter,
 		branch=branch or None,
+		# the employees the user looks after, when that is less than a company
+		people=None if people is None else sorted(people) or NOBODY,
 		# set when the view is narrowed, for documents that carry neither company nor branch
 		employees=None,
 		month_start=month_start,
@@ -171,7 +175,7 @@ def get_scope(company=None, branch=None, month=None):
 		# the parts of the page that could not be worked out, by name
 		failed=[],
 	)
-	if scope.branch or company_filter is not None:
+	if scope.branch or scope.people or company_filter is not None:
 		scope.employees = frappe.get_all("Employee", filters=_employees(scope), pluck="name") or NOBODY
 	return scope
 
@@ -201,6 +205,8 @@ def _where(scope, base=None, company="company", employee="employee", branch=None
 		filters[branch] = scope.branch
 	elif employee and scope.employees is not None and (scope.branch or not company):
 		filters[employee] = ("in", scope.employees)
+	if employee and scope.people:
+		filters[employee] = ("in", scope.employees)
 	return filters
 
 
@@ -214,11 +220,17 @@ def _applicants(scope, base):
 	return {**base, "job_title": ("in", openings or NOBODY)}
 
 
+def _records(scope, base=None):
+	"""Of the Employee records themselves."""
+	filters = _where(scope, base, employee=None, branch="branch")
+	return {**filters, "name": ("in", scope.people)} if scope.people else filters
+
+
 def _employees(scope, base=None):
 	from indian_hrms_compliance.overrides.employee_master import exclude_virtual
 
 	# management-only records carry no payroll, leave or attendance
-	return exclude_virtual(_where(scope, base, employee=None, branch="branch"))
+	return exclude_virtual(_records(scope, base))
 
 
 # ---------------------------------------------------------------------- figures and links
@@ -334,7 +346,7 @@ def _actions(scope):
 	today, soon = scope.today, add_days(scope.today, 30)
 
 	# pay and statutory registration of the people working now: red, so they lead the list
-	people = _where(scope, {}, employee=None, branch="branch")
+	people = _records(scope)
 	_names_action(
 		actions,
 		_("Active without a salary structure in force"),
@@ -464,7 +476,7 @@ def _actions(scope):
 		actions,
 		_("Bank account changed without an approval"),
 		"Employee",
-		unapproved_accounts(_where(scope, {}, employee=None, branch="branch")),
+		unapproved_accounts(_records(scope)),
 		tone="red",
 		hint=_(
 			"The account on the record is not the one last approved. Check it with the employee before "

@@ -2450,6 +2450,8 @@ def make_earning_salary_component(
 	company_list=None,
 	include_flexi_benefits=False,
 	test_statistical_comp=False,
+	test_arrear=False,
+	test_accrual_component=False,
 ):
 	data = [
 		{
@@ -2535,6 +2537,23 @@ def make_earning_salary_component(
 				{"salary_component": "Performance Bonus", "abbr": "B", "type": "Earning"},
 			]
 		)
+	if test_accrual_component:
+		data.append(
+			{
+				"salary_component": "Accrued Earnings",
+				"abbr": "AE",
+				"type": "Earning",
+				"amount": 1000,
+				"accrual_component": 1,
+				"do_not_include_in_total": 1,
+				"do_not_include_in_accounts": 1,
+				"arrear_component": 1,
+			}
+		)
+	if test_arrear:
+		for row in data:
+			if row["salary_component"] in ("Basic Salary", "Special Allowance"):
+				row["arrear_component"] = 1
 
 	if setup or test_tax:
 		make_salary_component(data, test_tax, company_list)
@@ -2552,13 +2571,16 @@ def make_earning_salary_component(
 	return data
 
 
-def make_deduction_salary_component(setup=False, test_tax=False, company_list=None):
+def make_deduction_salary_component(
+	setup=False, test_tax=False, company_list=None, test_arrear=False, professional_tax=200
+):
 	data = [
 		{
 			"salary_component": "Professional Tax",
 			"abbr": "PT",
 			"type": "Deduction",
-			"amount": 200,
+			"amount": professional_tax,
+			"arrear_component": int(test_arrear),
 			"exempted_from_income_tax": 1,
 		}
 	]

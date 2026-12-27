@@ -24,6 +24,7 @@ from frappe.utils.background_jobs import get_job
 import indian_hrms_compliance
 from indian_hrms_compliance.compat import literal
 from indian_hrms_compliance.hr.doctype.shift_assignment.shift_assignment import has_overlapping_timings
+from indian_hrms_compliance.hr.employee_access import people_of_hr
 from indian_hrms_compliance.hr.utils import (
 	get_holidays_for_employee,
 	validate_active_employee,
@@ -640,6 +641,7 @@ def backfill_absent_gaps(company=None, from_date=None, to_date=None, shift_type=
 
 	_assert_company_in_scope(company)
 	scope = None if company else _hr_company_scope(frappe.session.user)
+	people = people_of_hr(frappe.session.user)
 
 	preview = cint(preview)
 	filters = [
@@ -653,6 +655,8 @@ def backfill_absent_gaps(company=None, from_date=None, to_date=None, shift_type=
 		filters.append(["company", "=", company])
 	elif scope is not None:
 		filters.append(["company", "in", scope])
+	if people is not None:
+		filters.append(["employee", "in", sorted(people) or [""]])
 	if shift_type:
 		filters.append(["shift", "=", shift_type])
 	if from_date:

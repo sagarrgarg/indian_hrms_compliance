@@ -6,7 +6,7 @@ import calendar
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import flt
+from frappe.utils import flt, rounded
 
 from indian_hrms_compliance.payroll.doctype.employee_benefit_ledger.employee_benefit_ledger import (
 	delete_employee_benefit_ledger_entry,
@@ -169,12 +169,17 @@ class PayrollCorrection(Document):
 		arrear_components = []
 		for section in ["earnings", "deductions"]:
 			for item in getattr(salary_slip, section, []):
-				# only amounts the LWP actually reduced: fixed (not payment-day) rows were paid in full
-				if not item.additional_salary and item.depends_on_payment_days:
-					salary_slip_components[item.salary_component] = {
-						"default_amount": item.default_amount or 0,
-						"section": "earning_arrears" if section == "earnings" else "deduction_arrears",
-					}
+				if item.additional_salary:
+					continue
+				values = {
+					"default_amount": item.default_amount or 0,
+					"section": "earning_arrears" if section == "earnings" else "deduction_arrears",
+				}
+				if not item.depends_on_payment_days:
+					values["per_day_amount"] = lost_per_unpaid_day(salary_slip, item)
+					if values["per_day_amount"] <= 0:
+						continue  # a fixed amount, paid in full
+				salary_slip_components[item.salary_component] = values
 
 		for item in getattr(salary_slip, "accrued_benefits", []):
 			salary_slip_components[item.salary_component] = {
@@ -230,7 +235,9 @@ class PayrollCorrection(Document):
 					)
 				)
 
-			per_day_amount = flt(component_data["default_amount"] / total_working_days)
+			per_day_amount = component_data.get(
+				"per_day_amount", flt(component_data["default_amount"] / total_working_days)
+			)
 			arrear_amount = flt(per_day_amount * self.days_to_reverse)
 
 			self.append(
@@ -353,3 +360,15 @@ class PayrollCorrection(Document):
 					"flexible_benefit": is_flexible_benefit,
 				}
 			).insert(ignore_permissions=True)
+
+
+def lost_per_unpaid_day(salary_slip, row) -> float:
+	"""What each unpaid day took off a row that does not depend on payment days itself. An
+	allowance worked on Basic, for example, comes down with Basic."""
+	unpaid_days = flt(salary_slip.total_working_days) - flt(salary_slip.payment_days)
+	if unpaid_days <= 0:
+		return 0
+	full = flt(row.default_amount)
+	if frappe.get_cached_value("Salary Component", row.salary_component, "round_to_the_nearest_integer"):
+		full = rounded(full)
+	return (full - flt(row.amount)) / unpaid_days

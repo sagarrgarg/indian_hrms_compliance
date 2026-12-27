@@ -393,7 +393,7 @@ class ExitRequest(Document):
 
 	def is_for_hr(self) -> bool:
 		"""Whether this user is the HR of the leaver's company."""
-		return is_hr_user() and in_companies_of_user(self.company)
+		return is_hr_user() and employee_access.looks_after(self)
 
 	def may_decide(self) -> bool:
 		"""onload: the Approve and Reject buttons on the form."""
@@ -863,14 +863,6 @@ def is_hr_user(user=None):
 	return bool(set(HR_ROLES) & set(frappe.get_roles(user)))
 
 
-def in_companies_of_user(company, user=None) -> bool:
-	"""HR may be limited to some companies by User Permissions."""
-	from indian_hrms_compliance.api import _hr_company_scope
-
-	scope = _hr_company_scope(user or frappe.session.user)
-	return scope is None or company in scope
-
-
 # ---------------------------------------------------------------------- who decides, who sees
 # `exit` is the document, or a row with DECISION_FIELDS: the app's inbox lists many at once
 DECISION_FIELDS = ("name", "employee", "company", "request_type", "status", "owner", "sent_by")
@@ -905,8 +897,8 @@ def why_not(exit, user=None) -> str | None:
 		if resignation:
 			return _("Only the reporting manager, or somebody with the role {0}, can decide this.").format(who)
 		return _("Only somebody with the role {0} can decide this.").format(who)
-	if not in_companies_of_user(exit.company, user):
-		return _("You do not look after {0}.").format(exit.company)
+	if not employee_access.looks_after(exit, user):
+		return _("You do not look after this employee of {0}.").format(exit.company)
 	return None
 
 
@@ -1120,7 +1112,7 @@ def get_exit_progress(name: str):
 	hr_side = not own and (
 		doc.is_for_hr()
 		or not why_not(doc)
-		or (approvers.holds(approval_of(doc)) and in_companies_of_user(doc.company))
+		or (approvers.holds(approval_of(doc)) and employee_access.looks_after(doc))
 	)
 	# the leaver and their manager, once it is theirs to know
 	theirs = own or frappe.session.user == manager_user(doc.employee)

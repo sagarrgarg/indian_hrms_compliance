@@ -1,15 +1,24 @@
 # Copyright (c) 2022, Frappe Technologies Pvt. Ltd. and contributors
 # For license information, please see license.txt
 
+import re
+from collections import defaultdict
+
 import frappe
 from frappe import _, scrub
+from frappe.model.base_document import get_controller
 from frappe.query_builder.functions import Sum
-from frappe.utils import add_days, flt, getdate, rounded
+from frappe.utils import add_days, date_diff, escape_html, flt, formatdate, getdate, rounded, strip_html
 
-from indian_hrms_compliance.hr.employee_access import within_companies
 from indian_hrms_compliance.compat import agg
+from indian_hrms_compliance.hr.employee_access import within_companies
+from indian_hrms_compliance.hr.employee_facts import read_once
+from indian_hrms_compliance.overrides.state_statutory import slips_with_tax
 from indian_hrms_compliance.payroll.doctype.payroll_entry.payroll_entry import get_start_end_dates
-from indian_hrms_compliance.payroll.doctype.salary_slip.salary_slip import calculate_tax_by_tax_slab
+from indian_hrms_compliance.payroll.doctype.salary_slip.salary_slip import (
+	READS_NET_TOTALS,
+	calculate_tax_by_tax_slab,
+)
 
 
 @within_companies
@@ -17,11 +26,85 @@ def execute(filters=None):
 	return IncomeTaxComputationReport(filters).run()
 
 
+def _projected_slip():
+	"""The class of a slip that is never saved, for a month not paid yet. What it reads of the
+	months before it are the submitted slips and, in ``flags.ahead``, the projected ones."""
+
+	class ProjectedSlip(get_controller("Salary Slip")):
+		def set_salary_structure_assignment(self):
+			self._salary_structure_assignment = self.flags.assignment
+
+		def set_bank_account(self):
+			pass
+
+		def get_working_days_details(self, *args, **kwargs):
+			super().get_working_days_details(*args, **kwargs)
+			first, last = self.actual_start_date, self.actual_end_date
+			if (getdate(first), getdate(last)) == (getdate(self.start_date), getdate(self.end_date)):
+				return
+			# the month the person joins or leaves in, on the days a slip counts
+			self.payment_days = date_diff(last, first) + 1
+			if not frappe.db.get_single_value("Payroll Settings", "include_holidays_in_total_working_days"):
+				self.total_working_days -= len(self.get_holidays_for_employee(self.start_date, self.end_date))
+				self.payment_days -= len(self.get_holidays_for_employee(first, last))
+
+		def get_yearly_benefits(self):
+			return [frappe._dict(row) for row in self.once("benefits", super().get_yearly_benefits)]
+
+		def once(self, what, read):
+			"""The same in every month of an assignment."""
+			key = (what, self.flags.assignment.name)
+			if key not in self.flags.known:
+				self.flags.known[key] = read()
+			return self.flags.known[key]
+
+		def _get_benefit_ledger_entries(self, employee_benefits):
+			read = super()._get_benefit_ledger_entries
+			submitted = self.once("ledger", lambda: read(employee_benefits))
+			entries = defaultdict(lambda: defaultdict(float))
+			for component, amounts in submitted.items():
+				entries[component].update(amounts)
+			for slip in self.flags.ahead:
+				for row in slip.benefits:
+					entries[row["salary_component"]][row["transaction_type"]] += flt(row["amount"])
+			return entries
+
+		def paid_earlier_in_the_year(self):
+			net, gross = super().paid_earlier_in_the_year()
+			ahead = self.flags.ahead
+			return net + sum(slip.net_pay for slip in ahead), gross + sum(slip.gross_pay for slip in ahead)
+
+		def paid_earlier_in_the_month(self):
+			month = getdate(self.start_date).replace(day=1)
+			ahead = sum(slip.net_pay for slip in self.flags.ahead if slip.start_date >= month)
+			return super().paid_earlier_in_the_month() + ahead
+
+		def add_additional_salary_components(self, component_type):
+			if self.flags.has_additions:
+				super().add_additional_salary_components(component_type)
+
+		def add_employee_benefits(self):
+			if self.flags.has_benefits:
+				super().add_employee_benefits()
+
+		def add_tax_components(self):
+			# the report works the tax out itself, on the whole year. The tax of one month matters
+			# only to a row that is worked out from the net pay.
+			if self.structure_reads(READS_NET_TOTALS, "earnings", "deductions"):
+				super().add_tax_components()
+
+		def calculate_net_pay(self, skip_tax_breakup_computation: bool = True):
+			super().calculate_net_pay(skip_tax_breakup_computation=True)
+
+	return ProjectedSlip
+
+
 class IncomeTaxComputationReport:
 	def __init__(self, filters=None):
 		self.filters = frappe._dict(filters or {})
 		self.columns = []
 		self.data = []
+		self.not_projected = []
 		self.employees = frappe._dict()
 		self.payroll_period_start_date = None
 		self.payroll_period_end_date = None
@@ -33,11 +116,12 @@ class IncomeTaxComputationReport:
 	def run(self):
 		self.get_fixed_columns()
 		self.get_data()
-		return self.columns, self.data
+		return self.columns, self.data, self.get_message()
 
 	def get_data(self):
 		self.get_employee_details()
-		self.get_future_salary_slips()
+		with read_once(self.employees):
+			self.get_future_salary_slips()
 		self.get_gross_earnings()
 		self.get_income_from_other_sources()
 		self.get_tax_exempted_earnings_and_deductions()
@@ -85,97 +169,233 @@ class IncomeTaxComputationReport:
 		return filters
 
 	def get_ss_assignments(self, employees):
-		ss_assignments = frappe.get_all(
+		"""Of each employee the assignment in force at the end of the period, with an income tax slab
+		that is in use, and the opening figures of the year."""
+		self.assignments = frappe._dict()  # of the period and before it, the newest first
+		for row in frappe.get_all(
 			"Salary Structure Assignment",
 			filters={
 				"employee": ["in", employees],
 				"docstatus": 1,
 				"salary_structure": ["is", "set"],
-				"income_tax_slab": ["is", "set"],
+				"from_date": ["<=", self.payroll_period_end_date],
 			},
-			fields=[
-				"employee",
-				"income_tax_slab",
-				"salary_structure",
-				"taxable_earnings_till_date",
-				"tax_deducted_till_date",
-			],
+			fields=["*"],
 			order_by="from_date desc",
-		)
+		):
+			self.assignments.setdefault(row.employee, []).append(row)
 
 		employee_ss_assignments = frappe._dict()
-		for d in ss_assignments:
-			if d.employee not in list(employee_ss_assignments.keys()):
-				tax_slab = frappe.get_cached_value(
+		for employee, rows in self.assignments.items():
+			for d in rows:
+				tax_slab = d.income_tax_slab and frappe.get_cached_value(
 					"Income Tax Slab", d.income_tax_slab, ["allow_tax_exemption", "disabled"], as_dict=1
 				)
-
 				if tax_slab and not tax_slab.disabled:
-					employee_ss_assignments.setdefault(
-						d.employee,
-						{
-							"salary_structure": d.salary_structure,
-							"income_tax_slab": d.income_tax_slab,
-							"allow_tax_exemption": tax_slab.allow_tax_exemption,
-							"taxable_earnings_till_date": d.taxable_earnings_till_date or 0.0,
-							"tax_deducted_till_date": d.tax_deducted_till_date or 0.0,
-						},
-					)
+					opening = self.get_opening_figures(d)
+					employee_ss_assignments[employee] = {
+						"salary_structure": d.salary_structure,
+						"income_tax_slab": d.income_tax_slab,
+						"allow_tax_exemption": tax_slab.allow_tax_exemption,
+						"taxable_earnings_till_date": flt(opening.get("taxable_earnings_till_date")),
+						"tax_deducted_till_date": flt(opening.get("tax_deducted_till_date")),
+					}
+					break
 		return employee_ss_assignments
 
-	def get_future_salary_slips(self):
-		self.future_salary_slips = frappe._dict()
-		for employee in list(self.employees.keys()):
-			last_ss = self.get_last_salary_slip(employee)
-			if last_ss and last_ss.end_date == self.payroll_period_end_date:
-				continue
-
-			relieving_date = self.employees[employee].get("relieving_date", "")
-			if last_ss:
-				ss_start_date = add_days(last_ss.end_date, 1)
-			else:
-				ss_start_date = self.payroll_period_start_date
-				last_ss = frappe._dict(
-					{
-						"payroll_frequency": "Monthly",
-						"salary_structure": self.employees[employee].get("salary_structure"),
-					}
-				)
-
-			while getdate(ss_start_date) < getdate(self.payroll_period_end_date) and (
-				not relieving_date or getdate(ss_start_date) < relieving_date
+	def get_opening_figures(self, assignment):
+		"""Earnings and tax of this year from before the system held the salary, as a slip reads them
+		(SalarySlip._opening_figures): of this assignment, or of the latest earlier one of the year
+		that has any."""
+		if assignment.from_date < self.payroll_period_start_date:
+			return {}
+		for row in self.assignments[assignment.employee]:
+			if self.payroll_period_start_date <= row.from_date <= assignment.from_date and (
+				row.taxable_earnings_till_date or row.tax_deducted_till_date
 			):
-				ss_end_date = get_start_end_dates(last_ss.payroll_frequency, ss_start_date).end_date
+				return row
+		return {}
 
-				ss = frappe.new_doc("Salary Slip")
-				ss.employee = employee
-				ss.start_date = ss_start_date
-				ss.end_date = ss_end_date
-				ss.salary_structure = last_ss.salary_structure
-				ss.payroll_frequency = last_ss.payroll_frequency
-				ss.company = self.filters.company
-				try:
-					ss.process_salary_structure(for_preview=1)
-					self.future_salary_slips.setdefault(employee, []).append(ss.as_dict())
-				except Exception:
-					break
+	def get_future_salary_slips(self):
+		"""The months not paid yet, each worked out as its slip would be, on the assignment in force
+		then. Months before the person joined, or before the first assignment, have no slip."""
+		self.future_salary_slips = frappe._dict()
+		self.projected = {}  # the last month of each
+		self.ahead = {}  # what a later month reads of the projected ones
+		self.with_tax = {}
+		self.read_for_projection()
 
-				ss_start_date = add_days(ss_end_date, 1)
+		for employee, details in self.employees.items():
+			last_ss = self.last_salary_slips.get(employee)
+			start = getdate(add_days(last_ss.end_date, 1) if last_ss else self.payroll_period_start_date)
+			joined = details.date_of_joining or start
+			relieving_date = details.relieving_date
 
-	def get_last_salary_slip(self, employee):
-		last_salary_slip = frappe.db.get_value(
+			while start < self.payroll_period_end_date and (not relieving_date or start <= relieving_date):
+				assignment = self.get_assignment_on(employee, max(start, joined))
+				frequency = assignment and self.structures[assignment.salary_structure].payroll_frequency
+				end = self.get_end_date(frequency or "Monthly", start)
+				if assignment and joined <= end:
+					try:
+						self.project(employee, assignment, frequency, start, end)
+					except Exception as error:
+						self.not_projected.append((details.employee_name or employee, start, str(error)))
+						break
+				start = getdate(add_days(end, 1))
+
+	def read_for_projection(self):
+		"""What every slip would ask for itself, read for all of them at once."""
+		self.not_projected = []
+		self.end_dates = {}
+		employees = list(self.employees)
+
+		self.last_salary_slips = {}
+		for row in frappe.get_all(
 			"Salary Slip",
-			{
-				"employee": employee,
+			filters={
+				"employee": ["in", employees],
 				"docstatus": 1,
 				"start_date": ["between", [self.payroll_period_start_date, self.payroll_period_end_date]],
 			},
-			["name", "start_date", "end_date", "salary_structure", "payroll_frequency"],
+			fields=["employee", "name", "start_date", "end_date"],
 			order_by="start_date desc",
-			as_dict=1,
-		)
+		):
+			self.last_salary_slips.setdefault(row.employee, row)
 
-		return last_salary_slip
+		names = {row.salary_structure for employee in employees for row in self.assignments[employee]}
+		self.structures = {
+			row.name: row
+			for row in frappe.get_all(
+				"Salary Structure",
+				filters={"name": ["in", list(names)]},
+				fields=["name", "payroll_frequency", "is_active", "docstatus"],
+			)
+		}
+
+		# a month asks for its additional salaries only where there can be any
+		self.additions = {}  # the days of each
+		for row in frappe.get_all(
+			"Additional Salary",
+			filters={"employee": ["in", employees], "docstatus": 1, "disabled": 0},
+			or_filters=[
+				["to_date", ">=", self.payroll_period_start_date],
+				["payroll_date", ">=", self.payroll_period_start_date],
+			],
+			fields=["employee", "is_recurring", "from_date", "to_date", "payroll_date"],
+		):
+			days = (row.from_date, row.to_date) if row.is_recurring else (row.payroll_date, row.payroll_date)
+			self.additions.setdefault(row.employee, []).append(days)
+		self.known = {}
+		assignments = {row.name: employee for employee in employees for row in self.assignments[employee]}
+		self.with_benefits = {
+			assignments[parent]
+			for parent in frappe.get_all(
+				"Employee Benefit Detail",
+				filters={"parent": ["in", list(assignments)], "parenttype": "Salary Structure Assignment"},
+				pluck="parent",
+			)
+		} | set(
+			frappe.get_all(
+				"Employee Benefit Application",
+				filters={"employee": ["in", employees], "docstatus": 1},
+				pluck="employee",
+			)
+		)
+		self.slip_class = _projected_slip()
+		self.kept_out_of_gross_wages = frappe.new_doc("Salary Slip")._get_gross_wages_excluded_components()
+
+	def get_assignment_on(self, employee, day):
+		"""The one a slip of that day takes (SalarySlip.check_sal_struct): the latest on a structure in
+		use. Without any on one in use, the latest."""
+		rows = [row for row in self.assignments[employee] if row.from_date <= day]
+		in_use = (
+			row
+			for row in rows
+			if (structure := self.structures[row.salary_structure]).docstatus == 1
+			and structure.is_active == "Yes"
+		)
+		return next(in_use, None) or (rows[0] if rows else None)
+
+	def get_end_date(self, frequency, start):
+		if (frequency, start) not in self.end_dates:
+			self.end_dates[frequency, start] = getdate(get_start_end_dates(frequency, start).end_date)
+		return self.end_dates[frequency, start]
+
+	def project(self, employee, assignment, frequency, start, end):
+		messages = len(frappe.local.message_log)
+		ss = self.slip_class(frappe.new_doc("Salary Slip").as_dict())
+		ss.update(
+			{
+				"employee": employee,
+				"start_date": start,
+				"end_date": end,
+				"salary_structure": assignment.salary_structure,
+				"payroll_frequency": frequency,
+				"company": self.filters.company,
+			}
+		)
+		ahead = self.ahead.setdefault(employee, [])
+		ss.flags.update(
+			{
+				"assignment": assignment,
+				"has_additions": any(
+					first <= end and last >= start for first, last in self.additions.get(employee, [])
+				),
+				"known": self.known,
+				"has_benefits": employee in self.with_benefits,
+				"ahead": ahead,
+				"slips_before": lambda tax_component: self.get_slips_before(employee, tax_component),
+			}
+		)
+		ss._earlier_opening = (assignment.name, self.get_opening_figures(assignment))
+		ss._excl_gross_cache = self.kept_out_of_gross_wages
+		try:
+			ss.process_salary_structure(for_preview=1)
+		except Exception:
+			del frappe.local.message_log[messages:]  # said once, above the report
+			raise
+		ahead.append(
+			frappe._dict(
+				start_date=getdate(start),
+				gross_pay=flt(ss.gross_pay),
+				net_pay=flt(ss.net_pay),
+				branch=ss.get("branch"),
+				benefits=getattr(ss, "benefit_ledger_components", None) or [],
+				slip=ss,
+			)
+		)
+		self.projected[employee] = ss
+		self.future_salary_slips.setdefault(employee, []).append(ss.as_dict())
+
+	def get_slips_before(self, employee, tax_component):
+		"""The months before, paid and projected, each with its professional tax."""
+		if tax_component not in self.with_tax:
+			paid = self.with_tax[tax_component] = {}
+			begin = getdate(self.payroll_period_start_date)
+			for row in slips_with_tax(list(self.employees), begin, tax_component, submitted=True):
+				paid.setdefault(row.employee, []).append(row)
+		ahead = []
+		for row in self.ahead[employee]:
+			tax = sum(flt(d.amount) for d in row.slip.deductions if d.salary_component == tax_component)
+			ahead.append(frappe._dict(row, tax=tax))
+		return self.with_tax[tax_component].get(employee, []) + ahead
+
+	def get_message(self):
+		"""Whose year is not complete, and why: their tax would look too low without a word."""
+		if not self.not_projected:
+			return None
+		rows = "".join(
+			"<li>{}</li>".format(
+				_("{0}, from {1}: {2}").format(escape_html(name), formatdate(start), strip_html(error))
+			)
+			for name, start, error in self.not_projected[:20]
+		)
+		return "{}<ul>{}</ul>".format(
+			_("The coming months of {0} employees could not be worked out, so their tax is too low here:").format(
+				len(self.not_projected)
+			),
+			rows,
+		)
 
 	def get_gross_earnings(self):
 		# Get total earnings from existing salary slip
@@ -209,12 +429,8 @@ class IncomeTaxComputationReport:
 		return future_earnings
 
 	def get_tax_exempted_earnings_and_deductions(self):
-		tax_exempted_components = self.get_tax_exempted_components()
-
-		if not tax_exempted_components:
-			return
-
-		# Get component totals from existing salary slips
+		# Get component totals from existing salary slips, by what each row says: the component may
+		# have been changed or disabled since, and a benefit paid without bills is taxed on its row
 		ss = frappe.qb.DocType("Salary Slip")
 		ss_comps = frappe.qb.DocType("Salary Detail")
 
@@ -222,70 +438,57 @@ class IncomeTaxComputationReport:
 			frappe.qb.from_(ss)
 			.inner_join(ss_comps)
 			.on(ss.name == ss_comps.parent)
-			.select(ss.name, ss.employee, ss_comps.salary_component, Sum(ss_comps.amount).as_("amount"))
+			.select(
+				ss.employee,
+				ss_comps.salary_component,
+				ss_comps.parentfield,
+				Sum(ss_comps.amount).as_("amount"),
+			)
 			.where(ss.docstatus == 1)
 			.where(ss.employee.isin(list(self.employees.keys())))
 			.where(ss_comps.do_not_include_in_total == 0)
-			.where(ss_comps.salary_component.isin(tax_exempted_components))
+			.where(
+				((ss_comps.parentfield == "earnings") & (ss_comps.is_tax_applicable == 0))
+				| ((ss_comps.parentfield == "deductions") & (ss_comps.exempted_from_income_tax == 1))
+			)
 			.where(ss.start_date >= self.payroll_period_start_date)
 			.where(ss.end_date <= self.payroll_period_end_date)
-			.groupby(ss.employee, ss_comps.salary_component)
+			.groupby(ss.employee, ss_comps.salary_component, ss_comps.parentfield)
 		).run(as_dict=True)
 
-		existing_ss_exemptions = frappe._dict()
+		exempted = {employee: {} for employee in self.employees}
 		for d in records:
-			existing_ss_exemptions.setdefault(d.employee, {}).setdefault(scrub(d.salary_component), d.amount)
+			self.add_exemption(exempted, d.employee, d.parentfield, d)
+		for employee, slips in self.future_salary_slips.items():
+			for slip in slips:
+				for row in slip.earnings:
+					if not row.is_tax_applicable and not row.do_not_include_in_total:
+						self.add_exemption(exempted, employee, "earnings", row)
+				for row in slip.deductions:
+					if row.exempted_from_income_tax and not row.do_not_include_in_total:
+						self.add_exemption(exempted, employee, "deductions", row)
 
-		for employee in list(self.employees.keys()):
-			if not self.employees[employee]["allow_tax_exemption"]:
-				continue
+		self.add_exemption_columns({component for amounts in exempted.values() for component in amounts})
+		for employee, amounts in exempted.items():
+			self.employees[employee].update({scrub(component): flt(amount) for component, amount in amounts.items()})
+			self.employees[employee]["total_exemption"] = sum(amounts.values())
 
-			exemptions = existing_ss_exemptions.get(employee, {})
-			self.add_exemptions_from_future_salary_slips(employee, exemptions)
-			self.employees[employee].update(exemptions)
+	def add_exemption(self, exempted, employee, table, row):
+		"""Pay that is not taxed is out of the taxable amount under every slab; a deduction only where
+		the slab allows exemptions."""
+		if table == "deductions" and not self.employees[employee]["allow_tax_exemption"]:
+			return
+		component = row.salary_component
+		exempted[employee][component] = flt(exempted[employee].get(component)) + flt(row.amount)
 
-			total_exemptions = sum(list(exemptions.values()))
-			self.employees[employee]["total_exemption"] = 0
-			self.employees[employee]["total_exemption"] += total_exemptions
-
-	def add_exemptions_from_future_salary_slips(self, employee, exemptions):
-		for ss in self.future_salary_slips.get(employee, []):
-			for e in ss.earnings:
-				if not e.is_tax_applicable:
-					exemptions.setdefault(scrub(e.salary_component), 0)
-					exemptions[scrub(e.salary_component)] += flt(e.amount)
-
-			for d in ss.deductions:
-				if d.exempted_from_income_tax:
-					exemptions.setdefault(scrub(d.salary_component), 0)
-					exemptions[scrub(d.salary_component)] += flt(d.amount)
-
-		return exemptions
-
-	def get_tax_exempted_components(self):
-		# nontaxable earning components
-		nontaxable_earning_components = [
-			d.name
-			for d in frappe.get_all(
-				"Salary Component", {"type": "Earning", "is_tax_applicable": 0, "disabled": 0}
-			)
-		]
-
-		# tax exempted deduction components
-		tax_exempted_deduction_components = [
-			d.name
-			for d in frappe.get_all(
-				"Salary Component", {"type": "Deduction", "exempted_from_income_tax": 1, "disabled": 0}
-			)
-		]
-
-		tax_exempted_components = nontaxable_earning_components + tax_exempted_deduction_components
-
-		# Add columns
-		for d in tax_exempted_components:
-			self.add_column(d)
-
-		return tax_exempted_components
+	def add_exemption_columns(self, components):
+		"""A column for each component that is not taxed today, and for each other one that was not."""
+		for kind, flag in (("Earning", {"is_tax_applicable": 0}), ("Deduction", {"exempted_from_income_tax": 1})):
+			for name in frappe.get_all("Salary Component", {"type": kind, "disabled": 0, **flag}, pluck="name"):
+				self.add_column(name)
+				components.discard(name)
+		for name in sorted(components):
+			self.add_column(name)
 
 	def get_employee_tax_exemptions(self):
 		# add columns
@@ -385,9 +588,9 @@ class IncomeTaxComputationReport:
 				continue
 
 			if d[0] not in self.employees_with_proofs:
-				self.employees[d[0]].setdefault("hra", d[1])
+				self.employees[d[0]].setdefault("hra", flt(d[1]))
 
-				self.employees[d[0]]["total_exemption"] += d[1]
+				self.employees[d[0]]["total_exemption"] += flt(d[1])
 				self.employees_with_proofs.append(d[0])
 
 	def get_standard_tax_exemption(self):
@@ -417,70 +620,32 @@ class IncomeTaxComputationReport:
 	def get_income_from_other_sources(self):
 		self.add_column("Other Income")
 
-		for employee in list(self.employees.keys()):
-			other_income = (
-				frappe.get_all(
-					"Employee Other Income",
-					filters={
-						"employee": employee,
-						"payroll_period": self.filters.payroll_period,
-						"company": self.filters.company,
-						"docstatus": 1,
-					},
-					fields=[agg("SUM", "amount", "total_amount")],
-				)[0].total_amount
-				or 0.0
+		incomes = {
+			row.employee: row.total_amount
+			for row in frappe.get_all(
+				"Employee Other Income",
+				filters={
+					"employee": ["in", list(self.employees)],
+					"payroll_period": self.filters.payroll_period,
+					"company": self.filters.company,
+					"docstatus": 1,
+				},
+				fields=["employee", agg("SUM", "amount", "total_amount")],
+				group_by="employee",
 			)
-
-			self.employees[employee].setdefault("other_income", other_income)
+		}
+		for employee, details in self.employees.items():
+			details.setdefault("other_income", flt(incomes.get(employee)))
 
 	def get_total_taxable_amount(self):
+		"""What the columns before it add up to: a raise, a bonus or a leaver's last month still to come
+		counts with its own amount."""
 		self.add_column("Total Taxable Amount")
 
-		for employee, emp_details in self.employees.items():
-			total_taxable_amount = 0.0
-			annual_taxable_amount = tax_exemption_declaration = standard_tax_exemption_amount = (
-				deductions_before_tax_calculation
-			) = 0.0
-
-			last_ss = self.get_last_salary_slip(employee)
-
-			if last_ss and last_ss.end_date == self.payroll_period_end_date:
-				(
-					annual_taxable_amount,
-					tax_exemption_declaration,
-					deductions_before_tax_calculation,
-					standard_tax_exemption_amount,
-				) = frappe.db.get_value(
-					"Salary Slip",
-					last_ss.name,
-					[
-						"annual_taxable_amount",
-						"tax_exemption_declaration",
-						"deductions_before_tax_calculation",
-						"standard_tax_exemption_amount",
-					],
-				)
-			else:
-				future_salary_slips = self.future_salary_slips.get(employee, [])
-				if future_salary_slips:
-					last_ss = future_salary_slips[0]
-					annual_taxable_amount = last_ss.get("annual_taxable_amount", 0.0)
-					tax_exemption_declaration = last_ss.get("tax_exemption_declaration", 0.0)
-					standard_tax_exemption_amount = last_ss.get("standard_tax_exemption_amount", 0.0)
-					deductions_before_tax_calculation = last_ss.get("deductions_before_tax_calculation", 0.0)
-
-			if annual_taxable_amount:
-				# Remove exemptions already factored into salary slip so that report can apply its own logic (declaration vs proof)
-				total_taxable_amount = (
-					flt(annual_taxable_amount)
-					+ flt(tax_exemption_declaration)
-					+ flt(standard_tax_exemption_amount)
-					+ flt(deductions_before_tax_calculation)
-					- emp_details["total_exemption"]
-				)
-
-			emp_details["total_taxable_amount"] = total_taxable_amount
+		for details in self.employees.values():
+			details["total_taxable_amount"] = max(
+				flt(details["gross_earnings"]) + flt(details["other_income"]) - flt(details["total_exemption"]), 0.0
+			)
 
 	def get_applicable_tax(self):
 		self.add_column("Income Tax (Slab Based)", "income_tax_slab_based")
@@ -497,7 +662,9 @@ class IncomeTaxComputationReport:
 			tax_slab = emp_details.get("income_tax_slab")
 			if tax_slab:
 				tax_slab = frappe.get_cached_doc("Income Tax Slab", tax_slab)
-				eval_globals, eval_locals = self.get_data_for_eval(emp, emp_details)
+				eval_globals, eval_locals = (
+					self.get_data_for_eval(emp) if self.reads_more_than_income(tax_slab) else (None, {})
+				)
 				tax_amount, other_taxes_and_charges = calculate_tax_by_tax_slab(
 					emp_details["total_taxable_amount"],
 					tax_slab,
@@ -516,27 +683,20 @@ class IncomeTaxComputationReport:
 			emp_details["other_taxes_and_charges"] = other_taxes_and_charges
 			emp_details["applicable_tax"] = tax_amount
 
-	def get_data_for_eval(self, emp: str, emp_details: dict) -> tuple:
-		last_ss = self.get_last_salary_slip(emp)
-
-		if last_ss:
+	def get_data_for_eval(self, emp: str) -> tuple:
+		salary_slip = self.projected.get(emp)
+		if not salary_slip and (last_ss := self.last_salary_slips.get(emp)):
 			salary_slip = frappe.get_cached_doc("Salary Slip", last_ss.name)
-		else:
-			salary_slip = frappe.new_doc("Salary Slip")
-			salary_slip.employee = emp
-			salary_slip.salary_structure = emp_details.salary_structure
-			salary_slip.start_date = max(self.payroll_period_start_date, emp_details.date_of_joining)
-			salary_slip.payroll_frequency = frappe.db.get_value(
-				"Salary Structure", emp_details.salary_structure, "payroll_frequency"
-			)
-			salary_slip.end_date = get_start_end_dates(
-				salary_slip.payroll_frequency, salary_slip.start_date
-			).end_date
-			salary_slip.process_salary_structure()
+		if not salary_slip:
+			return None, frappe._dict(frappe.get_cached_doc("Employee", emp).as_dict())
 
-		eval_locals, __ = salary_slip.get_data_for_eval()
+		return salary_slip.whitelisted_globals, salary_slip.get_data_for_eval()[0]
 
-		return salary_slip.whitelisted_globals, eval_locals
+	@staticmethod
+	def reads_more_than_income(tax_slab) -> bool:
+		"""Whether a condition of the slab reads the employee or the slip, and not the income alone."""
+		words = set(re.findall(r"[A-Za-z_]\w*", " ".join(row.condition or "" for row in tax_slab.slabs)))
+		return not words <= {"annual_taxable_earning", "and", "or", "not"}
 
 	def get_total_deducted_tax(self):
 		SalaryComponent = frappe.qb.DocType("Salary Component")
@@ -572,9 +732,11 @@ class IncomeTaxComputationReport:
 			.groupby(ss.employee)
 		).run(as_dict=True)
 
-		for d in records:
-			total_tax_deducted = flt(self.employees[d.employee].get("tax_deducted_till_date", 0)) + d.amount
-			self.employees[d.employee].setdefault("total_tax_deducted", total_tax_deducted)
+		deducted = {d.employee: d.amount for d in records}
+		for employee, details in self.employees.items():
+			details["total_tax_deducted"] = flt(details.get("tax_deducted_till_date")) + flt(
+				deducted.get(employee)
+			)
 
 	def get_payable_tax(self):
 		self.add_column("Payable Tax")

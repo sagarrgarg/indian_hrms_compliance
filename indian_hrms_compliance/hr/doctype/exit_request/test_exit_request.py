@@ -50,6 +50,9 @@ class TestExitRequest(FrappeTestCase):
 		# A person relieved by an earlier test has a disabled login.
 		if frappe.db.exists("User", user):
 			frappe.db.set_value("User", user, "enabled", 1)
+		# ERPNext's helper finds an existing employee by this name
+		if existing := frappe.db.get_value("Employee", {"user_id": user}):
+			frappe.db.set_value("Employee", existing, "employee_name", user)
 		return make_employee(
 			user,
 			company=COMPANY,

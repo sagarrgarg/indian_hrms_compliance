@@ -12,7 +12,14 @@ from frappe.utils import cint, cstr, flt
 import erpnext
 
 from indian_hrms_compliance.hr import salary_approval
-from indian_hrms_compliance.payroll.utils import full_month_period, sanitize_expression
+from indian_hrms_compliance.payroll.utils import (
+	formula_functions,
+	full_month_period,
+	outside_the_total,
+	preview_amount,
+	sanitize_expression,
+	take_from_component,
+)
 
 
 class SalaryStructure(Document):
@@ -55,6 +62,19 @@ class SalaryStructure(Document):
 						indicator="orange",
 					)
 
+	def _set_defaults(self):
+		# as the form does on choosing a component; a structure made through the API paid the days
+		# of absence in full, and counted what the employer contributes
+		rows = [*(self.get("earnings") or []), *(self.get("deductions") or [])]
+		unset = [row for row in rows if row.get("depends_on_payment_days") is None]
+		take_from_component(
+			self, "depends_on_payment_days", "do_not_include_in_total", "do_not_include_in_accounts"
+		)
+		# a row worked out on one that follows the days follows them already
+		for row in [row for row in unset if self.follows_payment_days_twice(row)]:
+			row.depends_on_payment_days = 0
+		super()._set_defaults()
+
 	def set_missing_values(self):
 		overwritten_fields = [
 			"variable_based_on_taxable_salary",
@@ -81,7 +101,7 @@ class SalaryStructure(Document):
 							d.set(fieldname, value)
 
 					component_changed = previous_components.get(d.name) not in (None, d.salary_component)
-					if d.get("depends_on_payment_days") is None or component_changed:
+					if component_changed:
 						d.depends_on_payment_days = component_default_value.depends_on_payment_days
 
 					if not (d.get("amount") or d.get("formula")):
@@ -110,16 +130,20 @@ class SalaryStructure(Document):
 		if flt(self.net_pay) < 0 and self.salary_slip_based_on_timesheet:
 			frappe.throw(_("Net pay cannot be negative"))
 
+	def follows_payment_days_twice(self, row) -> bool:
+		"""By itself, and by a component its formula contains."""
+		return bool(
+			row.formula
+			and row.depends_on_payment_days
+			and any(
+				re.search(r"\b" + abbr + r"\b", row.formula) for abbr in self.get_component_abbreviations()
+			)
+		)
+
 	def validate_payment_days_based_dependent_component(self):
-		abbreviations = self.get_component_abbreviations()
 		for component_type in ("earnings", "deductions"):
 			for row in self.get(component_type):
-				if (
-					row.formula
-					and row.depends_on_payment_days
-					# check if the formula contains any of the payment days components
-					and any(re.search(r"\b" + abbr + r"\b", row.formula) for abbr in abbreviations)
-				):
+				if self.follows_payment_days_twice(row):
 					message = _("Row #{0}: The {1} Component has the options {2} and {3} enabled.").format(
 						row.idx,
 						frappe.bold(row.salary_component),
@@ -132,10 +156,13 @@ class SalaryStructure(Document):
 					frappe.throw(message, title=_("Payment Days Dependency"))
 
 	def get_component_abbreviations(self):
-		abbr = [d.abbr for d in self.earnings if d.depends_on_payment_days]
-		abbr += [d.abbr for d in self.deductions if d.depends_on_payment_days]
-
-		return abbr
+		# before the first save a row has no abbreviation yet
+		abbreviations = [
+			d.abbr or frappe.get_cached_value("Salary Component", d.salary_component, "salary_component_abbr")
+			for d in [*self.earnings, *self.deductions]
+			if d.depends_on_payment_days
+		]
+		return [abbr for abbr in abbreviations if abbr]
 
 	def validate_timesheet_component(self):
 		if not self.salary_slip_based_on_timesheet:
@@ -266,13 +293,11 @@ class SalaryStructure(Document):
 
 		Called with the live (possibly unsaved) form doc, so it works on drafts.
 		"""
-		from indian_hrms_compliance.payroll.doctype.salary_slip.salary_slip import _safe_eval
-
 		base = flt(base)
 		variable = flt(variable)
 		uan = 1 if cint(uan_number) else 0
 
-		eval_globals = _preview_eval_globals()
+		functions = formula_functions()
 		# seed every component abbr to 0 so cross-references never NameError
 		data = {
 			abbr: 0
@@ -281,34 +306,14 @@ class SalaryStructure(Document):
 		}
 		data.update({"base": base, "variable": variable, "uan_number": uan, **full_month_period()})
 
-		def _eval_row(row):
-			condition = sanitize_expression(row.condition) if row.condition else ""
-			formula = sanitize_expression(row.formula) if row.formula else ""
-			try:
-				if condition and not _safe_eval(condition, eval_globals, data):
-					amount = 0.0
-				elif row.amount_based_on_formula and formula:
-					amount = flt(_safe_eval(formula, eval_globals, data))
-				else:
-					amount = flt(row.amount)
-			except Exception as exc:
-				frappe.throw(
-					_("Could not evaluate component {0}: {1}").format(
-						frappe.bold(row.salary_component), str(exc)
-					)
-				)
-			if row.abbr:
-				data[row.abbr] = amount
-			return amount
-
 		earnings, deductions = [], []
 		for row in self.earnings:
 			earnings.append(
 				{
 					"component": row.salary_component,
 					"abbr": row.abbr,
-					"amount": _eval_row(row),
-					"statistical": cint(row.statistical_component),
+					"amount": flt(preview_amount(row, functions, data)),
+					"statistical": cint(outside_the_total(row)),
 					"exclude_from_ctc": cint(
 						frappe.get_cached_value(
 							"Salary Component", row.salary_component, "exclude_from_ctc"
@@ -326,8 +331,8 @@ class SalaryStructure(Document):
 				{
 					"component": row.salary_component,
 					"abbr": row.abbr,
-					"amount": _eval_row(row),
-					"statistical": cint(row.statistical_component),
+					"amount": flt(preview_amount(row, functions, data)),
+					"statistical": cint(outside_the_total(row)),
 				}
 			)
 
@@ -382,29 +387,6 @@ def get_ctc_preview(salary_structure, base=0, uan_number=0, variable=0):
 	frappe.has_permission("Salary Structure", doc=salary_structure, throw=True)
 	doc = frappe.get_cached_doc("Salary Structure", salary_structure)
 	return doc.preview_ctc(base=base, uan_number=uan_number, variable=variable)
-
-
-def _preview_eval_globals():
-	"""Whitelisted globals for Salary Structure formula/condition evaluation
-	during a CTC preview — mirrors the Salary Slip eval sandbox."""
-	from datetime import date
-	from math import ceil, floor
-
-	from frappe.utils import get_first_day, get_last_day, getdate, rounded
-
-	return {
-		"int": int,
-		"float": float,
-		"long": int,
-		"round": round,
-		"rounded": rounded,
-		"date": date,
-		"getdate": getdate,
-		"get_first_day": get_first_day,
-		"get_last_day": get_last_day,
-		"ceil": ceil,
-		"floor": floor,
-	}
 
 
 def assign_salary_structure_for_employees(

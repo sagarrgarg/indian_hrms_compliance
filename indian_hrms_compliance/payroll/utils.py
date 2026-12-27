@@ -1,5 +1,6 @@
 import frappe
-from frappe.utils import flt
+from frappe import _
+from frappe.utils import cint, flt
 
 # Salary Component.type -> the structure / slip table holding its rows.
 COMPONENT_TYPE_TO_PARENTFIELD = {"Earning": "earnings", "Deduction": "deductions"}
@@ -80,6 +81,69 @@ def sanitize_expression(string: str | None = None) -> str | None:
 	string = " ".join(parts)
 
 	return string
+
+
+def take_from_component(doc, *fieldnames):
+	"""What a row of a structure or a slip leaves unset is as on its component; an explicit 0 stays.
+	For _set_defaults: Frappe gives an unset checkbox 0 there, so validate cannot tell the two apart."""
+	for row in [*(doc.get("earnings") or []), *(doc.get("deductions") or [])]:
+		unset = [fieldname for fieldname in fieldnames if row.get(fieldname) is None]
+		component = unset and row.salary_component
+		if component and frappe.db.exists("Salary Component", component, cache=True):
+			of_component = frappe.get_cached_doc("Salary Component", component)
+			row.update({fieldname: cint(of_component.get(fieldname)) for fieldname in unset})
+
+
+def formula_functions() -> dict:
+	"""What the formulas and conditions of a structure may call: on the payslip, in both
+	previews and in the checks of the structure alike."""
+	from datetime import date
+
+	# ceil and floor of Frappe: a field left empty counts as 0
+	from frappe.utils import ceil, floor, get_first_day, get_last_day, getdate, rounded
+
+	return {
+		"int": int,
+		"float": float,
+		"long": int,
+		"round": round,
+		"rounded": rounded,
+		"date": date,
+		"getdate": getdate,
+		"get_first_day": get_first_day,
+		"get_last_day": get_last_day,
+		"ceil": ceil,
+		"floor": floor,
+		"min": min,
+		"max": max,
+	}
+
+
+def preview_amount(row, functions: dict, data: dict) -> float | None:
+	"""What a row of a structure gives with these figures; nothing when its condition does not
+	hold. The rows after it can use it by its abbreviation."""
+	from indian_hrms_compliance.payroll.doctype.salary_slip.salary_slip import _safe_eval
+
+	condition, formula = sanitize_expression(row.condition), sanitize_expression(row.formula)
+	try:
+		if condition and not _safe_eval(condition, functions, data):
+			return None
+		if row.amount_based_on_formula and formula:
+			amount = flt(_safe_eval(formula, functions, data), row.precision("amount"))
+		else:
+			amount = flt(row.amount)
+	except Exception as exc:
+		frappe.throw(
+			_("Could not evaluate component {0}: {1}").format(frappe.bold(row.salary_component), str(exc))
+		)
+	if row.abbr:
+		data[row.abbr] = amount
+	return amount
+
+
+def outside_the_total(row) -> bool:
+	"""Whether a row is shown on the payslip and not paid or deducted by it."""
+	return bool(row.statistical_component or row.do_not_include_in_total)
 
 
 def full_month_period() -> dict:

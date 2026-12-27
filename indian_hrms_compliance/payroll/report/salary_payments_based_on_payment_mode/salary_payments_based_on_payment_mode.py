@@ -8,7 +8,7 @@ from frappe.query_builder import DocType
 
 import erpnext
 
-from indian_hrms_compliance.hr.employee_access import within_companies
+from indian_hrms_compliance.hr.employee_access import people_of_hr, within_companies
 from indian_hrms_compliance.payroll.utils import get_conditions
 
 
@@ -78,6 +78,10 @@ def get_data(filters, mode_of_payments):
 	filter_clauses = get_conditions(filters)
 
 	base_where = SalarySlip.docstatus == 1
+	# the report has sums and no employees, so only here can others be left out of it
+	readable = people_of_hr(frappe.session.user)
+	if readable is not None:
+		base_where = base_where & SalarySlip.employee.isin(list(readable) or [""])
 	for clause in filter_clauses:
 		base_where = base_where & clause
 

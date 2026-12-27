@@ -743,27 +743,22 @@ def get_holidays_for_employee(employee, start_date, end_date, raise_exception=Tr
 	return get_holidays_in_ranges(holiday_list_ranges, skip_weekly_offs=only_non_weekly)
 
 
-@erpnext.allow_regional
 def calculate_annual_eligible_hra_exemption(doc):
-	# Don't delete this method, used for localization
-	# Indian HRA Exemption Calculation
-	return {}
+	"""By the country of the company. ERPNext's regional overrides go by the country in the System
+	Settings, and with another one there the exemption was left out without a word."""
+	if erpnext.get_region(doc.company) != "India":
+		return {}
+	from indian_hrms_compliance.regional.india import utils
+
+	return utils.calculate_annual_eligible_hra_exemption(doc)
 
 
-@erpnext.allow_regional
 def calculate_hra_exemption_for_period(doc):
-	# Don't delete this method, used for localization
-	# Indian HRA Exemption Calculation
-	return {}
+	if erpnext.get_region(doc.company) != "India":
+		return {}
+	from indian_hrms_compliance.regional.india import utils
 
-
-@erpnext.allow_regional
-def calculate_tax_with_marginal_relief(tax_slab, tax_amount, annual_taxable_earning):
-	# Don't delete this method, used for localization
-	# Indian TDS Calculation
-	return None
-
-
+	return utils.calculate_hra_exemption_for_period(doc)
 
 
 def share_doc_with_approver(doc, user):

@@ -19,6 +19,8 @@ import frappe
 from frappe import _
 from frappe.utils import getdate, today
 
+from indian_hrms_compliance.hr.employee_access import only_readable
+
 _HR_ROLES = {"HR Manager", "HR User", "System Manager"}
 
 
@@ -327,6 +329,10 @@ def set_reports_to(employee: str, new_manager: str) -> dict:
 	if not target:
 		frappe.throw(_("Employee not found."))
 
+	if is_hr and not _heads_department(mine, target.department):
+		from indian_hrms_compliance.api import _assert_hr_company
+
+		_assert_hr_company(frappe._dict(employee=employee, company=target.company))
 	if not is_hr:
 		if not _heads_department(mine, target.department):
 			frappe.throw(
@@ -402,7 +408,10 @@ def get_my_department() -> dict:
 	mine = _caller_records()
 	if not mine:
 		return {"can_manage": False, "departments": []}
+	from indian_hrms_compliance.api import _hr_company_scope
+
 	is_hr = bool(_HR_ROLES & set(frappe.get_roles()))
+	open_to_hr = _hr_company_scope(frappe.session.user) if is_hr else []
 	# Departments the caller heads (or, for HR, their own department).
 	headed = []
 	if frappe.get_meta("Department").has_field("department_head"):
@@ -414,7 +423,7 @@ def get_my_department() -> dict:
 					frappe.get_all("Employee", filters={"name": ("in", mine)}, pluck="company", distinct=True),
 				)
 			},
-			fields=["name", "department_name", "department_head", "acting_head", "acting_until"],
+			fields=["name", "company", "department_name", "department_head", "acting_head", "acting_until"],
 		)
 		active = set(
 			frappe.get_all(
@@ -430,16 +439,18 @@ def get_my_department() -> dict:
 			head = _head_among(d, active)
 			d.is_head = head in mine
 			d.head = head if d.is_head else None
-			if d.is_head or is_hr:
+			if d.is_head or open_to_hr is None or d.company in open_to_hr:
 				headed.append(d)
 	members_of = defaultdict(list)
-	for m in frappe.get_all(
-		"Employee",
-		filters={"department": ("in", [d.name for d in headed]), "status": "Active"},
-		fields=["name", "employee_name", "designation", "reports_to", "department"],
-		order_by="employee_name asc",
-	):
-		members_of[m.pop("department")].append(m)
+	for own in (True, False):  # a head has everybody of the department, HR whom they may see
+		filters = {"department": ("in", [d.name for d in headed if d.is_head == own]), "status": "Active"}
+		for m in frappe.get_all(
+			"Employee",
+			filters=filters if own else only_readable(filters),
+			fields=["name", "employee_name", "designation", "reports_to", "department"],
+			order_by="employee_name asc",
+		):
+			members_of[m.pop("department")].append(m)
 	asked_for = _managers_asked_for([m.name for members in members_of.values() for m in members])
 	names = dict(
 		frappe.get_all(

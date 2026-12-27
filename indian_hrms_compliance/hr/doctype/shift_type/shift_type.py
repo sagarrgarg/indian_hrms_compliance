@@ -120,18 +120,24 @@ class ShiftType(Document):
 			if len(logs) > 1000 or frappe.flags.test_bg_job:
 				job_id = "process_auto_attendance_" + self.name
 				job = frappe.enqueue(self._process, logs=logs, timeout=1200, job_id=job_id, deduplicate=True)
-				return f"Attendance marking has been queued. It may take a few minutes. You can monitor the job status {get_link_to_form('RQ Job',job.id,label='here')}"
+				if not job:
+					return _("Attendance marking of this shift is queued already. It may take a few minutes.")
+				return _(
+					"Attendance marking has been queued. It may take a few minutes. You can monitor the job status {0}"
+				).format(get_link_to_form("RQ Job", job.id, label=_("here")))
 			else:
 				try:
 					failed = self._process(logs)
 				except Exception as e:
 					error_log = frappe.log_error(e)
-					return f"An error occured during marking attendance. Refer the full error log {get_link_to_form('Error Log',error_log.name,label='here')}"
+					return _("An error occurred while marking attendance. Refer to the full error log {0}").format(
+						get_link_to_form("Error Log", error_log.name, label=_("here"))
+					)
 				if failed:
 					return _("Attendance has been marked, but not for {0}: the Error Log says why.").format(
 						", ".join(sorted(failed))
 					)
-				return "Attendance has been marked as per employee check-ins."
+				return _("Attendance has been marked as per employee check-ins.")
 		else:
 			self._process(logs)
 

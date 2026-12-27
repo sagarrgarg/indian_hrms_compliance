@@ -11,7 +11,7 @@ from frappe.utils import flt, formatdate, get_first_day, getdate
 
 import erpnext
 
-from indian_hrms_compliance.hr.employee_access import within_companies
+from indian_hrms_compliance.hr.employee_access import people_of_hr, with_own_company, within_companies
 from indian_hrms_compliance.hr.employee_facts import read_once
 
 salary_slip = frappe.qb.DocType("Salary Slip")
@@ -416,6 +416,10 @@ def get_salary_slips(filters, company_currency):
 
 	query = frappe.qb.from_(salary_slip).select(salary_slip.star)
 
+	readable = people_of_hr(frappe.session.user)
+	if readable is not None:
+		query = query.where(salary_slip.employee.isin(list(readable) or [""]))
+
 	if filters.get("docstatus"):
 		query = query.where(salary_slip.docstatus == doc_status[filters.get("docstatus")])
 
@@ -659,7 +663,7 @@ def _check_may_see_pay():
 
 def _wages_register_context(filters):
 	_check_may_see_pay()
-	filters = _parse_filters(filters)
+	filters = with_own_company(_parse_filters(filters))
 
 	company = filters.get("company")
 	company_currency = erpnext.get_company_currency(company) if company else None
@@ -954,7 +958,7 @@ def _with_components(slips):
 
 def _payroll_summary_context(filters):
 	_check_may_see_pay()
-	filters = _parse_filters(filters)
+	filters = with_own_company(_parse_filters(filters))
 
 	company = filters.get("company")
 	company_currency = erpnext.get_company_currency(company) if company else None

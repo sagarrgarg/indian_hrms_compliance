@@ -764,6 +764,24 @@ class TestAttendanceSheet(Counting):
 		self.assertEqual(set(self.summary(summarized_view=0)), {self.anna})
 		self.assertEqual(set(self.summary()), {self.anna})
 
+	def test_a_limit_that_attendance_does_not_carry(self):
+		"""Attendance has no branch, so ERPNext's own conditions let everybody through. The headings
+		of the groups stay, and the chart counts the people of the rows."""
+		for branch, employee in (("ZZ Near", self.anna), ("ZZ Far", self.bina)):
+			frappe.get_doc({"doctype": "Branch", "branch": branch}).insert(ignore_permissions=True)
+			frappe.db.set_value("Employee", employee, "branch", branch)
+			self.mark("2024-02-01", employee)
+		frappe.get_doc(
+			{"doctype": "User Permission", "user": HR_HEAD, "allow": "Branch", "for_value": "ZZ Near"}
+		).insert(ignore_permissions=True)
+		frappe.set_user(HR_HEAD)
+		filters = {"filter_based_on": "Month", "month": "2", "year": "2024", "group_by": "Branch"}
+		_columns, rows, message, chart = sheet_report.execute(frappe._dict(company=self.company, **filters))
+		self.assertEqual([row.get("employee") for row in rows], [None, self.anna])
+		self.assertTrue(message)
+		present = next(d["values"] for d in chart["data"]["datasets"] if d["name"] == "Present")
+		self.assertEqual(sum(present), 1)
+
 	def test_more_people_ask_no_more(self):
 		def summary(people):
 			frappe.db.set_value("Attendance", {"company": self.company}, "docstatus", 2)

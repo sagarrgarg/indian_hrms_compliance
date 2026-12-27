@@ -14,6 +14,10 @@ What the payroll of an Indian company has to get right beyond adding up a struct
 - **Leave paid in part** takes off the part that is not paid: a leave type that pays a quarter takes three quarters of a day, half of that for a half day.
 - **Additional Salary.** Two that overwrite the same component in one month are refused. A recurring one that ends on the last working day of a leaver is paid with the last slip.
 - **Arrear.** Lower amounts are set off against higher ones, so pay that only moved from one component to another is not paid twice. When the total went down there is no arrear.
+- **An Employee Advance recovered from salary** is deducted only as far as it is still open. What was claimed as expenses, returned in cash or deducted since the recovery was planned is not taken again. The deduction is booked on the account the advance was paid from, whatever account the Salary Component names.
+- **Payroll Correction.** Gives back the unpaid days of a month, for what the row itself lost and for what it lost because Basic came down: an allowance worked on Basic by formula, with its own "Depends on Payment Days" off, is given back too.
+- **A box a structure row leaves unset** ("Depends on Payment Days", "Do Not Include in Total", "Do Not Include in Accounting Entries") is that of its component. The desk form always filled it; a structure made over the API or by code gets it now too.
+- **Previews.** Preview CTC, Preview Salary and the pay of a Job Offer are worked out by the same code: the functions of the payslip (also `min` and `max`), formulas on several lines, and rows marked "Do Not Include in Total" outside gross, deductions and net.
 - **Minimum wage and ESI** are checked when a salary is assigned, on the pay of that person, because a structure alone has no amount.
 
 ## Professional tax and welfare fund
@@ -35,6 +39,8 @@ The patch `state_rates_of_2026` moves the figures of Karnataka, Maharashtra, Pun
 ## Income tax
 
 - **House rent.** The employee declares the monthly rent, and the exemption is the least of the HRA received, the rent above a tenth of the basic pay, and 40% or 50% of the basic pay, for the months with pay. The old line "House Rent Paid (HRA)", which took the whole rent off, is switched off by the patch `house_rent_is_worked_out`. Declarations submitted with it keep it: **HR checks those**.
+- **The rebate, its marginal relief and the house rent exemption** follow the country of the company. The country in the System Settings plays no part.
+- **Income Tax Computation** shows the tax of the year for everybody: what the submitted slips paid and what those still to come will pay by the structures assigned. It reads the data once for all employees, so it stays quick with many. A month to come knows the months before it: a benefit held back to the end of the year, the yearly cap of the professional tax, a formula on the pay to date.
 - **Form 16 and the quarterly return** take the slips of that employer and that year only. Statistical components are no income, and only what may be set off is deducted. The return is Form 138 from April 2026 on, Form 24Q before; the section of a private employer is 1002 there and 92B here.
 - **TDS Challan** is made for the tax not deposited yet, so a second one of a quarter holds the rest.
 - The two Income Tax Slabs that ship with the app are for every company, and a new salary gets the slab in its own currency.

@@ -19,6 +19,8 @@ Returns the Indian State *name* (= state_code, e.g. 'KA'), or None.
 
 import frappe
 
+from indian_hrms_compliance.hr.employee_facts import fact
+
 
 # Cache the state_name → state_code mapping once per request — used by
 # resolve_employee_state to convert "Karnataka" (from Address.gst_state)
@@ -100,11 +102,19 @@ def resolve_employee_state(employee_name):
 	"""
 	if not employee_name:
 		return None
+	known = (frappe.flags.employee_facts or {}).get(employee_name)
+	if known is None:
+		return _find_employee_state(employee_name)
+	if "work_state" not in known:
+		known["work_state"] = _find_employee_state(employee_name)
+	return known["work_state"]
 
-	branch, company = frappe.db.get_value("Employee", employee_name, ["branch", "company"]) or (None, None)
+
+def _find_employee_state(employee_name):
+	branch, company = fact(employee_name, "branch"), fact(employee_name, "company")
 
 	if branch:
-		branch_state = frappe.db.get_value("Branch", branch, "indian_state")
+		branch_state = frappe.get_cached_value("Branch", branch, "indian_state")
 		if branch_state:
 			return branch_state
 

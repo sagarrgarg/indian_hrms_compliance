@@ -149,3 +149,95 @@ class TestNoLoginsInText(WorkFixtures):
 		with self.assertRaises(frappe.ValidationError) as refused:
 			block_submit_if_no_dues_pending(frappe._dict(no_dues_items=[item]))
 		self.assertNotRegex(str(refused.exception), self.ADDRESS)
+
+	# ------------------------------------------------- names that were addresses
+	def test_a_name_made_from_an_address(self):
+		for address, name in (
+			("ravi.kumar12@example.com", "Ravi Kumar"),
+			("zz_new-person+hr@example.com", "Zz New Person Hr"),
+			("4411@example.com", "Name not available"),
+			("Ravi Kumar (rk7@example.com)", "Ravi Kumar"),
+			("Ravi rk7@example.com", "Ravi"),
+			("ravi@example.com Kumar", "Ravi Kumar"),
+			("ravi.kumar@example.com Kumar", "Ravi Kumar"),
+			("", "Name not available"),
+		):
+			self.assertEqual(people.name_from_address(address), name)
+
+	def test_a_login_made_from_an_address_alone_gets_a_name(self):
+		frappe.flags.check_names = True
+		self.addCleanup(frappe.flags.pop, "check_names", None)
+
+		def saved(email):
+			doc = frappe.get_doc("User", email) if frappe.db.exists("User", email) else frappe.new_doc("User")
+			doc.update({"email": email, "first_name": email, "last_name": None, "send_welcome_email": 0})
+			doc.save(ignore_permissions=True)
+			return doc.first_name, doc.full_name
+
+		self.assertEqual(saved("zz.fresh.login@example.com"), ("Zz Fresh Login", "Zz Fresh Login"))
+		anna = frappe.db.get_value("Employee", self.anna, "employee_name")
+		self.assertEqual(saved(ANNA), (anna, anna))
+
+	def test_the_name_of_a_record_that_begins_with_the_address(self):
+		from indian_hrms_compliance.patches.v15_0.names_for_addresses import name_of
+
+		row = frappe._dict(name="ZZ", first_name="ravi@example.com", last_name="Kumar", full_name="x@y")
+		self.assertEqual(name_of(row, "Ravi Shankar Kumar"), "Ravi Shankar Kumar")
+		self.assertEqual(name_of(row, None, "ravi@example.com"), "Ravi Kumar")
+		row = frappe._dict(name="ZZ", first_name="Ravi", last_name="ravi@example.com", full_name="x@y")
+		self.assertEqual(name_of(row, "Somebody Else"), "Ravi")
+		self.assertEqual(name_of(frappe._dict(name="ZZ", first_name=None, full_name="a.b@example.com")), "A B")
+
+	def test_names_saved_as_addresses_are_replaced_everywhere(self):
+		"""The patch: the login's name for the employee, the employee's for the login, else one made
+		from the address; and in the documents that hold a copy."""
+		from indian_hrms_compliance.patches.v15_0 import names_for_addresses
+
+		def name(doctype, record, field):
+			return frappe.db.get_value(doctype, record, field)
+
+		as_address = {"first_name": ANNA, "middle_name": None, "last_name": None, "employee_name": ANNA}
+		frappe.db.set_value("Employee", self.anna, as_address)
+		frappe.db.set_value("User", BINA, {"first_name": BINA, "last_name": None, "full_name": BINA})
+		frappe.db.set_value("Employee", self.carl, {**as_address, "first_name": CARL, "employee_name": CARL})
+		frappe.db.set_value("User", CARL, {"first_name": CARL, "last_name": None, "full_name": CARL})
+		login, bina = name("User", ANNA, "full_name"), name("Employee", self.bina, "employee_name")
+		self.assertNotIn("@", login + bina)
+		slip = frappe.new_doc("Salary Slip")
+		slip.update({"employee": self.anna, "employee_name": ANNA, "docstatus": 1})
+		slip.name = "ZZ-NAMED-SLIP"
+		slip.db_insert()
+		applicant = frappe.new_doc("Job Applicant")
+		applicant.update({"applicant_name": "zz.asha@example.com", "email_id": "zz.asha@example.com"})
+		applicant.name = "ZZ-NAMED"
+		applicant.db_insert()
+
+		letter = frappe.new_doc("Appointment Letter")  # of an employee, without an applicant
+		letter.applicant_name = CARL
+		letter.name = "ZZ-NAMED-LETTER"
+		letter.db_insert()
+
+		# a name in another app that is of neither an employee, nor a login, nor an applicant
+		fields = list(names_for_addresses.name_fields())
+		self.assertIn(("Salary Slip", "employee_name", "employee", "employee_name"), fields)
+		modules = set(frappe.get_module_list("indian_hrms_compliance"))
+		for doctype, field, link, _source in fields:
+			if not link:
+				self.assertIn(frappe.db.get_value("DocType", doctype, "module"), modules, (doctype, field))
+
+		names_for_addresses.execute()
+
+		self.assertEqual(name("Employee", self.anna, "employee_name"), login)
+		self.assertEqual(name("Salary Slip", slip.name, "employee_name"), login)
+		self.assertEqual(name("User", BINA, "full_name"), bina)
+		made = people.name_from_address(CARL)
+		self.assertEqual(name("Employee", self.carl, "employee_name"), made)
+		self.assertEqual(name("User", CARL, "full_name"), made)
+		self.assertEqual(name("Job Applicant", applicant.name, "applicant_name"), "Zz Asha")
+		self.assertEqual(name("Appointment Letter", letter.name, "applicant_name"), made)
+		for record, told in ((self.anna, 1), (self.bina, 0)):
+			said = {"reference_doctype": "Employee", "reference_name": record, "content": ("like", "%was an email address%")}
+			self.assertEqual(frappe.db.count("Comment", said), told)
+		# nothing is left, so a second run changes nothing
+		with self.assertRaises(StopIteration):
+			next(iter(names_for_addresses.holding("Employee", (*names_for_addresses.PARTS, "employee_name"))))

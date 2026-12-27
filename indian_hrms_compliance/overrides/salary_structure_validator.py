@@ -203,17 +203,18 @@ def _row_monthly_amount(row, base=NOTIONAL_BASE, context=None):
 	supplied (0) so PF-gated formulas evaluate instead of raising NameError;
 	``context`` overrides it with real employee values when they are known.
 	Evaluated as a full month, in the same sandbox as the Salary Slip (ceil, floor…)."""
-	from indian_hrms_compliance.payroll.doctype.salary_structure.salary_structure import (
-		_preview_eval_globals,
+	from indian_hrms_compliance.payroll.utils import (
+		formula_functions,
+		full_month_period,
+		sanitize_expression,
 	)
-	from indian_hrms_compliance.payroll.utils import full_month_period
 
 	if getattr(row, "amount_based_on_formula", 0) and (row.formula or "").strip():
 		try:
 			return flt(
 				frappe.safe_eval(
-					row.formula.strip(),
-					_preview_eval_globals(),
+					sanitize_expression(row.formula),
+					formula_functions(),
 					{
 						"base": base,
 						"gross_pay": base,

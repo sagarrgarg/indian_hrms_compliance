@@ -11,7 +11,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cstr, flt, formatdate, get_first_day, getdate, now
 
-from indian_hrms_compliance.hr import approvers
+from indian_hrms_compliance.hr import approvers, employee_access
 from indian_hrms_compliance.hr.salary_approval import tell
 
 
@@ -72,12 +72,7 @@ def _is_own(doc, user=None) -> bool:
 
 def _looks_after(doc) -> bool:
 	"""The role, in a company of the score."""
-	from indian_hrms_compliance.api import _hr_company_scope
-
-	if not approvers.holds(approvers.WORK):
-		return False
-	scope = _hr_company_scope(frappe.session.user)
-	return scope is None or doc.company in scope
+	return approvers.holds(approvers.WORK) and employee_access.looks_after(doc)
 
 
 def may_note(doc) -> bool:

@@ -19,7 +19,7 @@ from frappe.utils.nestedset import get_descendants_of
 
 from erpnext.accounts.utils import build_qb_match_conditions
 
-from indian_hrms_compliance.hr.employee_access import within_companies
+from indian_hrms_compliance.hr.employee_access import narrowed, within_companies
 from indian_hrms_compliance.utils import date_diff, get_date_range
 from indian_hrms_compliance.utils.holiday_list import get_holiday_list_ranges_for_employees, get_holidays_in_ranges_map
 
@@ -78,6 +78,11 @@ def execute(filters: Filters | None = None) -> tuple:
 		filters.companies = [filters.company]
 		if filters.include_company_descendants:
 			filters.companies.extend(get_descendants_of("Company", filters.company))
+
+	# others are left out of the queries, and not only of the rows: the chart and the groups are
+	# of the same people
+	readable = narrowed(frappe.session.user)
+	filters.readable = None if readable is None else list(readable) or [""]
 
 	attendance_map = get_attendance_map(filters)
 	if not attendance_map:
@@ -638,7 +643,7 @@ def get_attendance_summaries(filters: Filters) -> dict[str, dict]:
 	).run(as_dict=True)
 
 	leaves = get_leave_summaries(filters)
-	return {row.employee: row.update(leaves=leaves[row.employee]) for row in rows}
+	return {row.employee: row.update({"leaves": leaves[row.employee]}) for row in rows}
 
 
 def in_the_period(Attendance, filters: Filters) -> Criterion:
@@ -648,6 +653,8 @@ def in_the_period(Attendance, filters: Filters) -> Criterion:
 		& get_date_condition(Attendance.attendance_date, filters)
 		& Criterion.all(build_qb_match_conditions("Attendance"))
 	)
+	if filters.readable is not None:
+		condition &= Attendance.employee.isin(filters.readable)
 	return condition & (Attendance.employee == filters.employee) if filters.employee else condition
 
 

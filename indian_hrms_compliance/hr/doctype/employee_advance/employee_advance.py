@@ -364,6 +364,28 @@ def submit_advance_for_approval(name):
 	return {"approval_status": doc.approval_status, "approver": doc.approver}
 
 
+def left_to_recover(advance) -> float:
+	"""What the employee still holds of an advance (its record, or a row of its figures)."""
+	return max(flt(advance.paid_amount) - flt(advance.claimed_amount) - flt(advance.return_amount), 0)
+
+
+def planned_recoveries(advance: str) -> float:
+	"""What salaries to come are to deduct for the advance."""
+	planned = frappe.get_all(
+		"Additional Salary",
+		{"ref_doctype": "Employee Advance", "ref_docname": advance, "docstatus": 1, "disabled": 0},
+		["name", "amount"],
+	)
+	if not planned:
+		return 0
+	deducted = frappe.get_all(
+		"Salary Detail",
+		{"additional_salary": ["in", [row.name for row in planned]], "parenttype": "Salary Slip", "docstatus": 1},
+		pluck="additional_salary",
+	)
+	return sum(flt(row.amount) for row in planned if row.name not in deducted)
+
+
 @frappe.whitelist()
 def create_return_through_additional_salary(doc):
 	import json
@@ -375,7 +397,7 @@ def create_return_through_additional_salary(doc):
 	additional_salary.employee = doc.employee
 	additional_salary.currency = doc.currency
 	additional_salary.overwrite_salary_structure_amount = 0
-	additional_salary.amount = doc.paid_amount - doc.claimed_amount
+	additional_salary.amount = max(left_to_recover(doc) - planned_recoveries(doc.name), 0)
 	additional_salary.company = doc.company
 	additional_salary.ref_doctype = doc.doctype
 	additional_salary.ref_docname = doc.name
@@ -445,8 +467,8 @@ def plan_salary_recovery(name: str, quiet: bool = False) -> dict:
 	if not months:
 		frappe.throw(_("Select a Salary Recovery Plan first."))
 
-	pending = flt(doc.paid_amount) - flt(doc.claimed_amount) - flt(doc.return_amount)
-	if pending <= 0:
+	pending = left_to_recover(doc)
+	if not pending:
 		frappe.throw(_("Nothing to recover — the advance is unpaid or fully claimed/returned."))
 
 	if frappe.db.count(
@@ -511,8 +533,7 @@ def ensure_recoveries_scheduled(employees, company, period_start):
 			# Opt-in signal: the advance carries a recovery plan.
 			if not adv.salary_recovery_plan:
 				continue
-			pending = flt(adv.paid_amount) - flt(adv.claimed_amount) - flt(adv.return_amount)
-			if pending <= 0:
+			if not left_to_recover(adv):
 				continue
 			# Already scheduled? leave it (don't double up the cycle).
 			if frappe.db.count(

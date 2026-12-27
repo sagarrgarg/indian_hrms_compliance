@@ -61,7 +61,7 @@ def get_columns(filters):
 		{"label": _("Bank"), "fieldname": "bank", "fieldtype": "Data", "width": 140},
 		{"label": _("Account No"), "fieldname": "account_no", "fieldtype": "Data", "width": 140},
 	]
-	if erpnext.get_region() == "India":
+	if erpnext.get_region(filters.get("company")) == "India":
 		columns += [
 			{"label": _("IFSC"), "fieldname": "ifsc", "fieldtype": "Data", "width": 140},
 			{"label": _("MICR"), "fieldname": "micr", "fieldtype": "Data", "width": 140},
@@ -93,7 +93,7 @@ def get_data(filters):
 	filter_clauses = get_conditions(filters)
 
 	fields = ["employee", "branch", "bank_name", "bank_ac_no", "salary_mode"]
-	if erpnext.get_region() == "India":
+	if erpnext.get_region(filters.get("company")) == "India":
 		fields += ["ifsc_code", "micr_code"]
 
 	employee_details = frappe.get_list("Employee", fields=fields)
@@ -155,7 +155,7 @@ def get_data(filters):
 			account = pay_to(d, on_record)
 			employee["bank"] = account["bank_name"]
 			employee["account_no"] = account["account_no"]
-			if erpnext.get_region() == "India":
+			if erpnext.get_region(filters.get("company")) == "India":
 				employee["ifsc"] = account["ifsc"]
 				# the MICR code is kept on the Employee only: it belongs to the account there
 				if account["account_no"] == on_record.get("bank_ac_no"):

@@ -275,6 +275,16 @@ class TestPhonePunchAndDirectors(HRMSTestSuite):
 		self.assertEqual(set(marked(self.office)), {"Absent"})
 		self.assertEqual(marked(self.director), [])
 
+	def test_a_second_click_while_the_marking_is_queued(self):
+		shift = frappe.get_doc("Shift Type", OFFICE)
+		shift.update({"enable_auto_attendance": 1, "process_attendance_after": WEEK[0]})
+		frappe.flags.test_bg_job = True
+		self.addCleanup(frappe.flags.pop, "test_bg_job", None)
+		# frappe.enqueue returns nothing for a job that is waiting or running
+		for job, answer in ((None, "queued already"), (frappe._dict(id="ZZ-job"), "ZZ-job")):
+			with patch("frappe.enqueue", return_value=job):
+				self.assertIn(answer, shift.process_auto_attendance(is_manually_triggered=True))
+
 	def test_the_chart_shows_not_tracked_and_leaves_them_out(self):
 		people = get_chart_attendance(self.company)["people"]
 		self.assertEqual((people[self.director]["s"], people[self.director]["untracked"]), ("untracked", 1))

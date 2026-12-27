@@ -438,9 +438,14 @@ def allowed_actions(doc, user=None) -> list[str]:
 def team_query(doctype, txt, searchfield, start, page_len, filters):
 	"""Active employees a requisition can name: the Hiring Manager's own part of the chart, or
 	everyone in the company for HR."""
+	from indian_hrms_compliance.api import _hr_company_scope
+
 	company = (filters or {}).get("company")
 	conditions = {"status": "Active"}
-	if company:
+	mine = _hr_company_scope(frappe.session.user)
+	if mine is not None:
+		conditions["company"] = ("in", [c for c in mine if not company or c == company] or [""])
+	elif company:
 		conditions["company"] = company
 	if _scoped(frappe.session.user):
 		conditions["name"] = ("in", sorted(team_of(own_employees(frappe.session.user))) or [""])

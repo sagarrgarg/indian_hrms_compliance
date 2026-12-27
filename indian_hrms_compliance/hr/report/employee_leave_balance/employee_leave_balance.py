@@ -119,7 +119,7 @@ def get_data(filters: Filters) -> list:
 				continue
 
 			row = frappe._dict() if consolidate_leave_types else frappe._dict({"leave_type": leave_type})
-			row.update(employee=employee.name, employee_name=employee.employee_name, **balance, indent=1)
+			row.update({"employee": employee.name, "employee_name": employee.employee_name, **balance, "indent": 1})
 			rows.append(row)
 
 		if consolidate_leave_types and rows:

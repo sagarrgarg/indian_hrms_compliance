@@ -606,8 +606,13 @@ def _row_for_action(task):
 	if frappe.db.get_value("Task", task, "status") in TASK_CLOSED:
 		frappe.throw(_("This task is closed already."))
 	user = frappe.session.user
-	if user not in task_holders(task) and not set(HR_ROLES) & set(frappe.get_roles(user)):
-		frappe.throw(_("This task is not yours."), frappe.PermissionError)
+	if user not in task_holders(task):
+		if not set(HR_ROLES) & set(frappe.get_roles(user)):
+			frappe.throw(_("This task is not yours."), frappe.PermissionError)
+		from indian_hrms_compliance.api import _assert_hr_company
+
+		company = frappe.db.get_value("Employee Onboarding", row.parent, "company")
+		_assert_hr_company(frappe._dict(company=company))
 	return row
 
 

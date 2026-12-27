@@ -308,6 +308,7 @@ doc_events = {
 		"validate": [
 			"erpnext.setup.doctype.employee.employee.validate_employee_role",
 			"indian_hrms_compliance.overrides.employee_master.update_approver_user_roles",
+			"indian_hrms_compliance.hr.people.name_instead_of_address",
 		],
 		# a disabled login hands its onboarding tasks on
 		"on_update": "indian_hrms_compliance.hr.onboarding_hub.on_user_update",
@@ -832,14 +833,6 @@ before_tests = "indian_hrms_compliance.tests.test_utils.before_tests"
 
 # get matching queries for Bank Reconciliation
 get_matching_queries = "indian_hrms_compliance.hr.utils.get_matching_queries"
-
-regional_overrides = {
-	"India": {
-		"indian_hrms_compliance.hr.utils.calculate_annual_eligible_hra_exemption": "indian_hrms_compliance.regional.india.utils.calculate_annual_eligible_hra_exemption",
-		"indian_hrms_compliance.hr.utils.calculate_hra_exemption_for_period": "indian_hrms_compliance.regional.india.utils.calculate_hra_exemption_for_period",
-		"indian_hrms_compliance.hr.utils.calculate_tax_with_marginal_relief": "indian_hrms_compliance.regional.india.utils.calculate_tax_with_marginal_relief",
-	},
-}
 
 # ERPNext doctypes for Global Search
 global_search_doctypes = {

@@ -12,6 +12,8 @@ from collections import Counter
 
 import frappe
 
+from indian_hrms_compliance.hr.employee_access import only_readable
+
 COCKPIT_ROLES = ("HR Manager", "HR User", "System Manager")
 
 
@@ -36,7 +38,7 @@ def get_org_graph(company: str | None = None) -> dict:
 
 	employees = frappe.get_all(
 		"Employee",
-		filters=emp_filters,
+		filters=only_readable(emp_filters),
 		fields=["name", "employee_name", "designation", "department", "reports_to", "image"],
 	)
 	emp_set = {e.name for e in employees}

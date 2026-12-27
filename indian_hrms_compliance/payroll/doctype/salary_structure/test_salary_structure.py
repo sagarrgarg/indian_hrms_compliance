@@ -168,6 +168,11 @@ def make_salary_structure(
 	payroll_period=None,
 	include_flexi_benefits=False,
 	base=None,
+	test_arrear=False,
+	test_accrual_component=False,
+	test_salary_structure_arrear=False,
+	earnings=None,
+	deductions=None,
 ):
 	if not currency:
 		currency = erpnext.get_default_currency()
@@ -179,14 +184,24 @@ def make_salary_structure(
 		"doctype": "Salary Structure",
 		"name": salary_structure,
 		"company": company or erpnext.get_default_company(),
-		"earnings": make_earning_salary_component(
+		"earnings": earnings
+		if earnings is not None
+		else make_earning_salary_component(
 			setup=True,
 			test_tax=test_tax,
 			company_list=["_Test Company"],
 			include_flexi_benefits=include_flexi_benefits,
+			test_arrear=test_arrear,
+			test_accrual_component=test_accrual_component,
 		),
-		"deductions": make_deduction_salary_component(
-			setup=True, test_tax=test_tax, company_list=["_Test Company"]
+		"deductions": deductions
+		if deductions is not None
+		else make_deduction_salary_component(
+			setup=True,
+			test_tax=test_tax,
+			company_list=["_Test Company"],
+			test_arrear=test_arrear,
+			professional_tax=300 if test_salary_structure_arrear else 200,
 		),
 		"payroll_frequency": payroll_frequency,
 		"payment_account": get_random("Account", filters={"account_currency": currency}),

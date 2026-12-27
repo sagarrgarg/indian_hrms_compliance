@@ -912,3 +912,209 @@ class TestDaysWithoutPay(unittest.TestCase):
 
 		slip = frappe._dict(leave_without_pay=1.5, absent_days=0.5, sandwich_days=2)
 		self.assertEqual(_slip_ncp_days(slip), 4)
+
+
+class TestWhatARowLeavesUnset(PayrollFixtures):
+	"""A structure or a slip that does not come from the desk form, which copies these boxes when
+	the component is chosen."""
+
+	def setUp(self):
+		super().setUp()
+		for name, abbr, kind, in_total in (("ZZ Pay", "ZZP", "Earning", 1), ("ZZ Share", "ZZS", "Deduction", 0)):
+			frappe.get_doc(
+				{
+					"doctype": "Salary Component",
+					"salary_component": name,
+					"salary_component_abbr": abbr,
+					"type": kind,
+					"depends_on_payment_days": 1,
+					"do_not_include_in_total": 1 - in_total,
+					"do_not_include_in_accounts": 1 - in_total,
+				}
+			).insert(ignore_permissions=True)
+
+	def with_rows(self, **row):
+		doc = frappe.new_doc("Salary Structure")
+		doc.update({"company": self.company, "currency": "INR", "payroll_frequency": "Monthly"})
+		doc.append("earnings", {"salary_component": "ZZ Pay", "amount": 1000, **row})
+		doc.append("deductions", {"salary_component": "ZZ Share", "amount": 100, **row})
+		return doc
+
+	@staticmethod
+	def boxes(row):
+		return row.depends_on_payment_days, row.do_not_include_in_total, row.do_not_include_in_accounts
+
+	def test_a_row_is_as_its_component(self):
+		doc = self.with_rows()
+		doc._set_defaults()
+		self.assertEqual(self.boxes(doc.earnings[0]), (1, 0, 0))
+		self.assertEqual(self.boxes(doc.deductions[0]), (1, 1, 1))
+
+	def test_what_the_row_says_itself_stays(self):
+		doc = self.with_rows(
+			depends_on_payment_days=0, do_not_include_in_total=0, do_not_include_in_accounts=0
+		)
+		doc._set_defaults()
+		self.assertEqual(self.boxes(doc.earnings[0]), (0, 0, 0))
+		self.assertEqual(self.boxes(doc.deductions[0]), (0, 0, 0))
+
+	def test_a_row_worked_out_on_one_that_follows_the_days(self):
+		"""Its component says "follows the days", which would take the day off twice."""
+		doc = self.with_rows()
+		for formula, more in (
+			("ZZP * 0.5", {}),
+			("500", {}),
+			("ZZP * 0.5", {"depends_on_payment_days": 1}),
+		):
+			row = {"salary_component": "ZZ Pay", "amount_based_on_formula": 1, "formula": formula, **more}
+			doc.append("earnings", row)
+		doc._set_defaults()
+		self.assertEqual([row.depends_on_payment_days for row in doc.earnings], [1, 0, 1, 1])
+		doc.earnings.pop()
+		doc.validate_payment_days_based_dependent_component()
+
+	def test_an_empty_field_in_a_formula_counts_as_nothing(self):
+		from indian_hrms_compliance.payroll.utils import formula_functions
+
+		functions = formula_functions()
+		self.assertEqual((functions["ceil"](None), functions["floor"]("")), (0, 0))
+
+	def test_the_structure_saved_through_the_api_has_them(self):
+		doc = self.with_rows()
+		doc.flags.ignore_validate = True
+		doc.insert(ignore_permissions=True, set_name="ZZ Structure of the API")
+		self.assertEqual(
+			frappe.get_all(
+				"Salary Detail", {"parent": doc.name}, pluck="depends_on_payment_days", order_by="idx"
+			),
+			[1, 1],
+		)
+
+	def test_a_row_of_a_slip_too(self):
+		slip = frappe.new_doc("Salary Slip")
+		slip.append("earnings", {"salary_component": "ZZ Pay", "amount": 1000})
+		slip.append("earnings", {"salary_component": "ZZ Pay", "amount": 1000, "depends_on_payment_days": 0})
+		slip._set_defaults()
+		self.assertEqual([row.depends_on_payment_days for row in slip.earnings], [1, 0])
+
+	def test_the_previews_count_as_the_payslip_does(self):
+		from indian_hrms_compliance.overrides.salary_structure_validator import _row_monthly_amount
+		from indian_hrms_compliance.payroll.doctype.salary_structure_assignment.salary_structure_assignment import (
+			salary_preview,
+		)
+
+		doc = frappe.new_doc("Salary Structure")
+		doc.update({"company": self.company, "currency": "INR", "payroll_frequency": "Monthly"})
+		# on two lines, as the box of a formula invites to
+		formula = {"amount_based_on_formula": 1, "abbr": "ZZP", "formula": "base\n* 0.5", "condition": "\nbase > 1\n"}
+		doc.append("earnings", {"salary_component": "ZZ Pay", **formula})
+		formula = {"amount_based_on_formula": 1, "abbr": "ZZS", "formula": "min(ZZP, 15000) * 0.12"}
+		doc.append("deductions", {"salary_component": "ZZ Share", **formula})
+		doc._set_defaults()
+		self.assertEqual(_row_monthly_amount(doc.earnings[0], 40000), 20000)
+		with patch(
+			"indian_hrms_compliance.payroll.doctype.salary_structure_assignment."
+			"salary_structure_assignment.frappe.get_doc",
+			return_value=doc,
+		):
+			salary = salary_preview("ZZ Structure", base=40000)
+		for preview in (salary, doc.preview_ctc(base=40000)):
+			self.assertEqual(preview["earnings"][0]["amount"], 20000)
+			self.assertEqual((preview["deductions"][0]["amount"], preview["deductions"][0]["statistical"]), (1800, 1))
+			self.assertEqual((preview["gross"], preview["total_deduction"], preview["net"]), (20000, 0, 20000))
+			self.assertEqual(preview["ctc"], 20000)
+
+	def test_a_formula_that_cannot_be_worked_out_is_named(self):
+		from indian_hrms_compliance.payroll.utils import formula_functions, preview_amount
+
+		row = frappe.new_doc("Salary Detail")
+		row.update({"salary_component": "ZZ Pay", "amount_based_on_formula": 1, "formula": "base * zz_unknown"})
+		with self.assertRaisesRegex(frappe.ValidationError, "ZZ Pay"):
+			preview_amount(row, formula_functions(), {"base": 1})
+
+
+class TestGivingBackAnUnpaidDay(PayrollFixtures):
+	def setUp(self):
+		super().setUp()
+		for name, abbr, rounded in (("ZZ Pay", "ZZP", 0), ("ZZ Follows Pay", "ZZF", 0), ("ZZ Fixed", "ZZX", 1)):
+			frappe.get_doc(
+				{
+					"doctype": "Salary Component",
+					"salary_component": name,
+					"salary_component_abbr": abbr,
+					"type": "Earning",
+					"arrear_component": 1,
+					"round_to_the_nearest_integer": rounded,
+				}
+			).insert(ignore_permissions=True)
+
+	def test_what_came_down_with_basic_is_given_back_too(self):
+		# 30 days, two of them unpaid; the allowance is half of Basic and has its own box off
+		slip = self.raw(
+			"Salary Slip",
+			rows={
+				"earnings": [
+					{"salary_component": name, "default_amount": full, "amount": paid, "depends_on_payment_days": box}
+					for name, full, paid, box in (
+						("ZZ Pay", 30000, 28000, 1),
+						("ZZ Follows Pay", 15000, 14000, 0),
+						("ZZ Fixed", 1000.4, 1000, 0),
+					)
+				]
+			},
+			employee=self.anna,
+			start_date="2026-06-01",
+			end_date="2026-06-30",
+			posting_date="2026-06-30",
+			total_working_days=30,
+			payment_days=28,
+			leave_without_pay=2,
+		)
+		correction = frappe.new_doc("Payroll Correction")
+		correction.update(
+			{
+				"employee": self.anna,
+				"company": self.company,
+				"salary_slip_reference": slip.name,
+				"days_to_reverse": 1,
+			}
+		)
+		correction.populate_breakup_table()
+		self.assertEqual(
+			{row.salary_component: row.amount for row in correction.earning_arrears},
+			{"ZZ Pay": 1000, "ZZ Follows Pay": 500},
+		)
+
+
+class TestTheCountryOfTheSite(PayrollFixtures):
+	"""The country in the System Settings may be another one than that of the company."""
+
+	def setUp(self):
+		super().setUp()
+		frappe.db.set_single_value("System Settings", "country", "United States")
+		frappe.clear_cache(doctype="System Settings")
+		self.addCleanup(frappe.clear_cache, doctype="System Settings")
+
+	def test_tax_just_over_the_rebate_is_what_is_over_it(self):
+		from indian_hrms_compliance.payroll.doctype.salary_slip.salary_slip import calculate_tax_by_tax_slab
+
+		slab = frappe._dict(
+			tax_relief_limit=1200000,
+			marginal_relief_limit=1275000,
+			slabs=[frappe._dict(from_amount=400000, to_amount=0, percent_deduction=10, condition=None)],
+			other_taxes_and_charges=[],
+		)
+		self.assertEqual(calculate_tax_by_tax_slab(1206000, slab, None, {})[0], 6000)
+		self.assertGreater(calculate_tax_by_tax_slab(1300000, slab, None, {})[0], 90000)
+
+	def test_rent_goes_by_the_country_of_the_company(self):
+		from indian_hrms_compliance.hr import utils
+
+		doc = frappe._dict(company=self.company)
+		with patch.object(utils.erpnext, "get_region", side_effect=lambda company=None: company and "India"), patch(
+			"indian_hrms_compliance.regional.india.utils.calculate_annual_eligible_hra_exemption",
+			return_value={"annual_exemption": 1},
+		):
+			self.assertEqual(utils.calculate_annual_eligible_hra_exemption(doc), {"annual_exemption": 1})
+			with patch.object(utils.erpnext, "get_region", return_value="Nepal"):
+				self.assertEqual(utils.calculate_annual_eligible_hra_exemption(doc), {})

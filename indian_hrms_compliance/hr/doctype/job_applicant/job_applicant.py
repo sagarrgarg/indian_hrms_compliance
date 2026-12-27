@@ -15,6 +15,7 @@ from frappe.utils import flt, get_link_to_form, validate_email_address
 
 from indian_hrms_compliance.hr import offer_flow
 from indian_hrms_compliance.hr.doctype.interview.interview import get_interviewers
+from indian_hrms_compliance.hr.people import name_from_address
 
 
 class DuplicationError(frappe.ValidationError):
@@ -84,8 +85,7 @@ class JobApplicant(Document):
 
 		# some mail programs send the address as the name
 		if self.email_id and (not self.applicant_name or "@" in self.applicant_name):
-			guess = self.email_id.split("@")[0]
-			self.applicant_name = " ".join([p.capitalize() for p in guess.split(".")])
+			self.applicant_name = name_from_address(self.applicant_name or self.email_id)
 
 	def guard_status(self):
 		"""Accepted is the candidate's answer to an offer, and an applicant with an offer out

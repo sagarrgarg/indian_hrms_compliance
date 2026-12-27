@@ -8,6 +8,7 @@ from frappe.utils import add_days, cint, date_diff, flt, getdate, now_datetime, 
 from indian_hrms_compliance.utils.holiday_list import get_holiday_list_for_employee
 
 from indian_hrms_compliance.compat import agg
+from indian_hrms_compliance.hr.employee_access import looks_after, only_readable, people_of_hr
 from indian_hrms_compliance.hr.kpi import is_done
 from indian_hrms_compliance.hr.people import name_of
 
@@ -2083,7 +2084,7 @@ def get_grant_form_options() -> dict:
 		if scope is not None:
 			emp_filters["company"] = ("in", scope)
 		employees = frappe.get_all(
-			"Employee", filters=emp_filters, fields=["name", "employee_name", "company"],
+			"Employee", filters=only_readable(emp_filters), fields=["name", "employee_name", "company"],
 			order_by="employee_name asc",
 		)
 	else:
@@ -2172,7 +2173,7 @@ def create_team_task(employee, title, due_date=None, description=None):
 			frappe.PermissionError,
 		)
 	if not is_self and target.reports_to != manager:
-		_assert_hr_company(target)
+		_assert_hr_company(frappe._dict(target, employee=target.name))
 
 	today = frappe.utils.nowdate()
 	due = due_date or today
@@ -3182,16 +3183,28 @@ def _hr_company_scope(user: str) -> list[str] | None:
 
 
 def _assert_hr_company(doc) -> None:
-	"""HR limited to some companies decides only in those: the inbox shows only them, and a
-	name typed into the request must not reach further."""
+	"""HR limited to some companies or people decides only there: the inbox shows only them, and
+	a name typed into the request must not reach further."""
+	employee = doc.get("employee") or doc.get("raised_by")
+	people = people_of_hr(frappe.session.user)
+	if people is not None and employee and employee not in people:
+		frappe.throw(_("You do not look after this employee."), frappe.PermissionError)
 	scope = _hr_company_scope(frappe.session.user)
 	if scope is None:
 		return
-	company = doc.get("company") or frappe.db.get_value(
-		"Employee", doc.get("employee") or doc.get("raised_by"), "company"
-	)
+	company = doc.get("company") or frappe.db.get_value("Employee", employee, "company")
 	if company not in scope:
 		frappe.throw(_("You do not look after {0}.").format(company), frappe.PermissionError)
+
+
+def _of_hr_people(filters: dict, user: str, field: str = "employee") -> dict:
+	people = people_of_hr(user)
+	return filters if people is None else {**filters, field: ("in", sorted(people) or [""])}
+
+
+def _in_hr_pool(doc, scope, people) -> bool:
+	"""Whether HR that is limited to these companies and these people looks after the record."""
+	return (scope is None or doc.get("company") in scope) and (people is None or doc.get("employee") in people)
 
 
 def _approver_employees_for_user(user: str) -> list[str]:
@@ -3319,7 +3332,7 @@ def _pending_advance_approvals(user: str) -> list[dict]:
 	requester is HR — sees theirs."""
 	from indian_hrms_compliance.hr import pay_approval
 
-	scope = _hr_company_scope(user)
+	scope, people = _hr_company_scope(user), people_of_hr(user)
 	rows = frappe.get_all(
 		"Employee Advance",
 		filters={"approval_status": "Pending Approval", "docstatus": 0},
@@ -3341,7 +3354,7 @@ def _pending_advance_approvals(user: str) -> list[dict]:
 	for r in rows:
 		if pay_approval.why_not(r, user):
 			continue
-		if not r.approver and scope is not None and r.company not in scope:
+		if not r.approver and not _in_hr_pool(r, scope, people):
 			continue
 		out.append(
 			{
@@ -3410,6 +3423,7 @@ def _pending_attendance_approvals(user: str) -> list[dict]:
 		scope = _hr_company_scope(user)
 		if scope is not None:
 			filters["company"] = ("in", scope)
+		filters = _of_hr_people(filters, user)
 	else:
 		reports = _resignation_reports_to_user(user)
 		if not reports:
@@ -3513,6 +3527,7 @@ def _pending_task_approvals(user: str) -> list[dict]:
 		hr_base = {**base}
 		if scope is not None:
 			hr_base["company"] = ("in", scope)
+		hr_base = _of_hr_people(hr_base, user)
 
 		unrouted = {**hr_base, "approver_user": ("is", "not set")}
 		if has_role_field:
@@ -3714,6 +3729,7 @@ def _pending_profile_change_approvals(user: str) -> list[dict]:
 		scope = _hr_company_scope(user)
 		if scope is not None:
 			filters["company"] = ("in", scope)
+		filters = _of_hr_people(filters, user)
 	else:
 		mine = frappe.get_all("Employee", filters={"user_id": user}, pluck="name")
 		if not mine:
@@ -3787,12 +3803,14 @@ def _pending_grievance_approvals(user: str) -> list[dict]:
 		# Grievance has no `company` column directly — resolve via raised_by.
 		emps_in_scope = frappe.get_all(
 			"Employee",
-			filters={"company": ("in", scope)},
+			filters=_of_hr_people({"company": ("in", scope)}, user, "name"),
 			pluck="name",
 		)
 		if not emps_in_scope:
 			return []
 		filters["raised_by"] = ("in", emps_in_scope)
+	else:
+		filters = _of_hr_people(filters, user, "raised_by")
 	rows = frappe.get_all(
 		"Employee Grievance",
 		filters=filters,
@@ -3827,7 +3845,7 @@ def _pending_additional_salary_approvals(user: str) -> list[dict]:
 	reporting manager, when the beneficiary is HR — sees theirs."""
 	from indian_hrms_compliance.hr import pay_approval
 
-	scope = _hr_company_scope(user)
+	scope, people = _hr_company_scope(user), people_of_hr(user)
 	rows = frappe.get_all(
 		"Additional Salary",
 		filters={"approval_status": "Pending Approval", "docstatus": 0},
@@ -3851,7 +3869,7 @@ def _pending_additional_salary_approvals(user: str) -> list[dict]:
 	for r in rows:
 		if pay_approval.why_not(r, user):
 			continue
-		if not r.approver and scope is not None and r.company not in scope:
+		if not r.approver and not _in_hr_pool(r, scope, people):
 			continue
 
 		if flt(r.grace_days) > 0 and not r.salary_component:
@@ -4108,8 +4126,7 @@ def _assert_task_approver(doc):
 	# already self-scoping — they were put on this specific instance.
 	is_hr_in_scope = False
 	if _is_hr_user(user):
-		scope = _hr_company_scope(user)
-		is_hr_in_scope = scope is None or doc.get("company") in scope
+		is_hr_in_scope = looks_after(doc, user)
 
 	if not (doc.get("approver_user") == user or role_ok or is_hr_in_scope):
 		frappe.throw(_("You are not the approver for this task."), frappe.PermissionError)
@@ -4278,6 +4295,8 @@ def _attendance_employee_universe(scope_dict: dict, company: str | None) -> list
 		emp_filters["company"] = ("in", [c for c in mine if not company or c == company] or [""])
 	elif company:
 		emp_filters["company"] = company
+	if scope_dict["scope"] == "all":
+		emp_filters = only_readable(emp_filters)
 	return frappe.get_all(
 		"Employee",
 		filters=emp_filters,

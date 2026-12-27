@@ -1110,12 +1110,14 @@ class TestARowTheStateRulesBringToNothing(unittest.TestCase):
 
 	def set(self, slip, deduction=None, earning=None, amount=0, kept_at_nil=(), overwriting=()):
 		def flag(doctype, component, field):
+			if isinstance(field, list):
+				return "ABBR", 0
 			return 0 if component in kept_at_nil else 1
 
 		def looked_up(doctype, name, field):
 			if doctype == "Additional Salary":
 				return 1 if name in overwriting else 0
-			return ("ABBR", 0) if isinstance(field, list) else "ABBR"
+			return "ABBR"
 
 		# as the deductions are worked out: what the rules are asked about is theirs to
 		# write again, the rest has been written by what gives it
@@ -1216,7 +1218,13 @@ class TestARowTheStateRulesBringToNothing(unittest.TestCase):
 	def test_a_row_written_has_both_amounts_the_tax_reads(self):
 		# the tax takes amount less additional amount of a row it sets off: None would stop the slip
 		slip = frappe.new_doc("Salary Slip")
-		with patch.object(frappe.db, "get_value", return_value=("PT", 1)):
+		found = frappe.get_cached_value
+
+		def of_the_component(doctype, *args):
+			# whatever else is looked up is the framework's own (a cold cache loads meta)
+			return ("PT", 1) if doctype == "Salary Component" else found(doctype, *args)
+
+		with patch.object(frappe, "get_cached_value", side_effect=of_the_component):
 			state_statutory._set_deduction(slip, "Professional Tax", 200)
 		row = slip.deductions[0]
 		self.assertEqual(
@@ -2073,7 +2081,6 @@ class TestASlipWithoutRows(unittest.TestCase):
 			calls.append(("days", lwp))
 
 		with (
-			patch.object(type(slip), "set_missing_payment_days_flags"),
 			patch.object(type(slip), "check_salary_withholding"),
 			patch.object(type(slip), "get_status", return_value="Draft"),
 			patch.object(slip_module, "validate_active_employee"),

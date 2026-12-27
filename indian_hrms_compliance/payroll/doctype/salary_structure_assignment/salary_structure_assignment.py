@@ -8,7 +8,12 @@ from frappe.model.document import Document
 from frappe.utils import add_days, cint, flt, formatdate, get_last_day, get_link_to_form, getdate
 
 from indian_hrms_compliance.payroll.doctype.payroll_period.payroll_period import get_payroll_period
-from indian_hrms_compliance.payroll.utils import full_month_period
+from indian_hrms_compliance.payroll.utils import (
+	formula_functions,
+	full_month_period,
+	outside_the_total,
+	preview_amount,
+)
 
 
 PERIODS_PER_YEAR = {"Monthly": 12, "Fortnightly": 26, "Bimonthly": 24, "Weekly": 52, "Daily": 365}
@@ -442,21 +447,10 @@ def salary_preview(salary_structure, base=0, variable=0, leave_encashment=0, emp
 	  - TDS is estimated from the linked Income Tax Slab (else shown as 0).
 	Returns the same keys as SalaryStructure.preview_ctc, so both are drawn by one renderer.
 	Earnings are evaluated first, then deductions with `gross_pay` available."""
-	from datetime import date as _date
-	from math import ceil, floor
-
-	from frappe.utils import get_first_day, get_last_day, rounded
-
-	from indian_hrms_compliance.payroll.doctype.salary_slip.salary_slip import _safe_eval
-
 	base, variable, le = flt(base), flt(variable), flt(leave_encashment)
 	ss = frappe.get_doc("Salary Structure", salary_structure)
 
-	g = {
-		"int": int, "float": float, "long": int, "round": round, "rounded": rounded,
-		"date": _date, "getdate": getdate, "get_first_day": get_first_day,
-		"get_last_day": get_last_day, "ceil": ceil, "floor": floor,
-	}
+	functions = formula_functions()
 	# Mirror salary_slip.get_data_for_eval: Employee fields (uan_number, esic_ip_number, …)
 	# must be in scope so structure formulas that reference them evaluate in preview too.
 	data = {}
@@ -474,13 +468,6 @@ def salary_preview(salary_structure, base=0, variable=0, leave_encashment=0, emp
 		{"base": base, "variable": variable, "leave_encashment": le, "gross_pay": 0, **full_month_period()}
 	)
 
-	def row_amount(r):
-		if r.condition and not _safe_eval(r.condition, g, data):
-			return None
-		amt = flt(_safe_eval(r.formula, g, data), 2) if (r.amount_based_on_formula and r.formula) else flt(r.amount)
-		data[r.abbr] = amt
-		return amt
-
 	# Heads paid as advance / bonus (Statutory Bonus): stay in Net and the taxable
 	# base, but excluded from the displayed Gross Wages.
 	excluded = set()
@@ -494,19 +481,19 @@ def salary_preview(salary_structure, base=0, variable=0, leave_encashment=0, emp
 	earnings, gross, bonus_advance = [], 0.0, 0.0
 	employer_ctc, provisions = 0.0, 0.0
 	for r in ss.earnings:
-		amt = row_amount(r)
+		amt = preview_amount(r, functions, data)
 		if amt is None:
 			continue
 		earnings.append(
 			{
 				"component": r.salary_component,
 				"amount": amt,
-				"statistical": bool(r.statistical_component),
+				"statistical": outside_the_total(r),
 				"exclude_from_ctc": r.salary_component in paid_at_exit,
 				"exclude_from_gross_wages": r.salary_component in excluded,
 			}
 		)
-		if not r.statistical_component:
+		if not outside_the_total(r):
 			gross += amt
 			if r.salary_component in excluded:
 				bonus_advance += amt
@@ -544,15 +531,15 @@ def salary_preview(salary_structure, base=0, variable=0, leave_encashment=0, emp
 
 		is_pf = "provident" in comp.lower() or comp.lower() in ("pf", "pf employee", "employee pf")
 		note = _("employee has no UAN yet") if is_pf and employee and not emp_uan else ""
-		amt = row_amount(r)
+		amt = preview_amount(r, functions, data)
 		if amt is None:
 			if note:
 				deductions.append({"component": comp, "amount": 0, "note": note})
 			continue
 		deductions.append(
-			{"component": comp, "amount": amt, "statistical": bool(r.statistical_component), "note": note}
+			{"component": comp, "amount": amt, "statistical": outside_the_total(r), "note": note}
 		)
-		if not r.statistical_component:
+		if not outside_the_total(r):
 			total_ded += amt
 
 	return {

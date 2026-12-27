@@ -12,6 +12,8 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, flt, get_first_day, get_last_day, getdate, nowdate
 
+from indian_hrms_compliance.hr.employee_access import whole_company_only
+
 PAYROLL_ROLES = ("HR Manager", "HR User", "System Manager")
 FILED_STATUSES = ("Filed", "Late Filed", "Waived", "Not Applicable")
 DUE_SOON_DAYS = 45
@@ -247,6 +249,7 @@ def run_payroll(company, start_date, end_date, payroll_frequency="Monthly"):
 	Salary Slips as drafts (in the background for many). HR reviews the slips and
 	submits them from the entry."""
 	_guard()
+	whole_company_only()
 	company = _resolve_company(company)
 
 	payable = frappe.db.get_value("Company", company, "default_payroll_payable_account")

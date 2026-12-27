@@ -14,6 +14,8 @@ an Employee, and the User fields of Frappe's own access records.
 A person field of an HR document offers the active people of the document's company.
 """
 
+import re
+
 import frappe
 from frappe import _
 from frappe.query_builder.functions import Max
@@ -96,6 +98,37 @@ def refuse_address_as_name(doc, method=None):
 				_("{0} is the person's name, not an email address.").format(_(doc.meta.get_label(field))),
 				title=_("Write the name"),
 			)
+
+
+def name_from_address(text) -> str:
+	"""ravi.kumar12@example.com reads Ravi Kumar: a name to show until somebody writes the right one.
+	Of a name with an address in it the name stays: "Ravi Kumar (rk@example.com)", and
+	"ravi@example.com Kumar" reads Ravi Kumar."""
+	before, address, after = re.match(r"(.*?)(\S*@\S*|$)(.*)", cstr(text).strip(), re.DOTALL).groups()
+	before, after = (
+		re.sub(r"\S*@\S*", " ", part).strip(" ()<>[]{},;:|/-\"'") for part in (before, after)
+	)
+	if re.search(r"[^\W\d_]", before):
+		return " ".join(f"{before} {after}".split())
+	made = [word.capitalize() for word in re.findall(r"[^\W\d_]+", address.split("@")[0])]
+	known = {word.lower() for word in made}
+	return " ".join([*made, *(word for word in after.split() if word.lower() not in known)]) or _(
+		"Name not available"
+	)
+
+
+def name_instead_of_address(doc, method=None):
+	"""validate of User: a login made from an address alone, by an invitation or a mail program, is
+	shown by the name of its employee, or by one made from the address."""
+	if frappe.flags.in_test and not frappe.flags.get("check_names"):
+		return
+	if "@" not in cstr(doc.full_name):
+		return
+	record = records([doc.name]).get(doc.name) or frappe._dict()
+	name = cstr(record.employee_name)
+	doc.first_name = name if name and "@" not in name else name_from_address(doc.full_name)
+	doc.middle_name = doc.last_name = None
+	doc.full_name = doc.first_name
 
 
 def records(users, company=None) -> dict:
