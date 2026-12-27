@@ -3,7 +3,7 @@
 
 """The work of one employee from a date: the KRAs they do, the weight of each, who stands in,
 and their own targets. One person prepares it, another approves it (hr/salary_approval.py),
-and the employee accepts it. It is never changed: other work is a new assignment from a later
+and the employee accepts it, unless HR Settings assigns it directly. It is never changed: other work is a new assignment from a later
 date. hr/work.py reads it for the jobs, returns and documents that follow the KRA."""
 
 import frappe
@@ -20,6 +20,7 @@ USUAL_MOST = 6
 class KRAAssignment(Document):
 	def before_insert(self):
 		self.accepted_on = None
+		self.needs_acceptance = 0
 
 	def validate(self):
 		self._take_from_employee()
@@ -155,19 +156,42 @@ class KRAAssignment(Document):
 				alert=True,
 			)
 
+	def before_submit(self):
+		# as HR Settings says on this day; changing it later asks nobody who was not asked before
+		self.needs_acceptance = int(work.asks_acceptance())
+
 	def on_submit(self):
 		self._pass_on()
-		user = frappe.db.get_value("Employee", self.employee, "user_id")
-		if user and self.kras:
-			from indian_hrms_compliance.hr.salary_approval import tell
+		self._tell_employee()
 
-			tell(
-				user,
-				_("Your work from {0} is approved. Read it and accept it in the app.").format(
-					formatdate(self.from_date)
-				),
-				self,
-			)
+	def _tell_employee(self):
+		"""One message, in the app, as a push and on the desk. The approval stands without it."""
+		user = frappe.db.get_value("Employee", self.employee, "user_id")
+		if not user:
+			return
+		from indian_hrms_compliance.hr.salary_approval import tell
+
+		shown = len(frappe.local.message_log or [])
+		frappe.db.savepoint("tell_employee")
+		try:
+			tell(user, self._news(), self)
+		except Exception:
+			frappe.db.rollback(save_point="tell_employee")
+			frappe.local.message_log = (frappe.local.message_log or [])[:shown]
+			frappe.log_error(title=f"Employee not told of {self.name}")
+
+	def _news(self) -> str:
+		day = formatdate(self.from_date)
+		if not self.kras:
+			news = _("From {0} no work is assigned to you.").format(day)
+			return f"{news} {_('Please read and accept it.')}" if self.needs_acceptance else news
+		if self.needs_acceptance:
+			news = _("Your work from {0} is ready. Please read and accept it.").format(day)
+		else:
+			news = _("Your work from {0} has been assigned. Open Tasks to see it.").format(day)
+		if getdate(self.from_date) > getdate():
+			news += " " + _("It starts on that day, not today.")
+		return news
 
 	def on_cancel(self):
 		self._pass_on()

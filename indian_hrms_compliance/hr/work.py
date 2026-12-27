@@ -28,8 +28,11 @@ from frappe.utils import (
 )
 
 from indian_hrms_compliance.hr.doctype.kra.kra import effective_dri
+from indian_hrms_compliance.utils.settings import hr_setting
 
 ASSIGNMENT = "KRA Assignment"
+# HR Settings > Approvals > Work: When work is approved
+ACCEPTS, DIRECT = "Employee accepts it", "Assigned directly"
 # the scores of a month are fixed on this day of the next one
 SCORES_FIXED_ON = 5
 
@@ -444,20 +447,48 @@ def pass_on(kras=None):
 # ---------------------------------------------------------------------- the employee's part
 
 
+def asks_acceptance() -> bool:
+	"""HR Settings > Approvals > Work: whether the employee accepts work that is approved now."""
+	return hr_setting("work_acceptance", ACCEPTS) != DIRECT
+
+
+def not_accepted(filters: dict, get=frappe.get_all, **kw) -> list:
+	"""The assignments among these that wait for their employee to accept them. The only place that
+	says which do: approved while HR Settings asked for it, not accepted, and it still asks."""
+	if not asks_acceptance():
+		return []
+	waiting = {"docstatus": 1, "accepted_on": ("is", "not set"), "needs_acceptance": 1}
+	return get(ASSIGNMENT, filters={**filters, **waiting}, limit_page_length=0, **kw)
+
+
+def _open_to(employee: str) -> dict:
+	"""The assignment in force and those to come."""
+	present = in_force(employees=[employee]).get(employee)
+	return {"employee": employee, "from_date": (">=", present.from_date if present else today())}
+
+
 def to_accept(employee: str) -> list:
 	"""Approved assignments, in force or coming, that the employee has not accepted yet."""
-	present = in_force(employees=[employee]).get(employee)
-	return frappe.get_all(
+	return not_accepted(_open_to(employee), fields=["name", "from_date"], order_by="from_date")
+
+
+def assigned(employee: str) -> list:
+	"""Those the employee was given without being asked: they read them, with nothing to accept."""
+	asked = {row.name for row in to_accept(employee)}
+	rows = frappe.get_all(
 		ASSIGNMENT,
-		filters={
-			"employee": employee,
-			"docstatus": 1,
-			"accepted_on": ("is", "not set"),
-			"from_date": (">=", present.from_date if present else today()),
-		},
+		filters={**_open_to(employee), "docstatus": 1, "accepted_on": ("is", "not set")},
 		fields=["name", "from_date"],
 		order_by="from_date",
 	)
+	return [row for row in rows if row.name not in asked]
+
+
+@frappe.whitelist()
+def names_not_accepted(names: str | list) -> list:
+	"""For the list in the desk: which of its rows wait for their employee."""
+	names = [str(name) for name in frappe.parse_json(names) or []]
+	return not_accepted({"name": ("in", names)}, get=frappe.get_list, pluck="name") if names else []
 
 
 @frappe.whitelist(methods=["POST"])
@@ -470,6 +501,8 @@ def accept(name: str) -> dict:
 	if doc.docstatus != 1:
 		frappe.throw(_("This is not approved."))
 	if not doc.accepted_on:
+		if not not_accepted({"name": name}):
+			frappe.throw(_("This work was assigned to you directly. There is nothing to accept."))
 		doc.db_set("accepted_on", now_datetime(), notify=True)
 		doc.add_comment("Info", _("accepted this work"))
 	return {"name": name, "accepted_on": str(doc.accepted_on)}

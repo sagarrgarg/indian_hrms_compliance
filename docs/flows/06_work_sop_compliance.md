@@ -26,7 +26,9 @@ Who does what is written on the KRA Assignment and nowhere else (`hr/work.py`). 
 
 1. HR drafts it for the employee. **Fill from Designation** puts in the KRAs the designation lists; HR takes off what this person does not do and sets the weights.
 2. HR sends it. The roles in **HR Settings > Approvals > Work and Targets** approve it, by default the HR Head. Nobody approves their own work, or an assignment they sent.
-3. The employee accepts it once. It counts from its From Date whether accepted or not; HR sees who has not accepted.
+3. The employee gets a message and accepts it once. It counts from its From Date whether accepted or not; HR sees who has not accepted.
+
+   **HR Settings > Approvals > Work > When work is approved** can say *Assigned directly* instead: the employee gets a message and reads the work under My Work, with nothing to accept. Nobody's acceptance is filled in for them. An open request disappears when this is chosen. Chosen back, it asks again for the work that was asking before and for what is approved from then on, never for work assigned directly in between. (`hr/work.py: not_accepted`)
 
 Rules:
 
@@ -182,7 +184,7 @@ The patch `playbook_becomes_sop` carries every Playbook over as an SOP with its 
 2. The jobs of each KRA, and its SOP where there is one.
 3. On the Designation, the KRAs its people may have. Give a weight only where everybody of the designation does that work.
 4. Draft KRA Assignments, correct each one, send, approve.
-5. The employees accept, and sign the SOPs of their KRAs.
+5. The employees accept (unless work is assigned directly), and sign the SOPs of their KRAs.
 6. On each KRA, the returns and documents it handles. Enter the documents with their dates.
 
 The HR Command Centre shows what is missing: assignments waiting for approval, employees whose work is not written down, work not accepted after a week, and returns and renewals nobody looks after.

@@ -266,7 +266,7 @@ class TestApproval(WorkFixtures):
 		self.approve(doc, HR_HEAD)
 		self.assertEqual((doc.docstatus, doc.approved_by), (1, HR_HEAD))
 		asked = {"to_user": ANNA, "reference_document_name": doc.name}
-		self.assertIn("accept it in the app", frappe.db.get_value("PWA Notification", asked, "message"))
+		self.assertIn("read and accept it", frappe.db.get_value("PWA Notification", asked, "message"))
 
 	def test_nothing_unfinished_is_sent(self):
 		frappe.set_user(HR_EXEC)
