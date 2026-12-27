@@ -41,11 +41,6 @@
 								onClick: () => (showDeleteDialog = true),
 							},
 							{ label: __('Reload'), onClick: () => reloadDoc() },
-							{
-								label: __('Download PDF'),
-								condition: () => props.showDownloadPDFButton,
-								onClick: () => (handleDownload()),
-							},
 						]"
 						:button="{
 							label: __('Menu'),
@@ -350,7 +345,6 @@ import useWorkflow from "@/composables/workflow"
 import { getCompanyCurrency } from "@/data/currencies"
 import { getLeaveStatus } from "@/data/leaves"
 import { formatCurrency } from "@/utils/formatters"
-import { useDownloadPDF } from "@/utils/commonUtils"
 
 const props = defineProps({
 	doctype: {
@@ -393,15 +387,9 @@ const props = defineProps({
 		required: false,
 		default: true,
 	},
-	showDownloadPDFButton: {
-		type: Boolean,
-		required: false,
-		default: false,
-	},
 })
 const emit = defineEmits(["validateForm", "update:modelValue", "formReloaded"])
 const router = useRouter()
-const { downloadPDF } = useDownloadPDF()
 
 const __ = inject("$translate")
 
@@ -742,14 +730,6 @@ function resetForm() {
 		isFormDirty.value = false
 		isFormUpdated.value = true
 		emit("formReloaded")
-	})
-}
-function handleDownload() {
-	if (!props.id) return
-	downloadPDF({
-		doctype: props.doctype,
-		docname: props.id,
-		filename: props.id,
 	})
 }
 

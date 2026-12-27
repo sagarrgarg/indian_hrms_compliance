@@ -1219,24 +1219,24 @@ def get_number_of_leave_days(
 	"""Returns number of leave days between 2 dates after considering half day and holidays
 	(Based on the include_holiday setting in Leave Type)"""
 	validate_leave_access(employee, leave_application)
-	number_of_days = 0
-	if cint(half_day) == 1:
-		if getdate(from_date) == getdate(to_date):
-			# a longer leave cut to one day has its half day on that day or on another
-			on_this_day = not half_day_date or getdate(half_day_date) == getdate(from_date)
-			number_of_days = 0.5 if on_this_day else 1
-		elif half_day_date and getdate(from_date) <= getdate(half_day_date) <= getdate(to_date):
-			number_of_days = date_diff(to_date, from_date) + 0.5
-		else:
-			number_of_days = date_diff(to_date, from_date) + 1
-	else:
-		number_of_days = date_diff(to_date, from_date) + 1
+	number_of_days = _days_with_holidays(from_date, to_date, half_day, half_day_date)
 
 	if not frappe.db.get_value("Leave Type", leave_type, "include_holiday"):
 		number_of_days = flt(number_of_days) - flt(
 			get_holidays(employee, from_date, to_date, leave_application=leave_application)
 		)
 	return number_of_days
+
+
+def _days_with_holidays(from_date, to_date, half_day=None, half_day_date=None) -> float:
+	if cint(half_day) == 1:
+		if getdate(from_date) == getdate(to_date):
+			# a longer leave cut to one day has its half day on that day or on another
+			on_this_day = not half_day_date or getdate(half_day_date) == getdate(from_date)
+			return 0.5 if on_this_day else 1
+		if half_day_date and getdate(from_date) <= getdate(half_day_date) <= getdate(to_date):
+			return date_diff(to_date, from_date) + 0.5
+	return date_diff(to_date, from_date) + 1
 
 
 @frappe.whitelist()
@@ -1599,22 +1599,28 @@ def get_leaves_for_period(
 			# fetch half day date for leaves with half days
 			if leave_entry.leaves % 1:
 				half_day = 1
-				half_day_date = frappe.db.get_value(
-					"Leave Application", leave_entry.transaction_name, "half_day_date"
+				half_day_date = (
+					book.half_day_date(leave_entry.transaction_name)
+					if book
+					else frappe.db.get_value(
+						"Leave Application", leave_entry.transaction_name, "half_day_date"
+					)
 				)
 
-			leave_days += (
-				get_number_of_leave_days(
+			period = (leave_entry.from_date, leave_entry.to_date)
+			if book:
+				leave_days -= _days_with_holidays(*period, half_day, half_day_date) - book.holidays(
+					employee, leave_type, *period
+				)
+			else:
+				leave_days -= get_number_of_leave_days(
 					employee,
 					leave_type,
-					leave_entry.from_date,
-					leave_entry.to_date,
+					*period,
 					half_day,
 					half_day_date,
 					holiday_list=leave_entry.holiday_list,
 				)
-				* -1
-			)
 
 	return leave_days
 

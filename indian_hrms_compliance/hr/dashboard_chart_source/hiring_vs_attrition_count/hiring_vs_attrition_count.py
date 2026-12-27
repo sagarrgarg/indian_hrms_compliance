@@ -5,7 +5,7 @@
 import frappe
 from frappe import _
 from frappe.desk.doctype.dashboard_chart.dashboard_chart import get_result
-from frappe.utils import getdate
+from frappe.utils import add_months, getdate
 from frappe.utils.dashboard import cache_source
 from frappe.utils.dateutils import get_period
 
@@ -25,14 +25,11 @@ def get_data(
 	time_interval: str | None = None,
 	heatmap_year: str | None = None,
 ) -> dict[str, list]:
-	if filters:
-		filters = frappe.parse_json(filters)
-
-	from_date = filters.get("from_date")
-	to_date = filters.get("to_date")
-
-	if not to_date:
-		to_date = getdate()
+	# the filters of a chart can be cleared: then the last twelve months of whoever the user may see
+	filters = frappe.parse_json(filters) or {}
+	to_date = filters.get("to_date") or getdate()
+	from_date = filters.get("from_date") or add_months(to_date, -12)
+	interval = filters.get("time_interval") or "Monthly"
 
 	permitted_fields = frappe.model.get_permitted_fields("Employee", user=frappe.session.user)
 
@@ -48,11 +45,11 @@ def get_data(
 		else []
 	)
 
-	hiring_data = get_result(hiring, filters.get("time_interval"), from_date, to_date, "Count")
-	attrition_data = get_result(attrition, filters.get("time_interval"), from_date, to_date, "Count")
+	hiring_data = get_result(hiring, interval, from_date, to_date, "Count")
+	attrition_data = get_result(attrition, interval, from_date, to_date, "Count")
 
 	return {
-		"labels": [get_period(r[0], filters.get("time_interval")) for r in hiring_data],
+		"labels": [get_period(r[0], interval) for r in hiring_data],
 		"datasets": [
 			{"name": _("Hiring Count"), "values": [r[1] for r in hiring_data]},
 			{"name": _("Attrition Count"), "values": [r[1] for r in attrition_data]},
@@ -62,10 +59,11 @@ def get_data(
 
 def get_records(from_date: str, to_date: str, datefield: str, company: str) -> tuple[tuple[str, float, int]]:
 	filters = [
-		["Employee", "company", "=", company],
 		["Employee", datefield, ">=", from_date],
 		["Employee", datefield, "<=", to_date],
 	]
+	if company:
+		filters.append(["Employee", "company", "=", company])
 
 	data = frappe.db.get_list(
 		"Employee",

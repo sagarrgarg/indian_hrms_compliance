@@ -12,12 +12,19 @@ from collections import defaultdict
 import frappe
 from frappe.utils import getdate
 
+from indian_hrms_compliance.utils.holiday_list import (
+	get_holiday_list_ranges_for_employees,
+	get_holidays_in_ranges_map,
+)
+
 
 class LeaveBook:
 	def __init__(self, employees):
 		self.employees = list(employees)
 		self._allocations = {}
 		self._rows = defaultdict(list)
+		self._half_days = None
+		self._holidays = None
 		if not self.employees:
 			return
 		ledger = frappe.qb.DocType("Leave Ledger Entry")
@@ -69,6 +76,51 @@ class LeaveBook:
 				or (row.from_date < first and row.to_date > last)
 			)
 		]
+
+	def half_day_date(self, application):
+		"""The day of the half day in a leave application with one."""
+		if self._half_days is None:
+			with_one = {
+				row.transaction_name for rows in self._rows.values() for row in rows if row.leaves % 1
+			}
+			self._half_days = dict(
+				frappe.get_all(
+					"Leave Application",
+					filters={"name": ("in", list(with_one) or [""])},
+					fields=["name", "half_day_date"],
+					as_list=True,
+				)
+			)
+		return self._half_days.get(application)
+
+	def holidays(self, employee, leave_type, from_date, to_date) -> int:
+		"""How many days of a leave are holidays and not counted. Somebody without a holiday list
+		has none here: the leave form stops on that, a report about everybody does not."""
+		if self._holidays is None:
+			self._read_holidays()
+		if leave_type in self._counts_holidays:
+			return 0
+		first, last = getdate(from_date), getdate(to_date)
+		return sum(first <= row.holiday_date <= last for row in self._holidays.get(employee, ()))
+
+	def _read_holidays(self):
+		self._counts_holidays = set(
+			frappe.get_all("Leave Type", filters={"include_holiday": 1}, pluck="name")
+		)
+		rows = [row for rows in self._rows.values() for row in rows]
+		companies = dict(
+			frappe.get_all(
+				"Employee",
+				filters={"name": ("in", self.employees)},
+				fields=["name", "company"],
+				as_list=True,
+			)
+		)
+		self._holidays = get_holidays_in_ranges_map(
+			get_holiday_list_ranges_for_employees(
+				companies, min(row.from_date for row in rows), max(row.to_date for row in rows)
+			)
+		)
 
 	def carried_forward_until(self, employee, leave_type, to_date, from_date):
 		"""get_allocation_expiry_for_cf_leaves"""

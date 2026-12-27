@@ -23,12 +23,11 @@ def get_data(
 	time_interval=None,
 	heatmap_year=None,
 ) -> dict[str, list]:
-	if filters:
-		filters = frappe.parse_json(filters)
-
+	# the filters of a chart can be cleared: then everybody the user may see
+	company = (frappe.parse_json(filters) or {}).get("company")
 	employees = frappe.db.get_list(
 		"Employee",
-		filters={"company": filters.get("company"), "status": "Active"},
+		filters={"status": "Active", **({"company": company} if company else {})},
 		pluck="date_of_birth",
 	)
 	age_list = get_age_list(employees)

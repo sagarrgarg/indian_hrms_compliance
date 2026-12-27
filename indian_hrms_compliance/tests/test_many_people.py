@@ -12,6 +12,10 @@ import frappe
 from frappe.utils import add_days, add_months, getdate, today
 
 from indian_hrms_compliance.hr import request_approvers, work
+from indian_hrms_compliance.hr.dashboard_chart_source.employees_by_age import employees_by_age
+from indian_hrms_compliance.hr.dashboard_chart_source.hiring_vs_attrition_count import (
+	hiring_vs_attrition_count,
+)
 from indian_hrms_compliance.hr.doctype.leave_application import leave_application as leave
 from indian_hrms_compliance.hr.doctype.pwa_notification.pwa_notification import PWANotification
 from indian_hrms_compliance.hr.employee_facts import fact, read_once
@@ -59,9 +63,16 @@ class TestLeaveBook(Counting):
 	def setUpClass(cls):
 		super().setUpClass()
 		for kind in KINDS:
-			frappe.get_doc({"doctype": "Leave Type", "leave_type_name": kind}).insert()
+			frappe.get_doc(
+				{
+					"doctype": "Leave Type",
+					"leave_type_name": kind,
+					"include_holiday": int(kind == KINDS[1]),
+				}
+			).insert()
 		cls.people = [cls.anna, cls.bina, cls.carl]
 		cls.serial = 0
+		cls.holiday_lists()
 		rng = random.Random(7)
 		for person in cls.people:
 			for kind in KINDS:
@@ -75,6 +86,30 @@ class TestLeaveBook(Counting):
 		doc.name = f"ZZBOOK-{cls.serial:05d}"
 		doc.db_insert()
 		return doc.name
+
+	@classmethod
+	def holiday_lists(cls):
+		"""Sundays off; Saturdays as well; from one to the other in the middle of a leave."""
+		for name, days in (("ZZ Book One Day", (6,)), ("ZZ Book Two Days", (5, 6))):
+			doc = frappe.new_doc("Holiday List")
+			doc.update({"holiday_list_name": name, "from_date": "2025-01-01", "to_date": "2026-12-31"})
+			for n in range(730):
+				day = add_days(getdate("2025-01-01"), n)
+				if day.weekday() in days:
+					doc.append("holidays", {"holiday_date": day, "description": "ZZ", "weekly_off": 1})
+			doc.insert()
+		for person, name in zip(
+			cls.people, ("ZZ Book One Day", "ZZ Book Two Days", "ZZ Book One Day"), strict=True
+		):
+			frappe.db.delete("Holiday List Assignment", {"assigned_to": person})
+			frappe.db.set_value("Employee", person, "holiday_list", name)
+		cls.row(
+			"Holiday List Assignment",
+			applicable_for="Employee",
+			assigned_to=cls.carl,
+			holiday_list="ZZ Book Two Days",
+			from_date="2026-02-07",
+		)
 
 	@classmethod
 	def ledger_of(cls, employee, kind, rng):
@@ -119,6 +154,28 @@ class TestLeaveBook(Counting):
 					to_date=end,
 					leaves=-(1 + (getdate(end) - getdate(start)).days),
 				)
+			if year == 2026:
+				# over the first day of the report below, with a half day on either side of it, and
+				# over the day the carried leave ends
+				half = rng.choice(("2026-02-07", "2026-02-12"))
+				taken = cls.row(
+					"Leave Application",
+					**about,
+					from_date="2026-02-05",
+					to_date="2026-02-13",
+					half_day_date=half,
+				)
+				for name, start, end, days in (
+					(taken, "2026-02-05", "2026-02-13", 8.5),
+					(None, add_days(until, -3), add_days(until, 9), 13),
+				):
+					entry(
+						transaction_type="Leave Application",
+						transaction_name=name,
+						from_date=start,
+						to_date=end,
+						leaves=-days,
+					)
 			if rng.random() < 0.6:
 				day = f"{year}-08-15"
 				entry(
@@ -226,6 +283,19 @@ class TestLeaveBook(Counting):
 	def test_a_book_of_nobody(self):
 		self.assertEqual(LeaveBook([]).allocations(self.anna, "2026-05-05"), {})
 
+	def test_holidays_are_left_out_unless_the_type_counts_them(self):
+		book = LeaveBook(self.people)
+		period = ("2026-01-01", "2026-03-31")
+		casual, earned = (book.holidays(self.anna, kind, *period) for kind in KINDS)
+		self.assertEqual(casual, leave.get_holidays(self.anna, *period))
+		self.assertEqual(casual, 13)  # Sundays
+		# the list of the third person changes on 7 February
+		self.assertEqual(book.holidays(self.carl, KINDS[0], "2026-02-01", "2026-02-15"), 1 + 4)
+		self.assertEqual(earned, 0)
+		# somebody without a holiday list does not stop the report about everybody
+		book._holidays.pop(self.anna)
+		self.assertEqual(book.holidays(self.anna, KINDS[0], *period), 0)
+
 	def test_the_summary_says_what_the_leave_page_says(self):
 		filters = frappe._dict(company=self.company, date="2026-05-20", employee_status="Active")
 		columns, data = employee_leave_balance_summary.execute(filters)
@@ -269,10 +339,11 @@ class TestLeaveBook(Counting):
 			}
 			employee_leave_balance.get_data(frappe._dict(filters))
 
-		# only a leave that reaches over the edge of the period asks for the holidays of the person
-		with patch.object(leave, "get_number_of_leave_days", return_value=1):
-			self.assertEqual(self.grows(summary, self.people[:1], self.people), 0)
-			self.assertEqual(self.grows(balance, self.people[:1], self.people), 0)
+		with queries() as sent:
+			balance(self.people)
+		self.assertTrue(any("tabHoliday" in query for query in sent))  # leaves cross the period
+		self.assertEqual(self.grows(summary, self.people[:1], self.people), 0)
+		self.assertEqual(self.grows(balance, self.people[:1], self.people), 0)
 
 
 class TestStatutoryRegisters(Counting):
@@ -418,6 +489,26 @@ class TestNotices(WorkFixtures):
 		self.assertIn("the push failed", logged.call_args.kwargs["message"])
 		self.assertEqual(len(frappe.local.message_log), 1)
 		self.assertIn("ZZ from before", str(frappe.local.message_log[0]))
+
+
+class TestCharts(WorkFixtures):
+	def test_a_chart_with_its_filters_cleared(self):
+		frappe.db.set_value("Employee", self.anna, "date_of_joining", add_days(today(), -20))
+		chart = {"chart": frappe.as_json({"name": "ZZ Chart"}), "refresh": 1}
+		company = frappe.as_json({"company": self.company})
+		for filters in (None, "{}", company):
+			joined = hiring_vs_attrition_count.get_data(filters=filters, **chart)
+			self.assertEqual(len(joined["labels"]), 13)
+			self.assertGreater(sum(joined["datasets"][0]["values"]), 0)
+			ages = employees_by_age.get_data(filters=filters, **chart)
+			self.assertGreater(sum(ages["datasets"][0]["values"]), 0)
+
+	def test_a_chart_counts_the_company_it_is_asked_for(self):
+		chart = {"chart": frappe.as_json({"name": "ZZ Chart"}), "refresh": 1}
+		nobody = frappe.as_json({"company": self.other_company()})
+		self.assertEqual(sum(employees_by_age.get_data(filters=nobody, **chart)["datasets"][0]["values"]), 0)
+		joined = hiring_vs_attrition_count.get_data(filters=nobody, **chart)
+		self.assertEqual(sum(joined["datasets"][0]["values"]), 0)
 
 
 class TestAttendanceSheet(WorkFixtures):
