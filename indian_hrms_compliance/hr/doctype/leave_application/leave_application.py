@@ -32,7 +32,7 @@ from indian_hrms_compliance.hr.doctype.attendance_request.attendance_request imp
 )
 from indian_hrms_compliance.hr.doctype.leave_block_list.leave_block_list import get_applicable_block_dates
 from indian_hrms_compliance.hr.doctype.leave_ledger_entry.leave_ledger_entry import create_leave_ledger_entry
-from indian_hrms_compliance.hr.request_approvers import check_choice, choices
+from indian_hrms_compliance.hr.request_approvers import at_the_top, check_choice, choices
 from indian_hrms_compliance.hr.utils import (
 	get_holiday_dates_for_employee,
 	get_leave_period,
@@ -1150,6 +1150,7 @@ class LeaveApplication(Document, PWANotificationsMixin):
 			self.docstatus != 2
 			and not self.leave_approver
 			and frappe.db.get_single_value("HR Settings", "leave_approver_mandatory_in_leave_application")
+			and not at_the_top(self.doctype, self.employee)
 		):
 			frappe.throw(_("Leave Approver is mandatory"))
 
@@ -1816,12 +1817,14 @@ def add_holidays(events, start, end, employee, company):
 
 
 @frappe.whitelist()
-def get_mandatory_approval(doctype: str) -> str | int | bool:
+def get_mandatory_approval(doctype: str, employee: str | None = None) -> str | int | bool:
 	mandatory = ""
 	if doctype == "Leave Application":
 		mandatory = frappe.db.get_single_value("HR Settings", "leave_approver_mandatory_in_leave_application")
 	else:
 		mandatory = frappe.db.get_single_value("HR Settings", "expense_approver_mandatory_in_expense_claim")
+	if mandatory and employee and frappe.has_permission("Employee", "read", employee):
+		return not at_the_top(doctype, employee)
 
 	return mandatory
 
@@ -1888,7 +1891,7 @@ def get_leave_approver_and_mandatory(employee: str) -> dict:
 	mandatory = frappe.db.get_single_value("HR Settings", "leave_approver_mandatory_in_leave_application")
 
 	return {
-		"is_mandatory": 1 if mandatory else 0,
+		"is_mandatory": 1 if mandatory and not at_the_top("Leave Application", employee) else 0,
 		"leave_approver": get_employee_leave_approver(employee),
 	}
 

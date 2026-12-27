@@ -87,10 +87,11 @@ frappe.ui.form.on("Expense Claim", {
 				method: "indian_hrms_compliance.hr.doctype.leave_application.leave_application.get_mandatory_approval",
 				args: {
 					doctype: frm.doc.doctype,
+					employee: frm.doc.employee,
 				},
 				callback: function (r) {
-					if (!r.exc && r.message) {
-						frm.toggle_reqd("expense_approver", true);
+					if (!r.exc) {
+						frm.toggle_reqd("expense_approver", Boolean(r.message));
 					}
 				},
 			});

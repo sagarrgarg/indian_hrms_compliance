@@ -3,26 +3,26 @@
 
 """Who approves an employee's leave, expense claim or shift request.
 
-The choices are the approver on the Employee record and those of the department and the
-departments above it. With none of them left, the reporting manager; without one, whoever
-approves pay (HR Settings > Approvals). The person who asks is never among them.
+Only people of the employee's company: whoever has an active Employee record there, a virtual
+one included, shown as that record names them. The choices are the approver on the Employee
+record and those of the department and the departments above it. With none of them left, the
+reporting manager; without one, whoever approves pay (HR Settings > Approvals). Never the
+person who asks, nor anybody they decide for themselves (hr/approval_lines.py).
 
 An employee picks from these choices only, on the server as well as on the screen. HR may
-name anybody else. Who may see the choices is whoever may see the employee.
+name anybody else of the company. Who may see the choices is whoever may see the employee.
+
+Whoever stands at the top has nobody to choose: their request needs no approver, and HR
+submits it.
 """
 
 import frappe
 from frappe import _
 from frappe.utils import get_fullname
 
-from indian_hrms_compliance.hr import approvers, people
+from indian_hrms_compliance.hr import approvers
+from indian_hrms_compliance.hr.approval_lines import KINDS, Lines, check_works_for
 
-# document: its approver field, the field on the Employee, the table on the Department
-KINDS = {
-	"Leave Application": ("leave_approver", "leave_approver", "leave_approvers"),
-	"Expense Claim": ("expense_approver", "expense_approver", "expense_approvers"),
-	"Shift Request": ("approver", "shift_request_approver", "shift_request_approver"),
-}
 # HR Settings that allow a person to approve their own
 SELF_APPROVAL_SWITCH = {
 	"Leave Application": "prevent_self_leave_approval",
@@ -34,62 +34,79 @@ HR_ROLES = {"HR Manager", "HR User"}
 def choices(doctype: str, employee: str) -> list:
 	"""[{name, full_name, designation, employee}] of the users who may approve it, the usual one
 	first. The name is the login: a screen shows the other three."""
-	from indian_hrms_compliance.overrides.employee_master import resolve_employee_approver
-
-	_approver, own_field, table = KINDS[doctype]
-	record = frappe.db.get_value(
-		"Employee", employee, [own_field, "department", "reports_to", "user_id"], as_dict=True
-	)
-	if not record:
+	company = frappe.db.get_value("Employee", employee, "company")
+	if not company:
 		return []
-	users = [resolve_employee_approver(record.get(own_field)), *_of_department(record.department, table)]
-	usable = _usable(users, doctype, record.user_id)
-	if not usable and record.reports_to:
-		usable = _usable([resolve_employee_approver(record.reports_to)], doctype, record.user_id)
-	if not usable:
-		usable = _usable(sorted(approvers.holders(approvers.PAY)), doctype, record.user_id)
-	return usable
-
-
-def _of_department(department, table) -> list:
-	"""The approvers of the department, then of the ones above it, nearest first."""
-	place = department and frappe.db.get_value("Department", department, ["lft", "rgt"], as_dict=True)
-	if not place:
-		return []
-	users = []
-	for name in frappe.get_all(
-		"Department",
-		filters={"lft": ("<=", place.lft), "rgt": (">=", place.rgt), "disabled": 0},
-		order_by="lft desc",
-		pluck="name",
-	):
-		users += frappe.get_all(
-			"Department Approver",
-			filters={"parent": name, "parentfield": table},
-			order_by="idx",
-			pluck="approver",
-		)
-	return users
-
-
-def _usable(users, doctype, person) -> list:
-	users = [u for u in dict.fromkeys(users) if u and (u != person or not self_approval_barred(doctype))]
-	names = dict(
-		frappe.get_all(
-			"User", filters={"name": ("in", users or [""]), "enabled": 1}, fields=["name", "full_name"], as_list=True
-		)
-	)
-	records = people.records(names)
+	lines = Lines(company, also=employee)
 	return [
 		frappe._dict(
-			name=u,
-			full_name=names[u],
-			designation=records[u].designation if u in records else None,
-			employee=records[u].name if u in records else None,
+			name=person.user_id, full_name=person.full_name, designation=person.designation, employee=person.name
 		)
-		for u in users
-		if u in names
+		for person in (lines.people[record] for record in _who(lines, doctype, employee))
 	]
+
+
+def _who(lines, doctype, employee) -> list:
+	def usable(records):
+		return [
+			record
+			for record in dict.fromkeys(records)
+			if record
+			and lines.can_decide(record)
+			and (
+				not self_approval_barred(doctype)
+				if record == employee
+				else not _below(lines, doctype, record, employee, chosen=record == lines.own(employee, doctype))
+			)
+		]
+
+	manager = lines.manager(employee)
+	found = usable(lines.named(employee, doctype))
+	# the managers are a tree already, so theirs is never the line that closes a circle
+	if not found and manager and manager != employee and lines.can_decide(manager):
+		found = [manager]
+	if not found and not _anybody_above(lines, doctype, employee):
+		pay = _pay(lines)
+		found = usable([employee] if employee in pay else pay)
+	return found
+
+
+def _pay(lines) -> list:
+	"""Who approves pay and works for the company."""
+	if lines.pay is None:
+		records = (lines.by_login.get(user) for user in sorted(approvers.holders(approvers.PAY)))
+		lines.pay = [record for record in records if record]
+	return lines.pay
+
+
+def _anybody_above(lines, doctype, employee) -> bool:
+	return any(lines.can_decide(record) for record in lines.above(employee, doctype, departments=True))
+
+
+def _below(lines, doctype, approver, employee, chosen=False) -> list | None:
+	"""The way up from the approver to the employee, if the employee decides for the approver.
+	chosen: the approver is the one on the employee's record. Only what is on other records
+	stands against that; an approver of a department, or for pay, gives way to it."""
+	pay = _pay(lines)
+
+	def above(record):
+		if chosen:
+			return lines.above(record, doctype)
+		found = lines.above(record, doctype, departments=True)
+		if any(lines.can_decide(one) for one in found) or record in pay:
+			return found
+		return [*found, *pay]  # with nobody else, those who approve pay decide
+
+	return lines.path(approver, employee, above)
+
+
+def at_the_top(doctype, employee) -> bool:
+	"""Whether nobody of the company stands above the employee, so that there is nobody to choose."""
+	company = employee and frappe.db.get_value("Employee", employee, "company")
+	if not company:
+		return False
+	lines = Lines(company, also=employee)
+	return not _anybody_above(lines, doctype, employee) and not _who(lines, doctype, employee)
 
 
 def self_approval_barred(doctype) -> bool:
@@ -116,7 +133,20 @@ def check_choice(doc):
 			),
 			title=_("Choose another approver"),
 		)
-	if is_hr() or chosen in {c.name for c in choices(doc.doctype, doc.employee)}:
+	if chosen in {c.name for c in choices(doc.doctype, doc.employee)}:
+		return
+	if is_hr():
+		company = frappe.db.get_value("Employee", doc.employee, "company")
+		check_works_for(chosen, company)
+		lines = Lines(company, also=doc.employee)
+		way = _below(lines, doc.doctype, lines.by_login[chosen], doc.employee)
+		if way and chosen != person:
+			frappe.throw(
+				_("Approval would go in a circle: {0}. Each of them is decided on by the next.").format(
+					frappe.bold(lines.names([doc.employee, *way]))
+				),
+				title=_("Choose another approver"),
+			)
 		return
 	frappe.throw(
 		_("{0} does not approve this for {1}. Choose an approver from the list, or ask HR.").format(

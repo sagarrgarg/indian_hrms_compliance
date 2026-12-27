@@ -10,6 +10,7 @@ from frappe.model.document import Document
 from frappe.utils import add_days, add_months, create_batch, flt, formatdate, getdate, today
 
 from indian_hrms_compliance.hr import approvers, work
+from indian_hrms_compliance.hr.approval_lines import check_works_for, stands_below
 from indian_hrms_compliance.hr.day_counts import get_employee_holidays
 from indian_hrms_compliance.hr.kpi import LOWER_IS_BETTER, MISSED_SQL, employee_companies
 from indian_hrms_compliance.mixins.pwa_notifications import tell_quietly
@@ -323,6 +324,12 @@ class HRMSTask(Document):
 			return
 		if self.approver_resolution == "Specific User" and not self.approver_user:
 			frappe.throw(_("Approver User is required when approver resolution is 'Specific User'."))
+		if (
+			self.approver_resolution == "Specific User"
+			and self.company
+			and (self.has_value_changed("approver_user") or self.has_value_changed("company"))
+		):
+			check_works_for(self.approver_user, self.company)
 		if self.approver_resolution == "Specific Role" and not self.approver_role:
 			frappe.throw(_("Approver Role is required when approver resolution is 'Specific Role'."))
 
@@ -973,6 +980,9 @@ def resolve_instance_approver(task, emp):
 	# the Critical tier exists to enforce.
 	if user and user == emp.user_id:
 		user = None
+	# nor to somebody who reports to the doer: their manager decides, or HR
+	if user and resolution != "Reports To" and stands_below(user, emp.user_id, emp.company):
+		user = frappe.db.get_value("Employee", emp.reports_to, "user_id") if emp.reports_to else None
 
 	return user, role
 

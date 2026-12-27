@@ -11,7 +11,8 @@ designation where Frappe puts the address.
 The only fields that show the login are those which are about the login itself: the User ID of
 an Employee, and the User fields of Frappe's own access records.
 
-A person field of an HR document offers the active people of the document's company.
+A person field of an HR document offers the active people of the document's company. A field that
+names an approver offers only people with an employee record there, virtual ones included.
 """
 
 import re
@@ -174,7 +175,12 @@ def person(user) -> dict:
 
 def _company_in(filters) -> str | None:
 	filters = frappe.parse_json(filters) if isinstance(filters, str) and filters else filters
-	return filters.get("company") if isinstance(filters, dict) else None
+	if not isinstance(filters, dict):
+		return None
+	company, employee = filters.get("company"), filters.get("employee")
+	if not company and isinstance(employee, str) and employee:
+		company = frappe.db.get_value("Employee", employee, "company")
+	return company if isinstance(company, str) else None
 
 
 @frappe.whitelist()
@@ -193,16 +199,28 @@ def user_query(
 		return of_frappe("User", txt, searchfield, start, page_len, filters)
 
 	frappe.has_permission("User", "select", throw=True)
+	if names_approver(link_fieldname):
+		companies = _companies(filters, own=True)
+		return people(txt, companies=companies, start=start, limit=page_len, let_into=companies is None)
 	return people(txt, companies=_companies(filters), start=start, limit=page_len)
 
 
-def _companies(filters) -> list | None:
-	"""The company of the document, or of its employee; else those the user is kept to."""
-	company = filters.get("company") or (
-		filters.get("employee") and frappe.db.get_value("Employee", filters.employee, "company")
-	)
-	if company:
+def names_approver(fieldname) -> bool:
+	"""Whether the field names somebody who decides: only people with a record in the company."""
+	return "approver" in cstr(fieldname) or fieldname == "reviewer"
+
+
+def _companies(filters, own=False) -> list | None:
+	"""The company of the document, or of its employee; else those the user is kept to. own: else
+	those the user works in themselves, before anything is filled in."""
+	if company := _company_in(filters):
 		return [company]
+	if own:
+		mine = frappe.get_all(
+			"Employee", {"user_id": frappe.session.user, "status": "Active"}, pluck="company", distinct=True
+		)
+		if mine:
+			return mine
 	from frappe.core.doctype.user_permission.user_permission import get_user_permissions
 
 	allowed = get_user_permissions(frappe.session.user).get("Company")
@@ -228,8 +246,9 @@ def _let_into(companies) -> list:
 	return list({row.user for row in rows if row.for_value in companies or not row.hide_descendants})
 
 
-def people(txt="", companies=None, start=0, limit=20) -> list:
-	"""[(login, name, designation)] of the active employees who can sign in, by name."""
+def people(txt="", companies=None, start=0, limit=20, let_into=True) -> list:
+	"""[(login, name, designation)] of the active employees who can sign in, by name. let_into:
+	also who works for the companies by a User Permission, without a record there."""
 	Employee, User = frappe.qb.DocType("Employee"), frappe.qb.DocType("User")
 	query = (
 		frappe.qb.from_(Employee)
@@ -244,9 +263,10 @@ def people(txt="", companies=None, start=0, limit=20) -> list:
 		.offset(cint(start))
 	)
 	if companies is not None:
-		query = query.where(
-			Employee.company.isin(companies or [""]) | User.name.isin(_let_into(companies) or [""])
-		)
+		works_there = Employee.company.isin(companies or [""])
+		if let_into:
+			works_there |= User.name.isin(_let_into(companies) or [""])
+		query = query.where(works_there)
 	if txt := cstr(txt).strip():
 		like = f"%{txt}%"
 		query = query.where(

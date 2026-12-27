@@ -374,7 +374,10 @@ doc_events = {
 	},
 	"Loan": {"validate": "indian_hrms_compliance.hr.utils.validate_loan_repay_from_salary"},
 	"Department": {
-		"validate": "indian_hrms_compliance.overrides.org_tree.validate_department_head",
+		"validate": [
+			"indian_hrms_compliance.overrides.org_tree.validate_department_head",
+			"indian_hrms_compliance.hr.approval_lines.check_department",
+		],
 		"on_update": "indian_hrms_compliance.overrides.org_tree.propagate_department_head",
 	},
 	"Employee": {
@@ -412,6 +415,8 @@ doc_events = {
 			# 'Attendance not tracked' pays a full month without attendance: HR Manager only
 			"indian_hrms_compliance.hr.untracked.guard_employee",
 			"indian_hrms_compliance.overrides.org_tree.validate_reports_to_company",
+			# nobody decides for somebody who decides for them, over any number of people
+			"indian_hrms_compliance.hr.approval_lines.check_employee",
 			# a photo changed outside the self photo flows must be taken again in the app
 			"indian_hrms_compliance.hr.self_photo.reset_on_image_change",
 		],

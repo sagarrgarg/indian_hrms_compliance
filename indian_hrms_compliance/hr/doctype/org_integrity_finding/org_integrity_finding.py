@@ -532,7 +532,34 @@ def _check_vacant_department_head() -> list[dict] | None:
 	return out
 
 
+def _check_approval_circles() -> list[dict]:
+	"""People who decide about each other, in two or over more. New ones are refused where they
+	are set (hr/approval_lines.py); these are from before."""
+	from indian_hrms_compliance.hr.approval_lines import circles
+
+	found = {}
+	for company in frappe.get_all("Company", pluck="name"):
+		for kind, names, employee in circles(company):
+			found.setdefault((company, employee, names), []).append(_(kind))
+	return [
+		{
+			"check_type": "Approval Circle",
+			"company": company,
+			"reference_doctype": "Employee",
+			"reference_name": employee,
+			"subject_label": names,
+			"detail": _(
+				"Approval goes in a circle: {0}. Each of them is decided on by the next ({1}). Change the "
+				"manager, the approver or the department head of one of them."
+			).format(names, ", ".join(kinds)),
+			"escalate_to": None,
+		}
+		for (company, employee, names), kinds in found.items()
+	]
+
+
 _CHECKS = (
+	(_check_approval_circles, "Approval Circle"),
 	(_check_dri_inactive, "DRI Inactive"),
 	(_check_vacant_department_head, "Vacant Department Head"),
 	(_check_dri_missing, "DRI Missing"),

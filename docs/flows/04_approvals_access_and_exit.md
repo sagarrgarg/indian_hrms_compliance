@@ -32,7 +32,14 @@ A role chosen here is given the right to read what it approves. Taking the role 
 
 ## Who approves what an employee asks for
 
-**Leave, expense claim, shift request** (`hr/request_approvers.py`). The choices are the approver on the Employee, then those of the department and of the departments above it. With none, the reporting manager. Without one, whoever approves pay. The person who asks is never among them. An employee picks from the choices only; HR may name anybody else.
+**Leave, expense claim, shift request** (`hr/request_approvers.py`). The choices are the approver on the Employee, then those of the department and of the departments above it. With none, the reporting manager. Without one, whoever approves pay. The person who asks is never among them. An employee picks from the choices only; HR may name anybody else of the company.
+
+- **Only the employee's company.** An approver has an active Employee record in the company of the employee. Somebody who works for several companies has a record in each, a virtual one where they are not paid, and approves in each company by the record there. A User Permission on the company is not enough. The approvers of a Department are checked the same way.
+- **Never in a circle** (`hr/approval_lines.py`). If A decides for B, and B for C, then C does not decide for A, however long the chain. The lines are the reporting manager, the approver on the Employee and the department head. A change on Employee, in a change request or on Department that would close a circle is refused, and the message names the people in it. Leave, claims and shifts are looked at one by one, each together with managers and heads.
+- An approver of a department is offered to everybody in it, except to those who stand above that approver. Two approvers of one department do not decide about each other: the first in the table decides for the second.
+- A circle from before this rule is listed as **Approval Circle** in Org Integrity Finding. Nobody who would close it is offered in the meantime.
+- Whoever stands at the top has nobody to choose, so leave and claims of theirs need no approver. HR submits them.
+- A task with a fixed approver, and a probation review, are not decided by somebody who reports to the person concerned.
 
 **Additional Salary and Employee Advance** (`hr/pay_approval.py`). Draft, then Pending Approval, then Approved or Rejected. The approval fields are written by the buttons, never by a save. While a request waits, only the person who raised it changes it. Neither who raised it nor who sent it for approval approves it, so an approver who changes a rejected request and sends it again needs another person. For somebody who approves pay themselves, their reporting manager approves.
 
@@ -72,7 +79,7 @@ What another document works out by itself needs no second approval: an Arrear, a
 A login is an email address, and nobody needs it to know who is meant. `hr/people.py` holds the rule:
 
 - A field that names a person (approver, responsible person, interviewer, decided by) keeps the login as its value and shows the name. Its search shows name and designation, and the employee number where two people share both.
-- The choices are the active people of the company of the document who can sign in, and those of a sister company who have a User Permission on it. HR of one company is offered nobody else.
+- The choices are the active people of the company of the document who can sign in, and those of a sister company who have a User Permission on it. HR of one company is offered nobody else. A field that names an approver offers only people with a record in the company, and before the company is filled in, those of the companies the user works in.
 - Messages, comments, letters, reports and the app use the name (`people.name_of`). A login without a name reads "Name not available".
 
 The login itself is shown where it is the subject: **User ID** on the Employee, and Frappe's own access records (User, User Permission), and only to somebody who may change such records. The list of onboarding applications and of referrals has no column for the candidate's address; the record has it.

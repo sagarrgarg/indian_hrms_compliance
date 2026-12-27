@@ -708,10 +708,21 @@ def _approver_choices(doctype: str, employee: str) -> list[dict]:
 	"""Who may approve it (hr/request_approvers.py), for whoever may see the employee."""
 	from indian_hrms_compliance.hr.request_approvers import choices
 
+	_may_see_approvers(employee)
+	return choices(doctype, employee)
+
+
+def _approver_needed(doctype: str, employee: str, setting: str) -> bool:
+	"""HR Settings asks for an approver; nobody can be chosen for whoever stands at the top."""
+	from indian_hrms_compliance.hr.request_approvers import at_the_top
+
+	return bool(frappe.db.get_single_value("HR Settings", setting)) and not at_the_top(doctype, employee)
+
+
+def _may_see_approvers(employee: str):
 	# their own approvers, whatever rights to the Employee list a site gives its employees
 	if frappe.db.get_value("Employee", employee, "user_id") != frappe.session.user:
 		frappe.has_permission("Employee", doc=employee, throw=True)
-	return choices(doctype, employee)
 
 
 @frappe.whitelist()
@@ -850,8 +861,8 @@ def get_leave_approval_details(employee: str) -> dict:
 		leave_approver=usual.name,
 		leave_approver_name=usual.full_name,
 		department_approvers=approvers,
-		is_mandatory=frappe.db.get_single_value(
-			"HR Settings", "leave_approver_mandatory_in_leave_application"
+		is_mandatory=_approver_needed(
+			"Leave Application", employee, "leave_approver_mandatory_in_leave_application"
 		),
 	)
 
@@ -981,7 +992,9 @@ def get_expense_approval_details(employee: str) -> dict:
 		expense_approver=usual.name,
 		expense_approver_name=usual.full_name,
 		department_approvers=approvers,
-		is_mandatory=frappe.db.get_single_value("HR Settings", "expense_approver_mandatory_in_expense_claim"),
+		is_mandatory=_approver_needed(
+			"Expense Claim", employee, "expense_approver_mandatory_in_expense_claim"
+		),
 	)
 
 

@@ -163,9 +163,7 @@ def _would_cycle(employee_name: str, candidate_manager: str) -> bool:
 	otherwise, so this is mandatory."""
 	cur = candidate_manager
 	seen = set()
-	for _level in range(50):
-		if not cur or cur in seen:
-			return False
+	while cur and cur not in seen:
 		if cur == employee_name:
 			return True
 		seen.add(cur)

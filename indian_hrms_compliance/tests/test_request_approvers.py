@@ -39,6 +39,7 @@ class TestRequestApprovers(HiringFixtures):
 			cls.user(email, ["Employee"])
 		frappe.get_doc("User", MANAGER).add_roles("Employee")
 		cls.asker = cls.employee("ZZ Asker", cls.dept, cls.op, cls.manager, ASKER)
+		cls.employee("ZZ Dept Approver", cls.other_dept, cls.op, None, DEPT_APPROVER)
 		cls.hr_person = cls.employee("ZZ HR Person", cls.dept, cls.op, None, HR_EXEC)
 		frappe.db.set_value(
 			"HR Settings", "HR Settings", {"prevent_self_leave_approval": 1, "prevent_self_expense_approval": 1}
@@ -80,6 +81,7 @@ class TestRequestApprovers(HiringFixtures):
 				self.assertEqual(self.names(doctype), [MANAGER])
 
 	def test_hr_when_there_is_no_manager_either(self):
+		self.employee("ZZ Head of HR", self.other_dept, self.op, None, HR_HEAD)
 		frappe.db.set_value("Employee", self.asker, "reports_to", None)
 		self.assertIn(HR_HEAD, self.names())
 

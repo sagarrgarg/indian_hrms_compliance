@@ -6,6 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import add_days, cstr, getdate
 
+from indian_hrms_compliance.hr.approval_lines import check_works_for, stands_below
 from indian_hrms_compliance.hr.utils import hr_of_company
 
 
@@ -15,6 +16,22 @@ class ProbationReview(Document):
 		self._validate_extension_days()
 		self._validate_employee_status()
 		self._compute_new_scheduled_date()
+		self._validate_reviewer()
+
+	def _validate_reviewer(self):
+		"""Somebody of the company, and nobody who reports to the person under review."""
+		if self.docstatus or not self.reviewer or not self.has_value_changed("reviewer"):
+			return
+		company, user = frappe.db.get_value("Employee", self.employee, ["company", "user_id"])
+		if self.reviewer != self.owner:  # HR writes it, and is the reviewer until another is named
+			check_works_for(self.reviewer, company)
+		if self.reviewer == user or stands_below(self.reviewer, user, company):
+			frappe.throw(
+				_("{0} cannot be reviewed by themselves or by somebody who reports to them.").format(
+					self.employee_name or self.employee
+				),
+				title=_("Choose another reviewer"),
+			)
 
 	def _validate_period_dates(self):
 		if self.period_evaluated_from and self.period_evaluated_to:

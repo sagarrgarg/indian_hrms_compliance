@@ -2789,6 +2789,10 @@ def make_leave_application(
 	submit=True,
 ):
 	create_user("test@example.com")
+	# an approver has a record in the company of the employee
+	works_for, branch = frappe.db.get_value("Employee", employee, ["company", "branch"])
+	if not frappe.db.exists("Employee", {"user_id": "test@example.com", "company": works_for}):
+		make_employee("test@example.com", company=works_for, branch=branch)
 
 	leave_application = frappe.get_doc(
 		dict(
