@@ -93,6 +93,8 @@
   "salary_assignment_approvers",
   "approvals_work_section",
   "work_approvers",
+  "column_break_approvals_work",
+  "work_acceptance",
   "approvals_records_section",
   "backdated_attendance_approvers",
   "column_break_approvals_3",
@@ -771,6 +773,18 @@
    "options": "HR Approver Role",
    "label": "Work and Targets",
    "description": "Approve who does which KRA with which target (KRA Assignment), and make a job active or change an active one. Nobody approves what they prepared or their own work. When these rules leave nobody, the MD approves. Usually HR Manager: the HR Head."
+  },
+  {
+   "fieldname": "column_break_approvals_work",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "work_acceptance",
+   "fieldtype": "Select",
+   "label": "When work is approved",
+   "options": "Employee accepts it\nAssigned directly",
+   "default": "Employee accepts it",
+   "description": "Assigned directly: the employee is told, and has nothing to accept."
   },
   {
    "fieldname": "approvals_records_section",
@@ -1546,7 +1560,7 @@
  "idx": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-28 12:00:00.000000",
+ "modified": "2026-12-28 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HR Settings",

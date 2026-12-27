@@ -176,3 +176,4 @@ indian_hrms_compliance.patches.v15_0.who_moves_complaints_and_grievances
 indian_hrms_compliance.patches.v15_0.tasks_of_days_off
 indian_hrms_compliance.patches.v15_0.states_in_step
 indian_hrms_compliance.patches.v15_0.names_for_addresses
+indian_hrms_compliance.patches.v15_0.work_is_accepted_as_before

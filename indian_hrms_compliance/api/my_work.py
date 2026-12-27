@@ -19,6 +19,7 @@ def get_my_work() -> dict:
 	employee = get_current_employee()
 	return {
 		"to_accept": [_sheet(row.name) for row in work.to_accept(employee)],
+		"assigned": [sheet for row in work.assigned(employee) if (sheet := _sheet(row.name))["kras"]],
 		"due": _due(frappe.session.user),
 		"month": _month(employee),
 		"fixed": _fixed(employee),

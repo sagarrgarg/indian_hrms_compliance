@@ -109,6 +109,13 @@
 					:collapsible="true"
 				/>
 
+				<WorkToAccept
+					v-for="sheet in work.assigned || []"
+					:key="sheet.name"
+					:sheet="sheet"
+					assigned
+				/>
+
 				<!-- What the month scores so far, and the months before -->
 				<MonthScore v-if="work.month || work.fixed?.length" :month="work.month" :fixed="work.fixed || []" />
 

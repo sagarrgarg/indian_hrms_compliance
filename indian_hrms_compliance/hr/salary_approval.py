@@ -59,7 +59,7 @@ WORKED_OUT = {
 		"annual_gross_earning",
 		"ctc",
 	},
-	WORK: {"employee_name", "department", "designation", "company", "total_weight"},
+	WORK: {"employee_name", "department", "designation", "company", "total_weight", "needs_acceptance"},
 }
 # open to HR after the approval: no pay
 NO_PAY = {STRUCTURE: {"letter_head"}, ASSIGNMENT: {"payroll_cost_centers"}, WORK: set()}

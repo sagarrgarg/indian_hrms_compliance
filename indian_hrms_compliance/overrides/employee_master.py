@@ -1075,6 +1075,10 @@ def get_employee_readiness(employee: str) -> dict:
 
 	assignment = work.in_force(employees=[employee]).get(employee)
 	accepted = assignment and frappe.db.get_value(work.ASSIGNMENT, assignment.name, "accepted_on")
+	# not where the work is assigned directly
+	accepts = work.asks_acceptance() and bool(
+		not assignment or accepted or work.not_accepted({"name": assignment.name})
+	)
 	has_task_instances = has("Goal", {"goal_type": "Task Instance", "employee": employee})
 	policies_pending = frappe.db.count(
 		"Employee Policy Acknowledgement", {"employee": employee, "status": "Pending"}
@@ -1150,8 +1154,8 @@ def get_employee_readiness(employee: str) -> dict:
 				item("KRA Assignment approved", assignment, False,
 					 ["List", work.ASSIGNMENT, {"employee": employee}],
 					 "Which work the person does, with weights"),
-				item("Accepted by the employee", accepted, False,
-					 ["List", work.ASSIGNMENT, {"employee": employee}]),
+				*([item("Accepted by the employee", accepted, False,
+					 ["List", work.ASSIGNMENT, {"employee": employee}])] if accepts else []),
 				item("Task instances assigned", has_task_instances, False,
 					 ["List", "Goal", {"goal_type": "Task Instance", "employee": employee}]),
 			],

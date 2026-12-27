@@ -865,8 +865,13 @@ def _work(actions, scope, add, where):
 		_("Work not accepted after a week"),
 		work.ASSIGNMENT,
 		{
-			"name": ("in", [row.name for row in present.values()]),
-			"accepted_on": ("is", "not set"),
+			"name": (
+				"in",
+				work.not_accepted(
+					{"name": ("in", [row.name for row in present.values()] or [""])}, pluck="name"
+				)
+				or [""],
+			),
 			"approved_on": ("<", add_days(scope.today, -7)),
 		},
 		tone="blue",

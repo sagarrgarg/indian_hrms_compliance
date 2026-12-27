@@ -1,9 +1,13 @@
 <template>
-	<div class="flex flex-col gap-3 bg-white rounded-xl border border-indigo-200 p-4">
+	<div class="flex flex-col gap-3 bg-white rounded-xl border p-4" :class="assigned ? 'border-gray-200' : 'border-indigo-200'">
 		<div class="flex flex-col gap-0.5">
 			<span class="text-base font-semibold text-gray-900">{{ __("Your work") }}</span>
 			<span class="text-sm text-gray-500">
-				{{ __("From {0}. Read it and accept it.", [dayjs(sheet.from_date).format("D MMM YYYY")]) }}
+				{{
+					assigned
+						? __("From {0}.", [dayjs(sheet.from_date).format("D MMM YYYY")])
+						: __("From {0}. Read it and accept it.", [dayjs(sheet.from_date).format("D MMM YYYY")])
+				}}
 			</span>
 		</div>
 
@@ -49,7 +53,13 @@
 			</div>
 		</details>
 
-		<Button variant="solid" class="w-full py-5 text-base" :loading="accept.loading" @click="onAccept">
+		<Button
+			v-if="!assigned"
+			variant="solid"
+			class="w-full py-5 text-base"
+			:loading="accept.loading"
+			@click="onAccept"
+		>
 			{{ __("Accept") }}
 		</Button>
 	</div>
@@ -64,7 +74,11 @@ import { showError, showSuccess } from "@/utils/toasts"
 const __ = inject("$translate")
 const dayjs = inject("$dayjs")
 
-const props = defineProps({ sheet: { type: Object, required: true } })
+const props = defineProps({
+	sheet: { type: Object, required: true },
+	// given without being asked: to read, with nothing to accept
+	assigned: { type: Boolean, default: false },
+})
 const emit = defineEmits(["done"])
 
 const accept = createResource({ url: "indian_hrms_compliance.hr.work.accept" })
