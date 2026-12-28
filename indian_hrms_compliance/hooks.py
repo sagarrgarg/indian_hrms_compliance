@@ -635,6 +635,9 @@ doc_events = {
 	# Once PF has been deducted on a Basic, no later slip may carry a lower one.
 	"Salary Slip": {
 		"validate": "indian_hrms_compliance.overrides.salary_structure_validator.validate_salary_slip_basic_floor",
+		# a payroll that is in the company's ERP already and changes is taken back there
+		"on_submit": "indian_hrms_compliance.erp_sync.salary.slip_changed",
+		"on_cancel": "indian_hrms_compliance.erp_sync.salary.slip_changed",
 	},
 	"PF ECR Filing": {
 		"onload": "indian_hrms_compliance.overrides.filed_returns.say_who_reopens",
@@ -725,6 +728,7 @@ scheduler_events = {
 		"indian_hrms_compliance.hr.doctype.employee_profile_change_request.employee_profile_change_request.hand_over_open_requests",
 	],
 	"daily_long": [
+		"indian_hrms_compliance.erp_sync.messages.clear_old",
 		# Builds the statutory dues from payroll before reminding: too heavy for the short queue.
 		"indian_hrms_compliance.overrides.compliance_calendar.send_compliance_calendar_reminders",
 		"indian_hrms_compliance.hr.doctype.leave_ledger_entry.leave_ledger_entry.process_expired_allocation",
@@ -887,7 +891,10 @@ override_doctype_dashboards = {
 #
 # auto_cancel_exempted_doctypes = ["Auto Repeat"]
 
-ignore_links_on_delete = ["PWA Notification", "Push Registration"]
+ignore_links_on_delete = ["PWA Notification", "Push Registration", "ERP Sync Message"]
+
+# who knocked and was not let in (erp_sync/gate.py)
+default_log_clearing_doctypes = {"ERP Sync Refusal": 180}
 
 # User Data Protection
 # --------------------

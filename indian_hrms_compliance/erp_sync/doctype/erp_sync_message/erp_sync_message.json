@@ -1,0 +1,236 @@
+{
+ "actions": [],
+ "autoname": "autoincrement",
+ "creation": "2026-12-29 03:30:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "direction",
+  "flow",
+  "action",
+  "status",
+  "column_break_a",
+  "company",
+  "connection",
+  "reference_doctype",
+  "reference_name",
+  "erp_document",
+  "erp_status",
+  "erp_total",
+  "erp_net",
+  "section_message",
+  "message",
+  "attempts",
+  "sent_on",
+  "answered_on",
+  "column_break_b",
+  "may_be_released",
+  "released_by",
+  "released_on",
+  "section_payload",
+  "payload",
+  "uid",
+  "record_key"
+ ],
+ "fields": [
+  {
+   "fieldname": "direction",
+   "fieldtype": "Select",
+   "label": "Direction",
+   "options": "Out\nIn",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "flow",
+   "fieldtype": "Select",
+   "label": "Kind",
+   "options": "\nSalary\nAttendance\nExpense Claim",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "action",
+   "fieldtype": "Data",
+   "label": "Action",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Waiting\nSent\nOn Hold\nDone\nRefused\nFailed\nNot Needed",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_a",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "connection",
+   "fieldtype": "Link",
+   "label": "ERP",
+   "options": "ERP Connection",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "reference_doctype",
+   "fieldtype": "Link",
+   "label": "Document Type",
+   "options": "DocType",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reference_name",
+   "fieldtype": "Dynamic Link",
+   "label": "Document",
+   "options": "reference_doctype",
+   "read_only": 1,
+   "in_list_view": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "erp_document",
+   "fieldtype": "Data",
+   "label": "Document in the ERP",
+   "read_only": 1
+  },
+  {
+   "fieldname": "erp_status",
+   "fieldtype": "Data",
+   "label": "Its State There",
+   "read_only": 1
+  },
+  {
+   "fieldname": "erp_total",
+   "fieldtype": "Data",
+   "label": "Total There",
+   "read_only": 1
+  },
+  {
+   "fieldname": "erp_net",
+   "fieldtype": "Data",
+   "label": "Net Payable There",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_message",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "message",
+   "fieldtype": "Small Text",
+   "label": "Reason",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "attempts",
+   "fieldtype": "Int",
+   "label": "Attempts",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sent_on",
+   "fieldtype": "Datetime",
+   "label": "Last Sent",
+   "read_only": 1
+  },
+  {
+   "fieldname": "answered_on",
+   "fieldtype": "Datetime",
+   "label": "Answered On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_b",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "may_be_released",
+   "fieldtype": "Check",
+   "label": "Waits for a Yes",
+   "read_only": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "released_by",
+   "fieldtype": "Link",
+   "label": "Sent Anyway By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "released_on",
+   "fieldtype": "Datetime",
+   "label": "Sent Anyway On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_payload",
+   "fieldtype": "Section Break",
+   "label": "What Was Exchanged",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "payload",
+   "fieldtype": "Code",
+   "label": "Content",
+   "options": "JSON",
+   "read_only": 1
+  },
+  {
+   "fieldname": "uid",
+   "fieldtype": "Data",
+   "label": "Id",
+   "read_only": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "record_key",
+   "fieldtype": "Data",
+   "label": "Id of the Record in the ERP",
+   "read_only": 1,
+   "search_index": 1
+  }
+ ],
+ "in_create": 1,
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-29 03:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "ERP Sync",
+ "name": "ERP Sync Message",
+ "naming_rule": "Autoincrement",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  },
+  {
+   "role": "HR Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}
