@@ -23,7 +23,8 @@ def health() -> list:
 	counts = {}
 	for row in frappe.get_all(
 		MESSAGE,
-		filters={"status": ("in", ("Waiting", "Sent", *TROUBLE))},
+		# what was refused on its way in is shown in the ERP, where it is corrected
+		filters={"status": ("in", ("Waiting", "Sent", *TROUBLE)), "direction": "Out"},
 		fields=["connection", "status", agg("COUNT", "name", "number")],
 		group_by="connection, status",
 	):

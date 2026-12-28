@@ -187,6 +187,7 @@ def report(request) -> dict:
 				}
 			)
 			_module(message.flow).answered(message)
+			settle_older(message)
 		elif status == "Refused":
 			message.db_set({"status": "Refused", "message": said, "answered_on": now_datetime()})
 		else:
@@ -315,6 +316,13 @@ def newer_than(message) -> bool:
 			MESSAGE, {**about, "name": (">", message.name), "status": ("!=", "Not Needed")}, limit=1, pluck="name"
 		)
 	)
+
+
+def settle_older(message):
+	"""This entry went through, so nobody has to look at a refused one before it any more."""
+	about = {"direction": "Out", "flow": message.flow, "reference_name": message.reference_name}
+	older = {**about, "name": ("<", message.name), "status": ("in", ("Refused", "Failed"))}
+	frappe.db.set_value(MESSAGE, older, "status", "Not Needed")
 
 
 def start_again(message):

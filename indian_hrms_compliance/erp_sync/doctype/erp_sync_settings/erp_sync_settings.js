@@ -16,7 +16,7 @@ frappe.ui.form.on("ERP Sync Settings", {
 			const count = (row, status) => {
 				const n = row.counts[status] || 0;
 				if (!n) return "0";
-				const route = `/app/erp-sync-message?connection=${encodeURIComponent(row.name)}&status=${encodeURIComponent(status)}`;
+				const route = `/app/erp-sync-message?connection=${encodeURIComponent(row.name)}&direction=Out&status=${encodeURIComponent(status)}`;
 				return `<a href="${route}"><b>${n}</b></a>`;
 			};
 			const lines = rows.map((row) => `<tr>
