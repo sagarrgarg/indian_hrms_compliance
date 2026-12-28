@@ -10,7 +10,22 @@ frappe.ui.form.on("HRMS Policy", {
 		}));
 	},
 
+	onload(frm) {
+		// opened from a KRA or the library the kind is filled in already, and nothing has changed
+		if (frm.is_new() && !frm.doc.policy_name) frm.trigger("ask_signature");
+	},
+
+	// what an SOP is asked for: a signature where it is somebody's work, none in the library
+	kind: (frm) => frm.trigger("ask_signature"),
+	kra: (frm) => frm.trigger("ask_signature"),
+	ask_signature(frm) {
+		if (frm.is_new()) frm.set_value("requires_acknowledgement", frm.doc.kind === "SOP" && !frm.doc.kra ? 0 : 1);
+	},
+
 	refresh(frm) {
+		if (frm.doc.kind === "SOP") {
+			frappe.xcall(`${POLICY}.get_topics`).then((topics) => frm.set_df_property("topic", "options", topics));
+		}
 		if (frm.is_new()) return;
 		const link = (name) => frappe.utils.get_form_link("HRMS Policy", name, true);
 

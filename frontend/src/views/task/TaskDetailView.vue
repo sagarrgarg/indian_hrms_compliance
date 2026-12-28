@@ -139,6 +139,10 @@
 									<span v-if="s.expected_evidence" class="text-xs text-gray-400">
 										{{ __("Evidence") }}: {{ s.expected_evidence }}
 									</span>
+									<span v-if="s.file || s.link" class="flex flex-row gap-4 text-sm font-medium text-blue-600">
+										<a v-if="s.file" :href="s.file" target="_blank" rel="noopener" class="py-1">{{ __("Open the file") }}</a>
+										<a v-if="s.link" :href="s.link" target="_blank" rel="noopener" class="py-1">{{ __("Open this screen") }}</a>
+									</span>
 								</div>
 							</li>
 						</ul>

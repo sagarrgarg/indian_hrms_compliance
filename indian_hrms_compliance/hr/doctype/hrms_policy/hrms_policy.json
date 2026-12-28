@@ -20,6 +20,12 @@
   "requires_acknowledgement",
   "acknowledgement_due_days",
   "policy_owner",
+  "library_section",
+  "topic",
+  "keywords",
+  "column_break_library",
+  "seen_by",
+  "readers",
   "content_section",
   "steps",
   "content_html",
@@ -97,7 +103,7 @@
    "fieldtype": "Check",
    "label": "Requires Acknowledgement",
    "default": "1",
-   "description": "A policy: everybody of the company signs it. An SOP: whoever holds its KRA."
+   "description": "A policy: everybody of the company signs it. An SOP: whoever holds its KRA, or without a KRA everybody who can see it."
   },
   {
    "fieldname": "acknowledgement_due_days",
@@ -114,6 +120,49 @@
    "options": "User",
    "description": "Whoever maintains it. Can be handed over after it is published.",
    "allow_on_submit": 1
+  },
+  {
+   "depends_on": "eval:doc.kind===\"SOP\"",
+   "fieldname": "library_section",
+   "fieldtype": "Section Break",
+   "label": "SOP Library"
+  },
+  {
+   "allow_on_submit": 1,
+   "description": "The heading it is listed under, as Imports, Banking or GST.",
+   "fieldname": "topic",
+   "fieldtype": "Autocomplete",
+   "label": "Topic"
+  },
+  {
+   "allow_on_submit": 1,
+   "description": "Other words people may search for, as BL, bill of lading, customs.",
+   "fieldname": "keywords",
+   "fieldtype": "Small Text",
+   "label": "Search Words"
+  },
+  {
+   "fieldname": "column_break_library",
+   "fieldtype": "Column Break"
+  },
+  {
+   "allow_on_submit": 1,
+   "description": "HR, whoever keeps it up to date and whoever holds its KRA always see it.",
+   "fieldname": "seen_by",
+   "fieldtype": "Select",
+   "label": "Who Can See It",
+   "mandatory_depends_on": "eval:doc.kind===\"SOP\" && !doc.kra",
+   "options": "\nEverybody in the Company\nChosen People"
+  },
+  {
+   "allow_on_submit": 1,
+   "depends_on": "eval:doc.seen_by===\"Chosen People\"",
+   "description": "Anybody one of these rows fits. A department includes those below it.",
+   "fieldname": "readers",
+   "fieldtype": "Table",
+   "label": "Chosen People",
+   "mandatory_depends_on": "eval:doc.seen_by===\"Chosen People\"",
+   "options": "SOP Reader"
   },
   {
    "fieldname": "content_section",
@@ -215,7 +264,7 @@
    "in_list_view": 1,
    "in_standard_filter": 1,
    "set_only_once": 1,
-   "description": "Policy: a rule for everybody of the company. SOP: how the work of a KRA is done, for whoever holds it."
+   "description": "Policy: a rule for everybody of the company. SOP: how something is done, step by step."
   },
   {
    "fieldname": "kra",
@@ -225,8 +274,7 @@
    "in_standard_filter": 1,
    "search_index": 1,
    "depends_on": "eval:doc.kind===\"SOP\"",
-   "mandatory_depends_on": "eval:doc.kind===\"SOP\"",
-   "description": "The piece of work it describes."
+   "description": "The piece of work it describes. Leave it empty for something done now and then: it is then kept in the SOP Library for whoever may see it."
   },
   {
    "fieldname": "steps",
@@ -234,12 +282,12 @@
    "label": "Steps",
    "options": "SOP Step",
    "depends_on": "eval:doc.kind===\"SOP\"",
-   "description": "Shown inside the jobs of the KRA, to be ticked off one by one."
+   "description": "Shown in the SOP Library, and inside the jobs of the KRA to be ticked off one by one."
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-27 09:00:00.000000",
+ "modified": "2026-12-28 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "HRMS Policy",
@@ -271,7 +319,9 @@
   },
   {
    "read": 1,
-   "role": "Employee"
+   "role": "Employee",
+   "create": 1,
+   "write": 1
   }
  ],
  "sort_field": "modified",

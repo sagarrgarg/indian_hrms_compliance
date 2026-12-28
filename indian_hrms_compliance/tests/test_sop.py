@@ -104,7 +104,7 @@ class TestSOP(SOPFixtures, HRMSTestSuite):
 		self.assertNotIn(sop.name, [row.name for row in sops.policies_to_acknowledge(self.company)])
 
 	def test_what_an_sop_needs(self):
-		self.refused(self.sop, kra=None, says="Choose the KRA")
+		self.refused(self.sop, kra=None, says="Choose who can see this SOP")
 		draft = self.sop("ZZ Draft", submit=False)
 		draft.company = self.other_company()
 		self.refused(draft.save, says="same company as its KRA")

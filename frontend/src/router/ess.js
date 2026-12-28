@@ -11,6 +11,17 @@ const routes = [
 		component: () => import("@/views/policy/AcknowledgeView.vue"),
 	},
 	{
+		name: "SOPLibrary",
+		path: "/sops",
+		component: () => import("@/views/sop/Library.vue"),
+	},
+	{
+		name: "SOPDetailView",
+		path: "/sops/:id",
+		props: true,
+		component: () => import("@/views/sop/DetailView.vue"),
+	},
+	{
 		name: "NoticesDashboard",
 		path: "/notices",
 		component: () => import("@/views/notice/Dashboard.vue"),

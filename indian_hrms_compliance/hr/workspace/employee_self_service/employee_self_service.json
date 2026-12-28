@@ -1,6 +1,6 @@
 {
  "charts": [],
- "content": "[{\"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Your Shortcuts</b></span>\", \"col\": 12}}, {\"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Leave Application\", \"col\": 3}}, {\"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Salary Slip\", \"col\": 3}}, {\"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Expense Claim\", \"col\": 3}}, {\"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Tax Declaration\", \"col\": 3}}, {\"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Masters &amp; Transactions</b></span>\", \"col\": 12}}, {\"type\": \"card\", \"data\": {\"card_name\": \"My Requests\", \"col\": 4}}, {\"type\": \"card\", \"data\": {\"card_name\": \"My Pay & Tax\", \"col\": 4}}, {\"type\": \"card\", \"data\": {\"card_name\": \"Support\", \"col\": 4}}]",
+ "content": "[{\"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Your Shortcuts</b></span>\", \"col\": 12}}, {\"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Leave Application\", \"col\": 3}}, {\"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Salary Slip\", \"col\": 3}}, {\"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Expense Claim\", \"col\": 3}}, {\"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Tax Declaration\", \"col\": 3}}, {\"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"SOP Library\", \"col\": 3}}, {\"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Masters &amp; Transactions</b></span>\", \"col\": 12}}, {\"type\": \"card\", \"data\": {\"card_name\": \"My Requests\", \"col\": 4}}, {\"type\": \"card\", \"data\": {\"card_name\": \"My Pay & Tax\", \"col\": 4}}, {\"type\": \"card\", \"data\": {\"card_name\": \"Support\", \"col\": 4}}]",
  "creation": "2026-06-01 00:00:00.000000",
  "custom_blocks": [],
  "docstatus": 0,
@@ -137,7 +137,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-16 16:00:00.000000",
+ "modified": "2026-12-28 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Employee Self Service",
@@ -180,6 +180,13 @@
    "label": "Tax Declaration",
    "link_to": "Employee Tax Exemption Declaration",
    "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "",
+   "label": "SOP Library",
+   "type": "URL",
+   "url": "/indian_hrms_compliance/sops"
   }
  ],
  "standard": 1,

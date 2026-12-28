@@ -151,6 +151,7 @@ const SCREENS = {
 	"Employee Grievance": () => ({ name: "GrievancesDashboard" }),
 	"Employee Policy Acknowledgement": () => ({ name: "PoliciesDashboard" }),
 	"Asset Request": () => ({ name: "AssetRequests" }),
+	"HRMS Policy": (name) => name && { name: "SOPDetailView", params: { id: name } },
 	"HRMS Notice": (name) => name && { name: "NoticeDetailView", params: { id: name } },
 	"Training Event": (name) => name && { name: "TrainingDetailView", params: { id: name } },
 }

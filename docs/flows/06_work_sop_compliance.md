@@ -15,7 +15,7 @@ A designation is a title. Two people with the same title can do different work: 
 | KRA | A piece of work of a company, with one accountable person | KRA |
 | Job | Something done again and again for a KRA, with its proof: a tick, a photo or file, a number | HRMS Task |
 | KPI | A job whose proof is a number with a target | the same HRMS Task |
-| SOP | How the work of a KRA is done, step by step, in numbered versions | HRMS Policy, Kind = SOP |
+| SOP | How something is done, step by step, in numbered versions: the work of a KRA, or something done now and then | HRMS Policy, Kind = SOP |
 | Who does it | The KRAs of one employee, with weights that add up to 100 | KRA Assignment |
 | Usual work | The KRAs a designation may have | Designation, section Work |
 | Score | What one employee's month came to, worked out by the program | Monthly Score |
@@ -110,7 +110,7 @@ The month is the KRA scores by weight. A KRA of which nothing fell due is left o
 
 ## SOPs
 
-An SOP is kept like a policy: HR drafts it, the HR Manager publishes it, and from then on a change is a new version. The difference is whom it is for. A policy is for everybody of the company; an SOP is for whoever holds its KRA.
+An SOP is kept like a policy: HR drafts it, the HR Manager publishes it, and from then on a change is a new version. The difference is whom it is for. A policy is for everybody of the company; an SOP with a KRA is for whoever holds it. One without a KRA is nobody's task and is looked up in the SOP Library.
 
 - **New SOP** on the KRA starts one. It has steps, or text, or a PDF. The company is that of the KRA.
 - Whoever holds the KRA is asked in the app to read and sign it. Whoever gets the KRA later is asked then. Whoever hands it over is not asked any more; what they have signed stays.
@@ -118,6 +118,18 @@ An SOP is kept like a policy: HR drafts it, the HR Manager publishes it, and fro
 - A new version takes the place of the old one in the jobs on the day it takes effect, and the holders sign it afresh. A retired SOP leaves the jobs.
 - **Kept Up to Date By** names who maintains it, and can be changed after publishing.
 - Joiners get the policies of the company on their first day, and the SOPs with their KRAs.
+
+### The SOP Library
+
+For what is done now and then: entering the bill of an import, renewing a bank guarantee, what HR does when somebody resigns. Such an SOP has no KRA, gives nobody a task and counts for no score.
+
+- **Who Can See It** is everybody in the company, or chosen departments (with those below them), designations and employees, in any mix. HR, whoever keeps it up to date and whoever holds its KRA always see it. Nobody else finds it, not in the app, the desk or a search. It can be changed after publishing, and it counts for an SOP with a KRA as well.
+- **Topic** is the heading it is listed under. **Search Words** are other words people use for it.
+- A step can have a picture or file, and a link to the screen it is done on.
+- The **SOP Library** tile in the app, and the shortcut of the same name on the desk, show the versions in force. The search looks in the name, topic, search words, steps and text, but not inside attached files. It allows for spelling mistakes and for a word too many, and puts the best fit first.
+- **Something is wrong or missing** under an SOP sends a line to whoever keeps it, or to the HR Managers where nobody does. It stays on the SOP as a comment.
+- Nobody signs it, unless **Requires Acknowledgement** is ticked: then everybody who can see it does.
+- The head of a department drafts SOPs for their own company, and new versions of those they keep or that are shown to their department. The HR Manager is told, and publishes.
 
 ## Returns and company documents
 
@@ -176,7 +188,7 @@ The patch `compliance_and_documents` turns the fixed list of returns into Compli
 
 The patch `monthly_score_replaces_kpi_snapshot` takes away the weekly KPI Snapshot, which only the app showed. Its table stays in the database. Splitting the head's job into parts is gone as well: a job is given to somebody. Jobs that are split already still finish when their parts do.
 
-The patch `playbook_becomes_sop` carries every Playbook over as an SOP with its steps, copy and comments, and puts it into the jobs that had it. A playbook without a company, used in several, becomes one SOP in each. Nobody is asked to sign what they already work by; the next version asks them. An SOP whose KRA could not be told has an empty KRA: a new version of it asks for one.
+The patch `playbook_becomes_sop` carries every Playbook over as an SOP with its steps, copy and comments, and puts it into the jobs that had it. A playbook without a company, used in several, becomes one SOP in each. Nobody is asked to sign what they already work by; the next version asks them. An SOP whose KRA could not be told has an empty KRA: a new version of it asks for a KRA or for who can see it.
 
 ## Setting it up
 

@@ -60,6 +60,7 @@ import ShiftIcon from "@/components/icons/ShiftIcon.vue"
 import ExpenseIcon from "@/components/icons/ExpenseIcon.vue"
 import SalaryIcon from "@/components/icons/SalaryIcon.vue"
 import PolicyIcon from "@/components/icons/PolicyIcon.vue"
+import DocumentIcon from "@/components/icons/DocumentIcon.vue"
 import TaskIcon from "@/components/icons/TaskIcon.vue"
 import TrainingIcon from "@/components/icons/TrainingIcon.vue"
 import GrievanceIcon from "@/components/icons/GrievanceIcon.vue"
@@ -161,6 +162,12 @@ const allLinks = [
 		title: __("Policies and SOPs"),
 		route: "PoliciesDashboard",
 		color: "cyan",
+	},
+	{
+		icon: markRaw(DocumentIcon),
+		title: __("SOP Library"),
+		route: "SOPLibrary",
+		color: "teal",
 	},
 	{
 		icon: markRaw(GrievanceIcon),

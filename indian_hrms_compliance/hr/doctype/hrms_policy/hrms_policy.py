@@ -7,7 +7,11 @@ A policy is a rule for everybody of the company. An SOP says how the work of one
 done, step by step, and is for whoever holds that KRA: they are asked to read and sign it
 when they get the KRA, and no longer when they hand it over.
 
-HR drafts a version; the HR Manager submits it, and from then on it does not change. A
+An SOP without a KRA is for what is done now and then, as the bill of an import. It is
+nobody's task: it is kept in the SOP Library of the app (api/sop_library.py) for whoever may
+see it. Who Can See It counts for an SOP with a KRA as well.
+
+HR drafts a version, and the head of a department an SOP; the HR Manager submits it, and from then on it does not change. A
 change to a published one is a new version: it names the one it replaces, and submitting
 it fills that one's Superseded By. Employees acknowledge a version, so what they signed has
 to stay as it was."""
@@ -19,16 +23,20 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, cstr, formatdate, getdate, strip_html, today
+from frappe.utils.nestedset import get_ancestors_of, get_descendants_of
 
 from indian_hrms_compliance.hr import compliance_owner, work
 from indian_hrms_compliance.hr.doctype.employee_policy_acknowledgement.employee_policy_acknowledgement import (
 	close_pending,
 )
-from indian_hrms_compliance.mixins.pwa_notifications import tell_quietly
+from indian_hrms_compliance.hr.virtual_employee import virtual_records_of
+from indian_hrms_compliance.mixins.pwa_notifications import tell, tell_quietly
+from indian_hrms_compliance.overrides.org_tree import department_head_of
 from indian_hrms_compliance.utils.jobs import on_its_own
 
 HR_ROLES = {"HR Manager", "HR User", "System Manager"}
 POLICY, SOP = "Policy", "SOP"
+EVERYBODY, CHOSEN = "Everybody in the Company", "Chosen People"
 # more people than this are asked to sign in the background
 AT_ONCE = 50
 
@@ -59,20 +67,29 @@ class HRMSPolicy(Document):
 		if cint(self.acknowledgement_due_days) < 0:
 			frappe.throw(_("Acknowledgement Due (days) cannot be negative."))
 		self._check_kind()
+		self._check_readers()
+		self._check_steps()
 		self._follow_current_version()
+		self._check_author()
+
+	def before_update_after_submit(self):
+		self._check_readers()
 
 	def _check_kind(self):
 		if self.kind != SOP:
 			self.kind = POLICY
-			self.kra = None
+			self.kra = self.topic = self.keywords = self.seen_by = None
 			self.set("steps", [])
+			self.set("readers", [])
 			if not self.policy_category:
 				frappe.throw(_("Choose the Category of the policy."), frappe.MandatoryError)
 			return
 		self.policy_category = None
-		kra = self.kra and frappe.db.get_value("KRA", self.kra, ["company", "status"], as_dict=True)
+		if not self.kra:
+			return
+		kra = frappe.db.get_value("KRA", self.kra, ["company", "status"], as_dict=True)
 		if not kra:
-			frappe.throw(_("Choose the KRA whose work this SOP describes."), frappe.MandatoryError)
+			frappe.throw(_("The KRA {0} does not exist.").format(frappe.bold(self.kra)))
 		if kra.company != self.company:
 			frappe.throw(
 				_("The KRA {0} is of {1}. An SOP is of the same company as its KRA.").format(
@@ -82,6 +99,91 @@ class HRMSPolicy(Document):
 			)
 		if kra.status != "Active":
 			frappe.throw(_("The KRA {0} is not active: nobody can hold it.").format(frappe.bold(self.kra)))
+
+	def _check_readers(self):
+		if self.kind != SOP:
+			return
+		self.topic = " ".join(cstr(self.topic).split())
+		if not self.seen_by:
+			if not self.kra:
+				frappe.throw(_("Choose who can see this SOP."), frappe.MandatoryError)
+			self.seen_by = EVERYBODY
+		if self.seen_by != CHOSEN:
+			self.set("readers", [])
+			return
+		rows = {(row.for_type, row.reader): row for row in self.readers if row.reader}
+		if not rows:
+			frappe.throw(_("Add the departments, designations or people who can see it."), frappe.MandatoryError)
+		if len(rows) != len(self.readers):
+			self.set("readers", list(rows.values()))
+
+	def _check_steps(self):
+		for row in self.steps:
+			row.link = cstr(row.link).strip()
+			if row.link and not re.match(r"(https?://|/(?!/))", row.link):
+				frappe.throw(
+					_("Step {0}: the link has to start with / or https://").format(row.idx),
+					title=_("Link Not Understood"),
+				)
+
+	def _check_author(self):
+		"""HR writes everything; the head of a department drafts SOPs, of what is theirs to change."""
+		user = frappe.session.user
+		if is_hr(user) or self.flags.ignore_permissions:
+			return
+		if self.kind != SOP or self.company not in {d.company for d in headed_departments(user)}:
+			frappe.throw(
+				_("The head of a department drafts SOPs for the own company. Everything else is written by HR."),
+				frappe.PermissionError,
+			)
+		if self.supersedes and not may_revise(self.supersedes, user):
+			frappe.throw(
+				_("{0} is kept by somebody else. Tell them what has to change.").format(
+					frappe.bold(self.policy_name)
+				),
+				frappe.PermissionError,
+			)
+		self.policy_owner = self.policy_owner or user
+
+	def after_insert(self):
+		if not is_hr(frappe.session.user):
+			from indian_hrms_compliance.hr.onboarding_hub import hr_managers
+
+			tell(
+				hr_managers(self.company),
+				_("{0} has started the SOP {1}. Look at it and publish it.").format(
+					frappe.utils.escape_html(frappe.utils.get_fullname()),
+					frappe.utils.escape_html(self.policy_name),
+				),
+				self,
+			)
+
+	def on_update(self):
+		self._carry_files()
+
+	def _carry_files(self):
+		"""A new version shows the pictures of the one it replaces. Whoever may see this version
+		opens them through it, so they are attached to it as well."""
+		if not self.supersedes:
+			return
+		urls = {row.file for row in self.steps if row.file}
+		urls |= set(re.findall(r"/private/files/[^\"'?<>\s]+", cstr(self.content_html)))
+		mine = {"attached_to_doctype": self.doctype, "attached_to_name": self.name}
+		have = set(frappe.get_all("File", filters=mine, pluck="file_url"))
+		for file in frappe.get_all(
+			"File",
+			filters={
+				"attached_to_doctype": self.doctype,
+				"attached_to_name": self.supersedes,
+				"file_url": ("in", list(urls - have) or [""]),
+			},
+			fields=["file_name", "file_url", "is_private"],
+		):
+			frappe.get_doc({"doctype": "File", **file, **mine}).insert(ignore_permissions=True)
+
+	def on_update_after_submit(self):
+		if self.kind == SOP and self.requires_acknowledgement and self.status == "Active":
+			frappe.enqueue(follow_one, queue="long", sop=self.name, enqueue_after_commit=True, timeout=3600)
 
 	def _follow_current_version(self):
 		"""Name the version this one replaces, and stay after it in number and date."""
@@ -161,11 +263,36 @@ def enrol_people_of(policy):
 
 
 def people_of(policy) -> list:
-	"""Who reads and signs it: everybody of the company, or whoever holds the KRA of the SOP."""
+	"""Who reads and signs it: everybody of the company, whoever holds the KRA of the SOP, or
+	for an SOP without a KRA whoever it is shown to."""
 	filters = {"status": "Active", "company": policy.company, "is_virtual_employee": 0}
-	if policy.kind == SOP:
-		filters["name"] = ("in", (policy.kra and work.holders(policy.kra)) or [""])
+	if policy.kind == SOP and policy.kra:
+		filters["name"] = ("in", work.holders(policy.kra) or [""])
+	elif policy.kind == SOP and policy.seen_by == CHOSEN:
+		return _chosen_people(policy)
 	return frappe.get_all("Employee", filters=filters, fields=["name", "user_id"])
+
+
+def _chosen_people(policy) -> list:
+	"""The employees the rows of Chosen People fit. A department or employee may be of another
+	company of the group; a designation counts within the company of the SOP."""
+	active = {"status": "Active", "is_virtual_employee": 0}
+	found = {}
+	for row in frappe.get_all(
+		"SOP Reader",
+		filters={"parent": policy.name, "parenttype": "HRMS Policy"},
+		fields=["for_type", "reader"],
+	):
+		if row.for_type == "Department":
+			below = get_descendants_of("Department", row.reader, ignore_permissions=True)
+			where = {"department": ("in", [row.reader, *below])}
+		elif row.for_type == "Designation":
+			where = {"designation": row.reader, "company": policy.company}
+		else:
+			where = {"name": row.reader}
+		for emp in frappe.get_all("Employee", filters={**active, **where}, fields=["name", "user_id"]):
+			found[emp.name] = emp
+	return list(found.values())
 
 
 def follow_holders(kras=None):
@@ -179,14 +306,20 @@ def follow_holders(kras=None):
 	for sop in frappe.get_all(
 		"HRMS Policy",
 		filters=filters,
-		fields=["name", "policy_name", "version", "company", "kind", "kra", "superseded_by"],
+		pluck="name",
 	):
-		with on_its_own(f"Signatures of {sop.name}"):
-			people = people_of(sop)
-			close_pending(sop.name, keep=[emp.name for emp in people])
-			# one already replaced by a version that takes effect later: they sign the later one
-			if not sop.superseded_by:
-				enrol_all(people, sop)
+		with on_its_own(f"Signatures of {sop}"):
+			follow_one(sop)
+
+
+def follow_one(sop):
+	"""The signatures of one SOP brought in step with whom it is for."""
+	doc = frappe.get_doc("HRMS Policy", sop)
+	people = people_of(doc)
+	close_pending(doc.name, keep=[emp.name for emp in people])
+	# one already replaced by a version that takes effect later: they sign the later one
+	if not doc.superseded_by:
+		enrol_all(people, doc)
 
 
 # ---- versions ----
@@ -221,6 +354,13 @@ def next_version(version):
 	if not rest:
 		return "2.0"
 	return first + str(int(rest[0]) + 1) + re.sub(r"\d+", "0", rest[1])
+
+
+@frappe.whitelist()
+def get_topics() -> list:
+	"""The topics in use, for the form to offer, so that one is not written in two ways."""
+	rows = frappe.get_list("HRMS Policy", filters={"topic": ("is", "set")}, fields=["topic"], distinct=True, limit=0)
+	return sorted({row.topic for row in rows})
 
 
 @frappe.whitelist()
@@ -297,36 +437,120 @@ def _move_jobs(old, new):
 # ---- who sees a policy ----
 
 
-def get_permission_query_conditions(user):
-	"""HR sees every policy. An employee sees the published ones of their own company, and
-	any they were asked to acknowledge."""
-	user = user or frappe.session.user
-	if HR_ROLES & set(frappe.get_roles(user)):
-		return ""
+def is_hr(user) -> bool:
+	return bool(HR_ROLES & set(frappe.get_roles(user)))
+
+
+def records_of(user) -> list:
+	"""The active employee records of a login, with the virtual ones in other companies."""
+	fields = ["name", "company", "department", "designation"]
+	own = frappe.get_all("Employee", filters={"user_id": user, "status": "Active"}, fields=fields)
+	virtual = [name for emp in own for name in virtual_records_of(emp.name)]
+	if virtual:
+		own += frappe.get_all("Employee", filters={"name": ("in", virtual)}, fields=fields)
+	return own
+
+
+def headed_departments(user) -> list:
+	"""The departments the login is the head of today, an acting head included."""
+	mine = [emp.name for emp in records_of(user)]
+	if not mine or not frappe.get_meta("Department").has_field("department_head"):
+		return []
+	return [
+		row
+		for row in frappe.get_all(
+			"Department",
+			or_filters={"department_head": ("in", mine), "acting_head": ("in", mine)},
+			fields=["name", "company"],
+		)
+		if department_head_of(row.name) in mine
+	]
+
+
+def may_revise(name, user) -> bool:
+	"""A head changes the SOPs they keep, and those shown to a department of theirs."""
+	if user in frappe.db.get_value("HRMS Policy", name, ["owner", "policy_owner"]):
+		return True
+	return bool(
+		frappe.db.exists(
+			"SOP Reader",
+			{
+				"parent": name,
+				"parenttype": "HRMS Policy",
+				"for_type": "Department",
+				"reader": ("in", [d.name for d in headed_departments(user)] or [""]),
+			},
+		)
+	)
+
+
+def _in(values) -> str:
+	return ", ".join(frappe.db.escape(value) for value in sorted({v for v in values if v})) or "''"
+
+
+def _shown_to(user) -> str:
+	"""The SQL condition of what is published and shown to somebody who is not HR.
+
+	A policy, and an SOP for everybody, by the company. An SOP for chosen people by its rows; to
+	those who hold its KRA, keep it up to date, were given a job that follows it, or were asked to
+	sign it and still are."""
+	records = records_of(user)
+	departments = {emp.department for emp in records if emp.department}
+	for department in list(departments):
+		departments |= set(get_ancestors_of("Department", department))
+	rows = [
+		f"r.for_type = 'Employee' and r.reader in ({_in(emp.name for emp in records)})",
+		f"r.for_type = 'Department' and r.reader in ({_in(departments)})",
+		*(
+			f"r.for_type = 'Designation' and r.reader = {frappe.db.escape(emp.designation)}"
+			f" and `tabHRMS Policy`.company = {frappe.db.escape(emp.company)}"
+			for emp in records
+			if emp.designation
+		),
+	]
 	mine = f"select name from `tabEmployee` where user_id = {frappe.db.escape(user)}"
-	kras = ", ".join(frappe.db.escape(kra) for kra in sorted(compliance_owner.kras_around(user))) or "''"
+	chosen = f"`tabHRMS Policy`.kind = '{SOP}' and ifnull(`tabHRMS Policy`.seen_by, '') = '{CHOSEN}'"
 	return f"""`tabHRMS Policy`.docstatus = 1 and (
-		`tabHRMS Policy`.kra in ({kras}) or
-		`tabHRMS Policy`.company in (select company from `tabEmployee` where name in ({mine}))
+		`tabHRMS Policy`.kra in ({_in(compliance_owner.kras_around(user))})
+		or `tabHRMS Policy`.policy_owner = {frappe.db.escape(user)}
+		or (not ({chosen}) and `tabHRMS Policy`.company in (
+			select company from `tabEmployee` where name in ({mine})))
 		or `tabHRMS Policy`.name in (
-			select policy from `tabEmployee Policy Acknowledgement` where employee in ({mine})
-		))"""
+			select policy from `tabEmployee Policy Acknowledgement`
+			where employee in ({mine}) and (status != 'Closed' or not ({chosen})))
+		or `tabHRMS Policy`.name in (
+			select job.playbook from `tabHRMS Task` job join `tabGoal` g on g.task_template = job.name
+			where g.employee in ({mine}) and ifnull(job.playbook, '') != '')
+		or ({chosen} and exists (
+			select r.name from `tabSOP Reader` r
+			where r.parent = `tabHRMS Policy`.name and r.parenttype = 'HRMS Policy'
+			and ({" or ".join(f"({row})" for row in rows)}))))"""
+
+
+def get_permission_query_conditions(user):
+	"""HR sees everything. An employee sees what is published and shown to them, and the head of
+	a department their own drafts as well."""
+	user = user or frappe.session.user
+	if is_hr(user):
+		return ""
+	return f"""(({_shown_to(user)})
+		or (`tabHRMS Policy`.docstatus = 0 and `tabHRMS Policy`.owner = {frappe.db.escape(user)}))"""
 
 
 def has_permission(doc, ptype=None, user=None):
+	"""Also decides who opens the files of an SOP. What the head of a department may write is
+	looked at again when it is saved (_check_author)."""
 	user = user or frappe.session.user
-	if HR_ROLES & set(frappe.get_roles(user)):
+	if is_hr(user):
 		return True
-	if doc.docstatus != 1:
+	if ptype == "create":
+		return bool(headed_departments(user))
+	if doc.docstatus == 0:
+		return doc.owner == user and bool(headed_departments(user))
+	if ptype not in (None, "read", "select", "print", "email", "export", "report"):
 		return False
-	if doc.kra and doc.kra in compliance_owner.kras_around(user):
-		return True  # also through a virtual record in another company
-	employees = frappe.get_all("Employee", filters={"user_id": user}, fields=["name", "company"])
-	return doc.company in {e.company for e in employees} or bool(
-		frappe.db.exists(
-			"Employee Policy Acknowledgement",
-			{"policy": doc.name, "employee": ("in", [e.name for e in employees] or [""])},
-		)
+	return bool(
+		frappe.db.sql(f"select name from `tabHRMS Policy` where name = %s and ({_shown_to(user)})", (doc.name,))
 	)
 
 
@@ -356,7 +580,7 @@ def steps_of(sop) -> list:
 	return frappe.get_all(
 		"SOP Step",
 		filters={"parent": sop, "parenttype": "HRMS Policy"},
-		fields=["step_text", "is_control_point", "expected_evidence"],
+		fields=["step_text", "is_control_point", "expected_evidence", "file", "link"],
 		order_by="idx",
 	)
 
