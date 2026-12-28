@@ -358,6 +358,19 @@ class EmployeeMaster(Employee):
 		copied = ("user_id", "employee_name", "date_of_birth", "gender", "image")
 		return any(self.has_value_changed(field) for field in copied) or not frappe.db.exists("Has Role", {"parent": self.user_id, "role": "Employee"})
 
+	def update_user_permissions(self):
+		"""ERPNext keeps the login to this one employee and its company. HR is not kept to their own
+		record, which would hide everybody else's; their company still counts."""
+		from indian_hrms_compliance.hr import hr_logins
+
+		if not hr_logins.is_hr(self.user_id):
+			return super().update_user_permissions()
+		if self.create_user_permission and (
+			self.has_value_changed("user_id") or self.has_value_changed("create_user_permission")
+		):
+			hr_logins.keep_to_company(self.user_id, self.company, self.name)
+		hr_logins.lift_own_limit(self.user_id)
+
 	def update_user_status(self):
 		"""ERPNext turns the login off when a record stops being Active. One login serves every
 		record of a person, so it stays on when a virtual record is closed, or the record in one

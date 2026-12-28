@@ -310,8 +310,12 @@ doc_events = {
 			"indian_hrms_compliance.overrides.employee_master.update_approver_user_roles",
 			"indian_hrms_compliance.hr.people.name_instead_of_address",
 		],
-		# a disabled login hands its onboarding tasks on
-		"on_update": "indian_hrms_compliance.hr.onboarding_hub.on_user_update",
+		"on_update": [
+			# a disabled login hands its onboarding tasks on
+			"indian_hrms_compliance.hr.onboarding_hub.on_user_update",
+			# whoever becomes HR is not kept to their own Employee record any more
+			"indian_hrms_compliance.hr.hr_logins.on_user_update",
+		],
 	},
 	"Company": {
 		"validate": "indian_hrms_compliance.overrides.company.validate_default_accounts",
