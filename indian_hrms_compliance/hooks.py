@@ -343,7 +343,10 @@ doc_events = {
 	},
 	"Timesheet": {"validate": "indian_hrms_compliance.hr.utils.validate_active_employee"},
 	"Payment Entry": {
-		"validate": "indian_hrms_compliance.overrides.full_and_final_extension.refuse_payment_outside_statement",
+		"validate": [
+			"indian_hrms_compliance.overrides.full_and_final_extension.refuse_payment_outside_statement",
+			"indian_hrms_compliance.erp_sync.claims.guard_payment",
+		],
 		"on_submit": [
 			"indian_hrms_compliance.hr.doctype.expense_claim.expense_claim.update_payment_for_expense_claim",
 			"indian_hrms_compliance.overrides.employee_payment_entry.update_paid_amounts",
@@ -354,11 +357,19 @@ doc_events = {
 		],
 		"on_update_after_submit": "indian_hrms_compliance.hr.doctype.expense_claim.expense_claim.update_payment_for_expense_claim",
 	},
+	# claims that a company's own ERP books and pays
+	"Expense Claim": {
+		event: f"indian_hrms_compliance.erp_sync.claims.{event}"
+		for event in ("before_submit", "on_submit", "before_cancel", "on_cancel", "on_trash")
+	},
 	"Unreconcile Payment": {
 		"on_submit": "indian_hrms_compliance.hr.doctype.expense_claim.expense_claim.update_payment_for_expense_claim",
 	},
 	"Journal Entry": {
-		"validate": "indian_hrms_compliance.hr.doctype.expense_claim.expense_claim.validate_expense_claim_in_jv",
+		"validate": [
+			"indian_hrms_compliance.hr.doctype.expense_claim.expense_claim.validate_expense_claim_in_jv",
+			"indian_hrms_compliance.erp_sync.claims.guard_payment",
+		],
 		"before_submit": "indian_hrms_compliance.payroll.doctype.salary_slip.salary_slip.validate_payroll_payment_not_exceeding_net",
 		"on_submit": [
 			"indian_hrms_compliance.hr.doctype.expense_claim.expense_claim.update_payment_for_expense_claim",

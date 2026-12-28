@@ -19,9 +19,15 @@ from indian_hrms_compliance.erp_sync import LINK, MESSAGE
 from indian_hrms_compliance.erp_sync.connections import check_flow, link_for, link_of
 
 # flow: the module with prepare(message, link), receive(action, data, link, key) and answered(message)
-FLOWS = {"Salary": "indian_hrms_compliance.erp_sync.salary"}
+FLOWS = {
+	"Salary": "indian_hrms_compliance.erp_sync.salary",
+	"Attendance": "indian_hrms_compliance.erp_sync.attendance",
+	"Expense Claim": "indian_hrms_compliance.erp_sync.claims",
+}
 # still on its way
 OPEN = ("Waiting", "Sent", "On Hold")
+# passes with the kind switched off too, or what was exchanged before would stay wrong on one side
+ALWAYS = ("cancel", "removed", "rejected", "withdraw", "state")
 BATCH = 20
 # answers "try again" before a person has to look
 TRIES = 10
@@ -40,8 +46,9 @@ def _module(flow):
 # out ------------------------------------------------------------------------
 
 
-def send(flow, action, company, doctype, name):
-	"""Put an entry in line for the ERP of the company. Part of the transaction of the caller."""
+def send(flow, action, company, doctype, name, payload=None):
+	"""Put an entry in line for the ERP of the company. Part of the transaction of the caller. With a
+	payload when the record will be gone by the time the ERP asks."""
 	link = link_of(company)
 	return frappe.get_doc(
 		{
@@ -54,6 +61,7 @@ def send(flow, action, company, doctype, name):
 			"connection": link.connection,
 			"reference_doctype": doctype,
 			"reference_name": name,
+			"payload": payload and json.dumps(payload, indent=1, default=str),
 			"status": "Waiting",
 		}
 	).insert(ignore_permissions=True)
@@ -123,8 +131,7 @@ def fill(message, link) -> bool:
 		return True
 	frappe.db.savepoint("erp_sync_fill")
 	try:
-		if message.action not in ("cancel", "removed"):
-			# what was sent before can always be taken back, or the books of the ERP stay wrong
+		if message.action not in ALWAYS:
 			check_flow(link, message.flow)
 		payload = _module(message.flow).prepare(message, link)
 	except frappe.ValidationError as reason:
@@ -229,7 +236,8 @@ def take(connection: str, entry: dict) -> dict:
 	try:
 		module = _module(flow)
 		link = link_for(connection, entry.get("company"))
-		check_flow(link, flow)
+		if entry.get("action") not in ALWAYS:
+			check_flow(link, flow)
 		data = entry.get("data")
 		if not isinstance(data, dict):
 			frappe.throw(_("The entry is empty."))
@@ -310,7 +318,8 @@ def newer_than(message) -> bool:
 
 
 def start_again(message):
-	message.db_set({"status": "Waiting", "message": None, "payload": None, "attempts": 0})
+	kept = message.payload if message.action in ("cancel", "removed") else None
+	message.db_set({"status": "Waiting", "message": None, "payload": kept, "attempts": 0})
 
 
 def clear_old():

@@ -12,7 +12,7 @@ from frappe import _
 from frappe.utils import add_to_date, cint, flt, formatdate, getdate, now_datetime
 
 from indian_hrms_compliance.erp_sync import CONNECTION, MESSAGE, messages
-from indian_hrms_compliance.erp_sync.names import ACCOUNT, COST_CENTER, Names, check
+from indian_hrms_compliance.erp_sync.names import ACCOUNT, COST_CENTER, Names, refuse_unmatched
 
 FLOW = "Salary"
 # what the lines of the entry are called, by the fields of the Statutory Component Mapping
@@ -346,13 +346,7 @@ def cost_centers_in_use(company) -> set:
 def switch_on(link, start_date):
 	"""Send the payrolls that start on this day or later."""
 	day = getdate(start_date)
-	missing = [row for row in check(link) if row.problem]
-	if missing:
-		frappe.throw(
-			_("{0} names have no match in the ERP yet. Complete the check first: {1}").format(
-				len(missing), ", ".join(row.hrms_name or row.used_for for row in missing[:5])
-			)
-		)
+	refuse_unmatched(link, FLOW)
 	seen, status, enabled = frappe.db.get_value(CONNECTION, link.connection, ["last_seen", "status", "enabled"])
 	if status != "Connected" or not enabled or not seen or seen < add_to_date(now_datetime(), minutes=-60):
 		frappe.throw(_("The ERP has not called within the last hour. Repair the connection first."))

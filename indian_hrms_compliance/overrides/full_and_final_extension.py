@@ -485,6 +485,12 @@ def _apply_outstanding_lines(doc, notes):
 		},
 		pluck="name",
 	)
+	from indian_hrms_compliance.erp_sync.claims import is_paid_in_erp
+
+	elsewhere = [name for name in claims if is_paid_in_erp(name)]
+	if elsewhere:
+		notes.append(_("Paid in the ERP of the company, not here: {0}").format(", ".join(elsewhere)))
+	claims = [name for name in claims if name not in elsewhere]
 	_sync_reference_lines(doc, "payables", "Expense Claim", "Expense Claim", claims, notes)
 	_apply_loan_lines(doc, notes)
 

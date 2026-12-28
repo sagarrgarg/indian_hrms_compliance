@@ -19,9 +19,16 @@
   "split_cost_centers",
   "section_payrolls",
   "payrolls",
+  "section_other",
+  "receive_attendance",
+  "column_break_o",
+  "sync_claims",
+  "claim_files",
   "section_names",
   "names_check",
-  "names"
+  "names",
+  "section_people",
+  "employees"
  ],
  "fields": [
   {
@@ -107,6 +114,37 @@
    "label": "Payrolls"
   },
   {
+   "fieldname": "section_other",
+   "fieldtype": "Section Break",
+   "label": "Other Exchange"
+  },
+  {
+   "fieldname": "receive_attendance",
+   "fieldtype": "Check",
+   "label": "Take Attendance",
+   "in_list_view": 1,
+   "description": "Punches collected in the ERP, by Field Assist for one, become Employee Checkins"
+  },
+  {
+   "fieldname": "column_break_o",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "sync_claims",
+   "fieldtype": "Check",
+   "label": "Exchange Expense Claims",
+   "in_list_view": 1,
+   "description": "Approved here only. Booked and paid in the ERP, and then no longer paid here"
+  },
+  {
+   "fieldname": "claim_files",
+   "fieldtype": "Check",
+   "label": "With Their Papers",
+   "default": "1",
+   "depends_on": "sync_claims",
+   "description": "PDF and pictures up to 5 MB"
+  },
+  {
    "fieldname": "section_names",
    "fieldtype": "Section Break",
    "label": "Names in Use"
@@ -122,6 +160,18 @@
    "label": "Confirmed Names",
    "options": "ERP Name Map",
    "description": "Only pairs that are called differently. Same names match by themselves"
+  },
+  {
+   "fieldname": "section_people",
+   "fieldtype": "Section Break",
+   "label": "Employees"
+  },
+  {
+   "fieldname": "employees",
+   "fieldtype": "Table",
+   "label": "Employees on Both Sides",
+   "options": "ERP Employee Map",
+   "description": "Needed for attendance and expense claims. Whoever is not here is refused with a reason"
   }
  ],
  "index_web_pages_for_search": 0,

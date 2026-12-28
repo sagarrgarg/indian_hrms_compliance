@@ -489,7 +489,8 @@ def get_total_reimbursed_amount(doc):
 			fields=[agg("SUM", "allocated_amount", "total")],
 		)[0].total
 
-		return flt(amount_via_jv) + flt(amount_via_payment_entry)
+		# what the ERP of the company says it has paid (erp_sync/claims.py)
+		return flt(amount_via_jv) + flt(amount_via_payment_entry) + flt(doc.get("erp_paid_amount"))
 
 
 def get_outstanding_amount_for_claim(claim):

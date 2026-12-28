@@ -6,7 +6,7 @@
 import frappe
 from frappe.rate_limiter import rate_limit
 
-from indian_hrms_compliance.erp_sync import SETTINGS, connections, gate, messages, wire
+from indian_hrms_compliance.erp_sync import SETTINGS, claims, connections, gate, messages, wire
 
 
 @frappe.whitelist(allow_guest=True, methods=["GET"])
@@ -57,6 +57,13 @@ def push() -> dict:
 def pull() -> dict:
 	"""The next entries for the ERP."""
 	return gate.handle("pull", messages.pull, per_minute=600)
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+@rate_limit(limit=600, seconds=60)
+def paper() -> dict:
+	"""One paper of an expense claim the ERP is about to book."""
+	return gate.handle("paper", claims.paper, per_minute=600)
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])

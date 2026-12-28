@@ -23,6 +23,15 @@ frappe.ui.form.on("ERP Company Link", {
 				frappe.confirm(__("Send no more payrolls to the ERP? Those sent stay there."), () => call("switch_salary_off"))
 			);
 		}
+		if (manager) {
+			frm.fields_dict.employees.grid.add_custom_button(__("Suggest Pairs"), () =>
+				frm.call("likely_employees").then(({ message }) => {
+					for (const pair of message || []) frm.add_child("employees", pair);
+					frm.refresh_field("employees");
+					frappe.show_alert(message?.length ? __("{0} likely pairs added. Look them over, then save.", [message.length]) : __("No likely pairs were found."));
+				})
+			);
+		}
 		frm.trigger("show_check");
 	},
 	connection: (frm) => frm.trigger("load_names"),
@@ -36,16 +45,24 @@ frappe.ui.form.on("ERP Company Link", {
 			frm.events.offer_names(frm, erp);
 		});
 	},
-	offer_names(frm, erp) {},
+	offer_names(frm, erp) {
+		const people = (erp.employees || []).map((e) => ({ value: e.name, label: e.employee_name, description: e.name }));
+		frm.fields_dict.employees.grid.update_docfield_property("erp_employee", "options", people);
+		frm.set_query("employee", "employees", () => ({ filters: { company: frm.doc.company, status: "Active" } }));
+	},
 	show_check(frm) {
 		frappe.xcall("indian_hrms_compliance.erp_sync.doctype.erp_company_link.erp_company_link.check_page", { name: frm.doc.name }).then((page) => {
 			frm.events.show_names(frm, page.names);
 			frm.events.show_payrolls(frm, page);
 		});
 	},
-	show_names(frm, rows) {
+	show_names(frm, names) {
+		frm.get_field("names_check").$wrapper.empty();
+		for (const [flow, rows] of Object.entries(names)) frm.events.show_names_of(frm, flow, rows);
+	},
+	show_names_of(frm, flow, rows) {
 		const esc = (text) => frappe.utils.escape_html(text || "");
-		const box = frm.get_field("names_check").$wrapper.empty();
+		const box = $(`<div><h5>${__(flow)}</h5></div>`).appendTo(frm.get_field("names_check").$wrapper);
 		const missing = rows.filter((row) => row.problem).length;
 		box.append(`<p><span class="indicator-pill ${missing ? "red" : "green"}">${missing ? __("{0} without a match", [missing]) : __("Everything has a match")}</span></p>`);
 		const table = $(`<table class="table table-bordered"><thead><tr><th>${__("Used For")}</th><th>${__("Here")}</th><th>${__("In the ERP")}</th><th></th></tr></thead><tbody></tbody></table>`).appendTo(box);

@@ -103,10 +103,11 @@ class Names:
 		return values
 
 
-def check(link) -> list:
-	"""The check page: everything in use, what it is in the ERP, and what is missing."""
+def check(link, flow: str) -> list:
+	"""The check page for "Salary" or "Expense Claim": everything in use, what it is in the ERP, and what is
+	missing."""
 	names, rows = Names(link), []
-	for used in in_use(link):
+	for used in in_use(link, flow):
 		row = frappe._dict(used)
 		if not row.problem:
 			row.update(names.look_up(row.kind, row.hrms_name, row.payable))
@@ -130,7 +131,18 @@ def check(link) -> list:
 	return rows
 
 
-def in_use(link) -> list:
-	from indian_hrms_compliance.erp_sync import salary
+def in_use(link, flow: str) -> list:
+	from indian_hrms_compliance.erp_sync import claims, salary
 
-	return salary.names_in_use(link)
+	return {"Salary": salary, "Expense Claim": claims}[flow].names_in_use(link)
+
+
+def refuse_unmatched(link, flow: str):
+	"""Before a kind of entry is switched on: every name has to have its match."""
+	missing = [row for row in check(link, flow) if row.problem]
+	if missing:
+		frappe.throw(
+			_("{0} names have no match in the ERP yet. Complete the check first: {1}").format(
+				len(missing), ", ".join(row.hrms_name or row.used_for for row in missing[:5])
+			)
+		)

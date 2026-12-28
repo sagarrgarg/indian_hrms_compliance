@@ -89,10 +89,14 @@ def config(request) -> dict:
 
 def allowed(link) -> dict:
 	"""What the ERP is told about a company: switches, and the names it needs to fill in a claim."""
+	from indian_hrms_compliance.erp_sync.claims import expense_types
+
 	return {
 		"company": link.erp_company,
 		"currency": currency_of(link),
 		**{switch: cint(link.get(switch)) for switch in SWITCH.values()},
+		"claim_files": cint(link.claim_files),
+		"expense_types": expense_types(link.company) if cint(link.sync_claims) else [],
 	}
 
 

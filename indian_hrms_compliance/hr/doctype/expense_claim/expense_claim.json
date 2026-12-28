@@ -44,6 +44,14 @@
   "dimension_col_break",
   "cost_center",
   "more_info_tab",
+  "erp_section",
+  "paid_in_erp",
+  "erp_paid_amount",
+  "erp_column_break",
+  "erp_claim",
+  "erp_entry",
+  "erp_claim_id",
+  "erp_version",
   "more_details",
   "status",
   "task",
@@ -384,13 +392,71 @@
    "fieldtype": "Section Break",
    "label": "Taxes & Charges",
    "options": "Simple"
+  },
+  {
+   "collapsible": 1,
+   "depends_on": "eval:doc.paid_in_erp || doc.erp_claim",
+   "fieldname": "erp_section",
+   "fieldtype": "Section Break",
+   "label": "ERP of the Company"
+  },
+  {
+   "default": "0",
+   "fieldname": "paid_in_erp",
+   "fieldtype": "Check",
+   "label": "Booked and Paid in the ERP",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "erp_paid_amount",
+   "fieldtype": "Currency",
+   "label": "Paid in the ERP",
+   "no_copy": 1,
+   "options": "Company:company:default_currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "erp_column_break",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "erp_claim",
+   "fieldtype": "Data",
+   "label": "Claim in the ERP",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "erp_entry",
+   "fieldtype": "Data",
+   "label": "Entry in the ERP",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "erp_claim_id",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Id of the Claim in the ERP",
+   "no_copy": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "erp_version",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "As the ERP Sent It",
+   "no_copy": 1,
+   "read_only": 1
   }
  ],
  "icon": "fa fa-money",
  "idx": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-14 12:00:00.000000",
+ "modified": "2026-12-29 03:40:00.000000",
  "modified_by": "Administrator",
  "module": "HR",
  "name": "Expense Claim",

@@ -6,7 +6,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint
 
-from indian_hrms_compliance.erp_sync import MESSAGE, names, salary
+from indian_hrms_compliance.erp_sync import MESSAGE, names, people, salary
 from indian_hrms_compliance.erp_sync.connections import SWITCH, lists_of
 
 # set by a step of its own, which checks first
@@ -25,6 +25,13 @@ class ERPCompanyLink(Document):
 		self.one_name_once()
 		if any(cint(self.get(switch)) for switch in SWITCH.values()):
 			self.check_books()
+		if cint(self.sync_claims) and not (before and cint(before.sync_claims)):
+			names.refuse_unmatched(self, "Expense Claim")
+		if self.employees:
+			people.check_pairs(self, self.erp_employees())
+
+	def erp_employees(self) -> list:
+		return (lists_of(self.connection).get(self.erp_company) or {}).get("employees") or []
 
 	def on_trash(self):
 		if frappe.db.exists(MESSAGE, {"company": self.company}):
@@ -83,8 +90,11 @@ class ERPCompanyLink(Document):
 		if kind != names.DIMENSION and not frappe.db.exists(kind, {"name": hrms_name, "company": link.company}):
 			frappe.throw(_("{0} {1} does not belong to {2}.").format(_(kind), hrms_name, link.company))
 		if kind != names.DIMENSION:
-			used = next((r for r in names.in_use(link) if (r["kind"], r["hrms_name"]) == (kind, hrms_name)), {})
-			problem = names.Names(link).problem(kind, hrms_name, erp_name, used.get("payable"))
+			payable = any(
+				(row["kind"], row["hrms_name"]) == (kind, hrms_name) and row.get("payable")
+				for row in names.in_use(link, "Expense Claim")
+			)
+			problem = names.Names(link).problem(kind, hrms_name, erp_name, payable)
 			if problem:
 				frappe.throw(problem)
 		row = next((r for r in link.names if (r.kind, r.hrms_name) == (kind, hrms_name)), None)
@@ -94,6 +104,12 @@ class ERPCompanyLink(Document):
 			link.append("names", {"kind": kind, "hrms_name": hrms_name, "erp_name": erp_name})
 		link.save()
 
+	@frappe.whitelist()
+	def likely_employees(self) -> list:
+		"""Pairs to look over. They count once somebody saves them."""
+		link = self.stored()
+		return people.likely_pairs(link, link.erp_employees())
+
 
 @frappe.whitelist()
 def check_page(name: str) -> dict:
@@ -101,7 +117,7 @@ def check_page(name: str) -> dict:
 	link = frappe.get_doc("ERP Company Link", name)
 	link.check_permission("read")
 	return {
-		"names": names.check(link),
+		"names": {flow: names.check(link, flow) for flow in ("Salary", "Expense Claim")},
 		"payrolls": salary.comparison(link) if link.salary_from else [],
 		"notes": salary.notes(link),
 	}

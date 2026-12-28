@@ -48,7 +48,7 @@ def create_draft_payment(doc):
 
 def needs_payment(doc) -> bool:
 	if doc.doctype == "Expense Claim":
-		if doc.get("is_paid") or doc.get("approval_status") != "Approved":
+		if doc.get("is_paid") or doc.get("paid_in_erp") or doc.get("approval_status") != "Approved":
 			return False
 		from indian_hrms_compliance.hr.doctype.expense_claim.expense_claim import get_outstanding_amount_for_claim
 
