@@ -22,6 +22,7 @@
 		<ion-content class="ion-no-padding">
 			<div class="flex flex-col h-full w-full sm:max-w-3xl sm:mx-auto">
 				<div class="flex flex-col gap-5 p-4 pb-28">
+					<EmployeeSwitcher />
 					<div
 						class="flex flex-row items-start gap-2 bg-amber-50 rounded p-4 border border-amber-200"
 					>
@@ -81,6 +82,7 @@
 </template>
 
 <script setup>
+import EmployeeSwitcher from "@/components/EmployeeSwitcher.vue"
 import { inject, reactive, computed } from "vue"
 import { useRouter } from "vue-router"
 import { IonPage, IonHeader, IonContent, alertController } from "@ionic/vue"

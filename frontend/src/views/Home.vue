@@ -73,6 +73,7 @@ import { todayISO } from "@/utils/today"
 
 const __ = inject("$translate")
 const router = useRouter()
+const employee = inject("$employee")
 
 // Right after login the user lands here.
 //   • Native (Kaam shell): register for native push + subscribe this device to
@@ -225,7 +226,12 @@ const taskItems = computed(() =>
 			const overdue = t.due_date && String(t.due_date).slice(0, 10) < todayStr
 			return {
 				title: t.goal_name || t.name,
-				subtitle: t.due_date ? __("Due {0}", [t.due_date]) : "",
+				subtitle: [
+					t.due_date ? __("Due {0}", [t.due_date]) : "",
+					employee.data?.company_count > 1 ? t.company : "",
+				]
+					.filter(Boolean)
+					.join(" · "),
 				tone: overdue ? "red" : "indigo",
 				badge: overdue ? __("Overdue") : t.status,
 				to: { name: "TaskDetailView", params: { id: t.name } },

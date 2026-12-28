@@ -364,7 +364,10 @@ class EmployeeMaster(Employee):
 		from indian_hrms_compliance.hr import hr_logins
 
 		if not hr_logins.is_hr(self.user_id):
-			return super().update_user_permissions()
+			super().update_user_permissions()
+			if self.has_value_changed("user_id") or self.has_value_changed("create_user_permission"):
+				hr_logins.keep_own_together(self.user_id)
+			return
 		if self.create_user_permission and (
 			self.has_value_changed("user_id") or self.has_value_changed("create_user_permission")
 		):

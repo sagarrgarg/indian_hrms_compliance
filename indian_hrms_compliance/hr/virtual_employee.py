@@ -140,6 +140,8 @@ def create_virtual_record(
 			"status": "Active",
 			"is_virtual_employee": 1,
 			"virtual_of": employee,
+			# a login that is not kept to the real record is not kept to this one either
+			"create_user_permission": original.create_user_permission,
 		}
 	)
 	if _has_field("attendance_not_tracked"):

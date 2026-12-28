@@ -3,6 +3,7 @@
 		<h2 class="text-xl font-bold text-white">
 			{{ __("Hey, {0} 👋", [employee?.data?.first_name]) }}
 		</h2>
+		<EmployeeSwitcher class="mt-3 !text-white/80" />
 
 		<template v-if="settings.data?.allow_employee_checkin_from_mobile_app">
 			<div class="font-medium text-sm text-white/80 mt-1.5" v-if="lastLog?.time">
@@ -103,6 +104,7 @@
 </template>
 
 <script setup>
+import EmployeeSwitcher from "@/components/EmployeeSwitcher.vue"
 import { createListResource, createResource, toast, FeatherIcon } from "frappe-ui"
 import { computed, inject, ref } from "vue"
 import { IonModal, modalController } from "@ionic/vue"

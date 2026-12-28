@@ -22,6 +22,7 @@
 		<ion-content class="ion-no-padding">
 			<div class="flex flex-col h-full w-full sm:max-w-3xl sm:mx-auto">
 				<div class="flex flex-col gap-5 p-4 pb-28">
+					<EmployeeSwitcher />
 					<FormControl
 						type="text"
 						:label="__('Subject')"
@@ -69,6 +70,7 @@
 </template>
 
 <script setup>
+import EmployeeSwitcher from "@/components/EmployeeSwitcher.vue"
 import { inject, reactive, computed } from "vue"
 import { useRouter } from "vue-router"
 import { IonPage, IonHeader, IonContent } from "@ionic/vue"

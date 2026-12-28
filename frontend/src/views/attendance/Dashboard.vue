@@ -1,5 +1,5 @@
 <template>
-	<BaseLayout :pageTitle="__('Attendance')" back>
+	<BaseLayout :pageTitle="__('Attendance')" back one-employment>
 		<template #body>
 			<div class="flex flex-col mt-7 mb-7 p-4 gap-7">
 				<AttendanceCalendar />

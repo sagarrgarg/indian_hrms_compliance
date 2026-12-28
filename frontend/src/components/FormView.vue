@@ -56,6 +56,7 @@
 
 			<!-- Form -->
 			<div class="bg-white grow overflow-y-auto">
+				<EmployeeSwitcher v-if="!id" class="px-4 pt-4" />
 				<!-- Tabs -->
 				<template v-if="tabbedView">
 					<div
@@ -321,6 +322,7 @@
 </template>
 
 <script setup>
+import EmployeeSwitcher from "@/components/EmployeeSwitcher.vue"
 import { computed, inject, nextTick, onMounted, ref, watch } from "vue"
 import { useRouter } from "vue-router"
 import {

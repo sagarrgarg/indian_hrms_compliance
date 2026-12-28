@@ -195,7 +195,7 @@ Total Frappe-side build: ~12 weeks before PWA.
 Some user-facing flows have their backend shipped already but the surfacing UX is deliberately deferred to the React PWA phase, so we don't build throwaway Vue/Desk UI:
 
 - **Policy acknowledgement banner / modal** (HRMS Policy, commit `95f93d8`) — when an Employee has Pending policy acks, PWA should show: dismissible banner before `due_date`, escalating to a navigation-blocking modal once due_date passes. Triggered off `Employee Policy Acknowledgement` status=Pending + due_date comparison. `acknowledgement_due_days` on each HRMS Policy controls the cutover. Until Phase 7, employees see acks only via Desk list view + PWA Notification bell — no proactive surfacing.
-- **ESS multi-Employee context switcher** — already noted under multi-Employee work. Header pill with active Company; picker if user has >1 Active Employee.
+- **ESS multi-Employee context switcher** — already noted under multi-Employee work. Replaced by one view of all companies (docs/flows/04).
 - (Future items in later phases will be flagged here as we ship their backend.)
 
 ---

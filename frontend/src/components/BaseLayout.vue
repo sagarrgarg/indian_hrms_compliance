@@ -16,7 +16,6 @@
 							<h2 class="text-xl font-bold text-gray-900">
 								{{ props.pageTitle || __("Indian HRMS") }}
 							</h2>
-							<EmployeeSwitcher />
 						</div>
 						<div class="flex flex-row items-center gap-3 ms-auto">
 							<router-link
@@ -45,6 +44,7 @@
 							</router-link>
 						</div>
 					</div>
+					<EmployeeSwitcher v-if="props.oneEmployment" class="mt-3" />
 				</div>
 			</div>
 		</ion-header>
@@ -72,6 +72,8 @@ const __ = inject("$translate")
 const router = useRouter()
 
 const props = defineProps({
+	// a page about one employment: whoever has several chooses the company on it
+	oneEmployment: { type: Boolean, default: false },
 	pageTitle: {
 		type: String,
 		required: false,

@@ -1,5 +1,5 @@
 <template>
-	<BaseLayout :pageTitle="__('My Profile Updates')" back>
+	<BaseLayout :pageTitle="__('My Profile Updates')" back one-employment>
 		<template #body>
 			<div class="flex flex-col mt-5 mb-7 px-4 py-2 gap-4">
 				<!-- Action: submit a new request -->

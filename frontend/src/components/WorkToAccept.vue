@@ -2,6 +2,7 @@
 	<div class="flex flex-col gap-3 bg-white rounded-xl border p-4" :class="assigned ? 'border-gray-200' : 'border-indigo-200'">
 		<div class="flex flex-col gap-0.5">
 			<span class="text-base font-semibold text-gray-900">{{ __("Your work") }}</span>
+			<CompanyTag :company="sheet.company" />
 			<span class="text-sm text-gray-500">
 				{{
 					assigned
@@ -69,6 +70,7 @@
 import { inject } from "vue"
 import { Button, FeatherIcon, createResource } from "frappe-ui"
 
+import CompanyTag from "@/components/CompanyTag.vue"
 import { showError, showSuccess } from "@/utils/toasts"
 
 const __ = inject("$translate")

@@ -7,7 +7,7 @@ An employee may not read Assets or Asset Categories, so the choices come from he
 import frappe
 from frappe import _
 
-from indian_hrms_compliance.api import get_current_employee
+from indian_hrms_compliance.api import get_current_employee, my_records
 
 
 @frappe.whitelist()
@@ -81,7 +81,7 @@ def withdraw_asset_request(name: str) -> None:
 	"""Withdraw an open request. Frappe v16 keeps it as Cancelled; v15 has no discard, so the
 	draft is deleted there."""
 	doc = frappe.get_doc("Asset Request", name)
-	if doc.employee != get_current_employee():
+	if doc.employee not in my_records():
 		frappe.throw(_("Not your request"), frappe.PermissionError)
 	if doc.docstatus != 0 or doc.status != "Open":
 		frappe.throw(_("HR has decided this request already"))

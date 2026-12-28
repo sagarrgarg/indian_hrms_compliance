@@ -164,3 +164,12 @@ An **Exit Request** goes Draft → Pending Approval → Approved → Completed, 
 **No other way to leave.** An Employee Profile Change Request no longer asks for the status Left, nor for a relieving date of somebody who works here. It still corrects the date of somebody who has left, and brings them back as Active. A virtual record closes by itself (Flow 1), and a transfer to another company with a new ID closes the old record on the transfer date, because the person stays.
 
 **Employee Separation is retired.** New ones are refused and no longer set a relieving date; the existing ones stay readable and can be finished. The Employee Separation *Template* stays: the clearance of an Exit Request comes from it.
+
+## Somebody with records in several companies
+
+A person may have a real record in one company and virtual ones in others, or be employed by two. In the app they do not switch between them.
+
+- **What they have to do is shown together:** My Work, the jobs on Home, policies and SOPs to sign, the team, and whom they may give a job to. Each line names its company. My Work and My Team have a dropdown to look at one company. A job is done, given and scored under the record it belongs to, and a notification opens it whatever its company.
+- **Pay, leave, attendance, claims, documents, tax and exit belong to one employment.** Whoever has two real employments chooses the company in a dropdown on these pages and forms. A virtual record has none of these and is not offered, so somebody with one real record sees no dropdown there.
+- **User Permissions** (`hr/hr_logins.py`): ERPNext keeps a login to its Employee record and the company. A person with several records is kept to all of them or to none. HR User, HR Manager and System Manager are kept to companies only, never to their own record.
+

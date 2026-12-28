@@ -18,6 +18,7 @@
 					<span class="text-xs text-gray-500">
 						{{ __("Version") }} {{ policy.policy_version }}
 					</span>
+					<CompanyTag :company="policy.company" />
 				</div>
 				<div
 					v-if="policy.status === 'Pending' && policy.due_date"
@@ -47,6 +48,8 @@
 import { inject } from "vue"
 import { IonBadge } from "@ionic/vue"
 import { FeatherIcon } from "frappe-ui"
+
+import CompanyTag from "@/components/CompanyTag.vue"
 
 const dayjs = inject("$dayjs")
 

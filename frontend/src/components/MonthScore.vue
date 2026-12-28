@@ -1,5 +1,6 @@
 <template>
 	<div class="flex flex-col gap-3 bg-white rounded-xl border border-gray-100 p-4">
+		<CompanyTag :company="company" />
 		<div v-if="month" class="flex items-center justify-between">
 			<span class="flex flex-col">
 				<span class="text-base font-semibold text-gray-900">{{ month.label }}</span>
@@ -37,7 +38,10 @@
 </template>
 
 <script setup>
+import CompanyTag from "@/components/CompanyTag.vue"
+
 defineProps({
+	company: { type: String, default: "" },
 	month: { type: Object, default: null },
 	fixed: { type: Array, default: () => [] },
 })

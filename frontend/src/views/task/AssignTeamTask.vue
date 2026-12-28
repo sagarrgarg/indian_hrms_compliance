@@ -47,15 +47,18 @@ import { myTeam, createTeamTask, myTasks } from "@/data/tasks"
 
 const __ = inject("$translate")
 const router = useRouter()
+const employee = inject("$employee")
 
 myTeam.fetch()
 
 const memberOptions = computed(() => [
 	{ label: __("Select an assignee"), value: "" },
 	...(myTeam.data || []).map((m) => ({
-		label: m.is_self
-			? m.employee_name // already prefixed "Myself (...)" server-side
-			: `${m.employee_name} (${m.designation || m.name})`,
+		label:
+			(m.is_self
+				? m.employee_name // already prefixed "Myself (...)" server-side
+				: `${m.employee_name} (${m.designation || m.name})`) +
+			(employee.data?.company_count > 1 ? `, ${m.company}` : ""),
 		value: m.name,
 	})),
 ])

@@ -8,7 +8,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, cint, date_diff, flt, formatdate, get_first_day, getdate, today
 
-from indian_hrms_compliance.api import get_current_employee
+from indian_hrms_compliance.api import get_my_employees
 from indian_hrms_compliance.hr import compliance_owner, scores, work
 
 DAYS_AHEAD = 30
@@ -16,15 +16,21 @@ DAYS_AHEAD = 30
 
 @frappe.whitelist()
 def get_my_work() -> dict:
-	employee = get_current_employee()
-	return {
-		"to_accept": [_sheet(row.name) for row in work.to_accept(employee)],
-		"assigned": [sheet for row in work.assigned(employee) if (sheet := _sheet(row.name))["kras"]],
-		"due": _due(frappe.session.user),
-		"month": _month(employee),
-		"fixed": _fixed(employee),
-		"notes": _notes_to_write(employee),
-	}
+	"""The work of the user in every company, each part with the company it is for."""
+	parts = {"to_accept": [], "assigned": [], "scores": [], "notes": []}
+	for employee in get_my_employees():
+		company = {"company": employee.company}
+		parts["to_accept"] += [{**_sheet(row.name), **company} for row in work.to_accept(employee.name)]
+		parts["assigned"] += [
+			{**sheet, **company}
+			for row in work.assigned(employee.name)
+			if (sheet := _sheet(row.name))["kras"]
+		]
+		parts["notes"] += [{**row, **company} for row in _notes_to_write(employee.name)]
+		month, fixed = _month(employee.name), _fixed(employee.name)
+		if month or fixed:
+			parts["scores"].append({**company, "month": month, "fixed": fixed})
+	return {**parts, "due": _due(frappe.session.user)}
 
 
 # ------------------------------------------------------------------- the work to accept

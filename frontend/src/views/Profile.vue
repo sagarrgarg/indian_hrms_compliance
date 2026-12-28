@@ -19,6 +19,7 @@
 					</header>
 
 					<div class="flex flex-col items-center mt-5 p-4">
+						<EmployeeSwitcher class="mb-5" />
 						<!-- Profile Image -->
 						<img
 							v-if="user.data.user_image"
@@ -144,6 +145,7 @@
 </template>
 
 <script setup>
+import EmployeeSwitcher from "@/components/EmployeeSwitcher.vue"
 import { inject, markRaw, ref, watch } from "vue"
 import { useRouter } from "vue-router"
 import { IonContent, IonModal, IonPage } from "@ionic/vue"

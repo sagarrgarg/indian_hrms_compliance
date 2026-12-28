@@ -14,6 +14,7 @@
 		<ion-content>
 			<div class="min-h-full bg-gray-50">
 				<div class="w-full sm:max-w-3xl sm:mx-auto p-4 flex flex-col gap-4 pb-28">
+					<EmployeeSwitcher />
 					<p class="text-xs text-gray-500">
 						<template v-if="data.payroll_period">
 							{{ __("Period") }}: <b>{{ data.payroll_period }}</b>
@@ -120,6 +121,7 @@
 </template>
 
 <script setup>
+import EmployeeSwitcher from "@/components/EmployeeSwitcher.vue"
 import { computed, inject, reactive, ref, watch } from "vue"
 import { useRouter } from "vue-router"
 import { IonPage, IonHeader, IonContent } from "@ionic/vue"

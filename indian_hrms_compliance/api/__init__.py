@@ -272,16 +272,17 @@ EMPLOYEE_CONTEXT_FIELDS = [
 	"user_id",
 	"image",
 	"is_primary_employer",
+	"is_virtual_employee",
 ]
 
 
 @frappe.whitelist()
 def get_my_employees() -> list[dict]:
-	"""All Active Employee records linked to the current user.
+	"""All Active Employee records linked to the current user, the Primary Employer first.
 
-	A single User may map to multiple Employees across Companies
-	(see multi-employee architecture). The PWA uses this to populate the
-	company/employee switcher. Primary Employer is surfaced first.
+	What a person has to do (jobs, work to accept, policies to sign, the team) is shown for all
+	of them together: my_records. Pay, leave, attendance and claims belong to one employment:
+	get_active_employee_name.
 	"""
 	return frappe.get_all(
 		"Employee",
@@ -291,16 +292,30 @@ def get_my_employees() -> list[dict]:
 	)
 
 
+def my_records() -> list[str]:
+	"""Every active record of the user, the virtual ones included."""
+	records = [e.name for e in get_my_employees()]
+	if not records:
+		frappe.throw(_("Employee not found"), frappe.PermissionError)
+	return records
+
+
+def my_employments() -> list[dict]:
+	"""The records with pay, leave and attendance of their own. A virtual record has none of
+	these, so it is never one to choose, unless there is nothing else."""
+	employees = get_my_employees()
+	return [e for e in employees if not e.get("is_virtual_employee")] or employees
+
+
 def get_active_employee_name() -> str | None:
-	"""Resolve the Employee the PWA currently operates as, for a multi-employed
-	user. Resolution order:
+	"""The employment a page about pay, leave, attendance or claims is for. Order:
 	  1. The user's stored 'active_employee' default, if still valid
 	     (Active + still linked to this user).
 	  2. The Primary Employer Employee.
 	  3. The earliest-created Active Employee.
 	Returns None when the user has no Active Employee.
 	"""
-	employees = get_my_employees()
+	employees = my_employments()
 	if not employees:
 		return None
 
@@ -329,9 +344,10 @@ def get_current_employee_info() -> dict:
 		"Employee", name, EMPLOYEE_CONTEXT_FIELDS, as_dict=True
 	)
 	if employee:
-		all_employees = get_my_employees()
-		employee["employment_count"] = len(all_employees)
-		employee["has_multiple_employments"] = len(all_employees) > 1
+		# the app asks "for which company" only where there is something to choose
+		employee["has_multiple_employments"] = len(my_employments()) > 1
+		# and names the company of a job where they work for several, also by a virtual record
+		employee["company_count"] = len({e.company for e in get_my_employees()})
 	return employee
 
 
@@ -369,7 +385,7 @@ def get_employee_cards(employees: list | str) -> list[dict]:
 def get_reports_to_employee_name(employee: str) -> str:
 	"""The name of the user's own manager, for the profile: an employee may not read other
 	Employee records (Frappe HR v16)."""
-	if frappe.db.get_value("Employee", get_current_employee(), "reports_to") != employee:
+	if not frappe.db.exists("Employee", {"name": ("in", my_records()), "reports_to": employee}):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 	return frappe.db.get_value("Employee", employee, "employee_name") or ""
 
@@ -1229,26 +1245,26 @@ _ACKNOWLEDGEMENT_FIELDS = (
 
 
 def _get_policy_acknowledgements(status: str) -> list[dict]:
-	"""Employee Policy Acknowledgements of the active Employee in the given status, for a list:
-	the policy itself comes with get_policy_acknowledgement. Employee-scoped so it refetches the
-	right employment when the user switches employer."""
-	rows = frappe.get_list(
+	"""What the user has to sign or has signed, in every company they work for, for a list: the
+	policy itself comes with get_policy_acknowledgement."""
+	rows = frappe.get_all(
 		"Employee Policy Acknowledgement",
-		filters={"employee": get_current_employee(), "status": status},
+		filters={"employee": ("in", my_records()), "status": status},
 		fields=list(_ACKNOWLEDGEMENT_FIELDS),
 		order_by="due_date asc",
 		limit=0,
 	)
-	kinds = dict(
-		frappe.get_all(
+	policies = {
+		policy.name: policy
+		for policy in frappe.get_all(
 			"HRMS Policy",
 			filters={"name": ("in", list({row.policy for row in rows}) or [""])},
-			fields=["name", "kind"],
-			as_list=True,
+			fields=["name", "kind", "company"],
 		)
-	)
+	}
 	for row in rows:
-		row["kind"] = kinds.get(row.policy)
+		policy = policies.get(row.policy) or {}
+		row.update({"kind": policy.get("kind"), "company": policy.get("company")})
 	return rows
 
 
@@ -1259,7 +1275,7 @@ def get_policy_acknowledgement(name: str) -> dict:
 
 	row = frappe.db.get_value(
 		"Employee Policy Acknowledgement",
-		{"name": name, "employee": get_current_employee()},
+		{"name": name, "employee": ("in", my_records())},
 		[*_ACKNOWLEDGEMENT_FIELDS, "signed_text"],
 		as_dict=True,
 	)
@@ -1291,9 +1307,8 @@ def acknowledge_policy(acknowledgement_name: str) -> dict:
 
 	Validates the acknowledgement belongs to the current employee before
 	marking it Acknowledged (via PWA). Throws if not owned."""
-	employee = get_current_employee()
 	ack = frappe.get_doc("Employee Policy Acknowledgement", acknowledgement_name)
-	if ack.employee != employee:
+	if ack.employee not in my_records():
 		frappe.throw(
 			_("You are not permitted to acknowledge this policy."),
 			frappe.PermissionError,
@@ -1309,6 +1324,7 @@ def acknowledge_policy(acknowledgement_name: str) -> dict:
 # My Tasks (Phase 7B — surfaced in the ESS PWA)
 TASK_INSTANCE_FIELDS = [
 	"name",
+	"company",
 	"goal_name",
 	"kra",
 	"task_template",
@@ -1409,15 +1425,14 @@ _CALENDAR_DAYS = 100
 
 @frappe.whitelist()
 def get_my_task_instances(status_filter: str | None = None, period: str | None = None) -> list[dict]:
-	"""Task Instances (Goal rows with goal_type='Task Instance') for the active Employee: the open
+	"""Task Instances (Goal rows with goal_type='Task Instance') of the user in every company: the open
 	ones, and those of the last months. Optionally narrowed by status, or by a due-date window:
 	  - 'today'    : due today
 	  - 'overdue'  : due before today and not yet Completed/Archived/Closed
 	  - 'upcoming' : due after today and not yet Completed/Archived/Closed
 	  - 'completed': status Completed
 	"""
-	employee = get_current_employee()
-	filters = frappe._dict({"goal_type": "Task Instance", "employee": employee})
+	filters = frappe._dict({"goal_type": "Task Instance", "employee": ("in", my_records())})
 	today_d = getdate()
 
 	if status_filter:
@@ -1434,7 +1449,7 @@ def get_my_task_instances(status_filter: str | None = None, period: str | None =
 	elif period == "completed":
 		filters.status = "Completed"
 
-	tasks = frappe.get_list(
+	tasks = frappe.get_all(
 		"Goal",
 		filters=filters,
 		or_filters={
@@ -1451,10 +1466,10 @@ def get_my_task_instances(status_filter: str | None = None, period: str | None =
 
 @frappe.whitelist()
 def get_my_task_instance(name: str) -> dict:
-	"""One task of the active Employee, however old; empty when it is not (or no longer) theirs."""
-	rows = frappe.get_list(
+	"""One task of the user, however old; empty when it is not (or no longer) theirs."""
+	rows = frappe.get_all(
 		"Goal",
-		filters={"goal_type": "Task Instance", "employee": get_current_employee(), "name": name},
+		filters={"goal_type": "Task Instance", "employee": ("in", my_records()), "name": name},
 		fields=TASK_INSTANCE_FIELDS,
 	)
 	_annotate_template_meta(rows)
@@ -1477,14 +1492,14 @@ def get_my_tasks_dashboard() -> dict:
 	so users see one item exactly once per screen view. Recurring tasks bucket
 	by due date the way they always did.
 	"""
-	employee = get_current_employee()
+	employees = my_records()
 	today_d = getdate()
 	week_start = add_days(today_d, -getdate(today_d).weekday())
 	open_states = ["Pending", "In Progress"]
 
 	def _list(extra: dict) -> list[dict]:
-		filters = {"goal_type": "Task Instance", "employee": employee, **extra}
-		rows = frappe.get_list("Goal", filters=filters, fields=TASK_INSTANCE_FIELDS, order_by="due_date asc")
+		filters = {"goal_type": "Task Instance", "employee": ("in", employees), **extra}
+		rows = frappe.get_all("Goal", filters=filters, fields=TASK_INSTANCE_FIELDS, order_by="due_date asc")
 		_annotate_template_meta(rows)
 		return rows
 
@@ -1538,9 +1553,9 @@ def complete_task_instance(
 	Leave cover: a task delegated to the reporting manager (``delegated_from``
 	set) requires ``performed_by`` — the manager records who actually did it.
 	"""
-	employee = get_current_employee()
 	goal = frappe.get_doc("Goal", goal_name)
-	if goal.goal_type != "Task Instance" or goal.employee != employee:
+	employee = goal.employee
+	if goal.goal_type != "Task Instance" or employee not in my_records():
 		frappe.throw(
 			_("You are not permitted to complete this task."),
 			frappe.PermissionError,
@@ -1857,7 +1872,7 @@ def reopen_task_instance(goal_name: str) -> dict:
 		_assert_hr_company(goal)
 
 	if not may_undo_approval:
-		if goal.employee != get_current_employee():
+		if goal.employee not in my_records():
 			frappe.throw(_("You are not permitted to reopen this task."), frappe.PermissionError)
 		if approved_by:
 			frappe.throw(
@@ -1980,23 +1995,24 @@ def reassign_task_instance(goal_name: str, to_employee: str | None = None) -> di
 	from indian_hrms_compliance.hr.doctype.hrms_task.hrms_task import resolve_instance_approver
 	from indian_hrms_compliance.mixins.pwa_notifications import tell_quietly
 
-	me = get_current_employee()
-	if not me:
-		frappe.throw(_("You have no active employee record."), frappe.PermissionError)
+	mine = my_records()
 	goal = frappe.get_doc("Goal", goal_name)
 	if goal.goal_type != "Task Instance":
 		frappe.throw(_("Only a task instance can be reassigned."))
 	task_moves.check_open(goal)
 
+	may_have = task_moves.may_have(goal)
+	# whoever takes it over does so with their record in its company
+	me = next((name for name in mine if name in may_have), None) or get_current_employee()
 	target = to_employee or me
 	current = goal.employee
 	if target == current:
 		frappe.throw(_("This task is already assigned to that person."))
-	if target not in task_moves.may_have(goal):
+	if target not in may_have:
 		frappe.throw(
 			_("A job goes to somebody who works under you, or HR gives it."), frappe.PermissionError
 		)
-	is_pull_back = target == me
+	is_pull_back = target in mine
 
 	tgt = frappe.db.get_value(
 		"Employee", target, ["employee_name", "user_id", "company", "status", "reports_to"], as_dict=True
@@ -2042,7 +2058,7 @@ def reassign_task_instance(goal_name: str, to_employee: str | None = None) -> di
 	actor_name = frappe.db.get_value("Employee", me, "employee_name") or me
 	keys = list(_REQUESTER_CACHE_KEYS_BY_DOCTYPE["Goal"])
 	# Notify the new assignee (never on a self-assign — they just did it).
-	if tgt.user_id and target != me:
+	if tgt.user_id and target not in mine:
 		verb = _("gave you a job")
 		tell_quietly(
 			to_user=tgt.user_id,
@@ -2053,7 +2069,7 @@ def reassign_task_instance(goal_name: str, to_employee: str | None = None) -> di
 		_pwa_refetch(keys, user=tgt.user_id)
 	# Notify whoever it left, if that isn't the person acting.
 	prev_user = frappe.db.get_value("Employee", current, "user_id") if current else None
-	if prev_user and current != me:
+	if prev_user and current not in mine:
 		tell_quietly(
 			to_user=prev_user,
 			message=_("{0} gave this job to somebody else: {1}").format(actor_name, goal.goal_name),
@@ -2072,25 +2088,28 @@ def reassign_task_instance(goal_name: str, to_employee: str | None = None) -> di
 
 @frappe.whitelist()
 def get_my_team():
-	"""Who the current employee can assign ad-hoc tasks to: self (first), then
-	their active direct reports. Self is always allowed so even non-managers
+	"""Who the user can assign ad-hoc tasks to: self (first, once for each company), then
+	their active direct reports in all of them. Self is always allowed so even non-managers
 	can capture personal tasks on the My Tasks PWA screen."""
-	employee = get_current_employee()
-	me = frappe.db.get_value(
-		"Employee", employee, ["name", "employee_name", "designation"], as_dict=True
-	)
+	mine = get_my_employees()
+	names = [e.name for e in mine]
 	team = frappe.get_all(
 		"Employee",
-		filters={"reports_to": employee, "status": "Active"},
-		fields=["name", "employee_name", "designation"],
+		filters={"reports_to": ("in", names or [""]), "name": ("not in", names or [""]), "status": "Active"},
+		fields=["name", "employee_name", "designation", "company"],
 		order_by="employee_name asc",
 	)
-	if me:
-		me_row = dict(me)
-		me_row["employee_name"] = _("Myself ({0})").format(me.employee_name or me.name)
-		me_row["is_self"] = 1
-		return [me_row] + team
-	return team
+	myself = [
+		{
+			"name": e.name,
+			"employee_name": _("Myself ({0})").format(e.employee_name or e.name),
+			"designation": e.designation,
+			"company": e.company,
+			"is_self": 1,
+		}
+		for e in mine
+	]
+	return myself + team
 
 
 @frappe.whitelist()
@@ -2098,7 +2117,6 @@ def get_grant_form_options() -> dict:
 	"""Options for the PWA 'request a grant' form: who the current user may grant
 	to (all active employees if HR, else their direct reports) and the available
 	earning components."""
-	me = get_current_employee()
 	user = frappe.session.user
 	if _is_hr_user(user):
 		emp_filters = {"status": "Active"}
@@ -2111,7 +2129,7 @@ def get_grant_form_options() -> dict:
 		)
 	else:
 		employees = frappe.get_all(
-			"Employee", filters={"reports_to": me, "status": "Active"},
+			"Employee", filters={"reports_to": ("in", my_records()), "status": "Active"},
 			fields=["name", "employee_name", "company"], order_by="employee_name asc",
 		)
 	components = frappe.get_all(
@@ -2131,13 +2149,10 @@ def request_additional_salary(
 	"""PWA: raise an ad-hoc pay grant (Incentive / Retention Bonus / Additional
 	Salary, or grace days) for an employee and send it for approval. HR may grant
 	to anyone in scope; a manager only to their active direct reports."""
-	requester = get_current_employee()
-	if not requester:
-		frappe.throw(_("You have no active employee record."), frappe.PermissionError)
-
+	mine = my_records()
 	is_hr = _is_hr_user(frappe.session.user)
 	if not is_hr and not frappe.db.exists(
-		"Employee", {"name": employee, "reports_to": requester, "status": "Active"}
+		"Employee", {"name": employee, "reports_to": ("in", mine), "status": "Active"}
 	):
 		frappe.throw(
 			_("You can only request a grant for your active direct reports."), frappe.PermissionError
@@ -2172,7 +2187,7 @@ def create_team_task(employee, title, due_date=None, description=None):
 	"""A reporting manager (or HR) assigns a one-off task directly as a Goal
 	(Task Instance) to a team member — one-off work lives as a Goal, not a
 	recurring HRMS Task template."""
-	manager = get_current_employee()
+	mine = my_records()
 	if not title or not str(title).strip():
 		frappe.throw(_("A task title is required."))
 
@@ -2188,13 +2203,13 @@ def create_team_task(employee, title, due_date=None, description=None):
 		frappe.throw(_("{0} is not an active employee.").format(target.employee_name))
 
 	is_hr = _caller_is_hr()
-	is_self = target.name == manager
-	if not is_self and target.reports_to != manager and not is_hr:
+	is_self = target.name in mine
+	if not is_self and target.reports_to not in mine and not is_hr:
 		frappe.throw(
 			_("You can only assign ad-hoc tasks to yourself or your direct reports."),
 			frappe.PermissionError,
 		)
-	if not is_self and target.reports_to != manager:
+	if not is_self and target.reports_to not in mine:
 		_assert_hr_company(frappe._dict(target, employee=target.name))
 
 	today = frappe.utils.nowdate()
@@ -2362,7 +2377,7 @@ def submit_resignation_request(
 def withdraw_resignation_request(name: str) -> dict:
 	"""The employee withdraws their own resignation before it is decided."""
 	doc = frappe.get_doc("Exit Request", name)
-	if doc.employee != get_current_employee():
+	if doc.employee not in my_records():
 		frappe.throw(_("You are not permitted to withdraw this request."), frappe.PermissionError)
 	if doc.status not in _RESIGNATION_WITHDRAWABLE_STATES:
 		frappe.throw(_("This request can no longer be withdrawn (status: {0}).").format(_(doc.status)))
@@ -2468,14 +2483,13 @@ _GRIEVANCE_SEVERITY_OPTIONS = ["Low", "Medium", "High", "Critical"]
 
 @frappe.whitelist()
 def get_my_grievances() -> list[dict]:
-	"""The current employee's grievances (raised_by = active Employee).
+	"""The user's own grievances, in every company they work for.
 
 	Newest first. Returns the subset of fields the ESS grievance tracker
 	needs — never anyone else's grievances."""
-	employee = get_current_employee()
 	return frappe.get_all(
 		"Employee Grievance",
-		filters={"raised_by": employee},
+		filters={"raised_by": ("in", my_records())},
 		fields=_GRIEVANCE_LIST_FIELDS,
 		order_by="creation desc",
 	)
@@ -2587,10 +2601,9 @@ def get_my_posh_complaints() -> list[dict]:
 	permission_query_conditions hook remain the gate for detail access.
 	The list is deliberately lean — no accused identity, no incident
 	description here."""
-	employee = get_current_employee()
 	return frappe.get_list(
 		"POSH Complaint",
-		filters={"complainant": employee},
+		filters={"complainant": ("in", my_records())},
 		fields=_POSH_LIST_FIELDS,
 		order_by="filing_date desc, creation desc",
 		ignore_permissions=True,

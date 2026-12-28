@@ -3,18 +3,15 @@ import { reactive } from "vue"
 import { employeeResource } from "./employee"
 import { forgetCachedData } from "./cache"
 
-// All Active Employee records linked to the logged-in user (multi-employment).
-// Drives the company/employee switcher in the header.
+// All Active Employee records linked to the logged-in user, one in each company.
 export const myEmployees = createResource({
 	url: "indian_hrms_compliance.api.get_my_employees",
 	cache: "indian_hrms_compliance:my_employees",
 	auto: false,
 })
 
-// Switch the active Employee context, then hard-reload so every employee-scoped
-// resource (attendance, leave, claims, salary, etc.) re-fetches for the new
-// employment. Switching employer is infrequent, so a full reload is the safest
-// way to guarantee no stale per-employee state lingers.
+// Another employment for the pages about pay, leave, attendance and claims, on the page the
+// person is on. It loads again, so that nothing of the other employment stays on it.
 export async function setActiveEmployee(employeeName) {
 	await call("indian_hrms_compliance.api.set_active_employee", {
 		employee: employeeName,

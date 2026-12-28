@@ -1,5 +1,5 @@
 <template>
-	<BaseLayout :pageTitle="__('My Documents')" back>
+	<BaseLayout :pageTitle="__('My Documents')" back one-employment>
 		<template #body>
 			<div class="flex flex-col mt-7 mb-7 px-4 py-4 gap-5 pb-24">
 				<div class="flex flex-col gap-2 bg-white rounded p-5">

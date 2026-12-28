@@ -178,3 +178,4 @@ indian_hrms_compliance.patches.v15_0.states_in_step
 indian_hrms_compliance.patches.v15_0.names_for_addresses
 indian_hrms_compliance.patches.v15_0.work_is_accepted_as_before
 indian_hrms_compliance.patches.v15_0.hr_sees_more_than_itself
+indian_hrms_compliance.patches.v15_0.own_records_go_together

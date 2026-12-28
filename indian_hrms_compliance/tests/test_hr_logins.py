@@ -20,6 +20,7 @@ class TestHRLogins(WorkFixtures, HRMSTestSuite):
 		super().setUp()
 		self.user(HEAD, ["Employee", "HR User", "HR Manager"])
 		self.user(CLERK, ["Employee"])
+		self.user("zz.free@example.com", ["Employee"])
 
 	def record(self, user):
 		return self.employee(f"ZZ {user[3:8]}", self.dept, self.title, self.manager, user, create_user_permission=1)
@@ -88,3 +89,19 @@ class TestHRLogins(WorkFixtures, HRMSTestSuite):
 		with approved_change():
 			head.save(ignore_permissions=True)
 		self.assertFalse(frappe.db.get_value("Employee", head.name, "user_id"))
+
+	def test_all_records_of_a_person_or_none(self):
+		limited, free = self.record(CLERK), self.employee(
+			"ZZ Free", self.dept, self.title, self.manager, "zz.free@example.com", create_user_permission=0
+		)
+		one, two = (create_virtual_record(name, self.other_company(), self.title) for name in (limited, free))
+		self.assertEqual(self.limits(CLERK, "Employee"), sorted([limited, one]))
+		self.assertTrue(self.sees(CLERK, limited) and self.sees(CLERK, one))
+		self.assertEqual(self.limits("zz.free@example.com", "Employee"), [])
+		# as it was left on sites: a limit on the virtual record only
+		frappe.db.delete(LIMIT, {"user": CLERK, "for_value": ("in", (limited, self.company))})
+		self.assertFalse(self.sees(CLERK, limited))
+		hr_logins.keep_all_together()
+		self.assertTrue(self.sees(CLERK, limited))
+		self.assertEqual(self.limits(CLERK, "Company"), sorted([self.company, self.other_company()]))
+		self.assertFalse(self.sees(CLERK, self.anna))

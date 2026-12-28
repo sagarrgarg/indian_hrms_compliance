@@ -28,6 +28,7 @@
 							<ion-badge v-if="task.risk_tier === 'Critical'" color="danger">
 								{{ __("Critical") }}
 							</ion-badge>
+							<CompanyTag :company="task.company" />
 						</div>
 					</div>
 
@@ -309,6 +310,7 @@ import { useRouter } from "vue-router"
 import { IonPage, IonHeader, IonContent, IonFooter, IonBadge, alertController } from "@ionic/vue"
 import { Button, FormControl, FeatherIcon, toast, createResource } from "frappe-ui"
 
+import CompanyTag from "@/components/CompanyTag.vue"
 import EmptyState from "@/components/EmptyState.vue"
 import GiveJob from "@/components/GiveJob.vue"
 import { FileAttachment } from "@/composables"

@@ -372,11 +372,13 @@ def get_my_team(employee: str | None = None) -> dict:
 	companies open to them. Today's attendance shows as on the chart: HR sees everyone's, anyone
 	else their own team's.
 	"""
-	from indian_hrms_compliance.api import get_current_employee
+	from indian_hrms_compliance.api import get_current_employee, get_my_employees
 
 	user = frappe.session.user
-	me = get_current_employee()
-	center = employee or me
+	places = get_my_employees()  # one in each company they work for
+	mine = {place.name for place in places}
+	center = employee or get_current_employee()
+	me = center if center in mine else get_current_employee()
 	hr = is_hr(user)
 
 	rows = frappe.get_all(
@@ -414,7 +416,7 @@ def get_my_team(employee: str | None = None) -> dict:
 		return out
 
 	# the places I may open: mine and everyone's below me, on the same tree as drawn here
-	openable = {me, *below(me)}
+	openable = mine.union(*(below(place) for place in mine))
 	if hr:
 		companies = set(frappe.get_list("Company", pluck="name"))
 		openable |= {name for name, row in people.items() if row.company in companies}
@@ -472,6 +474,7 @@ def get_my_team(employee: str | None = None) -> dict:
 
 	return {
 		"me": me,
+		"places": [{"id": place.name, "company": place.company} for place in places],
 		"date": str(day),
 		"center": card(center),
 		"chain": [card(x) for x in chain],

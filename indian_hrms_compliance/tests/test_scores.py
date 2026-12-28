@@ -353,9 +353,9 @@ class TestMyWork(ScoreFixtures):
 		self.goal(self.job(), today())
 		self.fixed(score=81)
 		page = self.page(ANNA)
-		self.assertEqual((page["month"]["score"], page["month"]["kras"][0]["title"]), (100, "ZZ GST"))
-		self.assertEqual([(r["label"], r["score"]) for r in page["fixed"]], [("Jun 2025", 81)])
-		self.assertIsNone(self.page(BINA)["month"])
+		self.assertEqual((page["scores"][0]["month"]["score"], page["scores"][0]["month"]["kras"][0]["title"]), (100, "ZZ GST"))
+		self.assertEqual([(r["label"], r["score"]) for r in page["scores"][0]["fixed"]], [("Jun 2025", 81)])
+		self.assertEqual(self.page(BINA)["scores"], [])
 
 	def test_the_manager_is_asked_for_a_note(self):
 		month = frappe.utils.add_months(frappe.utils.get_first_day(today()), -1)

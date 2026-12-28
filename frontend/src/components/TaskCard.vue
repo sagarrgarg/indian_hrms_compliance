@@ -16,6 +16,7 @@
 					<span v-if="task.period_label" class="text-xs text-gray-500">
 						{{ task.period_label }}
 					</span>
+					<CompanyTag :company="task.company" />
 				</div>
 				<div v-if="task.due_date" class="text-xs text-gray-500">
 					{{ __("Due") }} {{ dayjs(task.due_date).format("D MMM YYYY") }}
@@ -33,6 +34,8 @@
 import { inject, computed } from "vue"
 import { IonBadge } from "@ionic/vue"
 import { FeatherIcon } from "frappe-ui"
+
+import CompanyTag from "@/components/CompanyTag.vue"
 
 const dayjs = inject("$dayjs")
 

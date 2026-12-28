@@ -126,15 +126,15 @@ def get_accountability(employee: str | None = None) -> dict:
 	employee; a plain employee may only view their own (handover is HR-driven,
 	but a person seeing their own load is harmless and useful).
 	"""
-	from indian_hrms_compliance.api import _assert_hr_company, _is_hr_user, get_active_employee_name
+	from indian_hrms_compliance.api import _assert_hr_company, _is_hr_user, get_active_employee_name, get_my_employees
 
-	own = get_active_employee_name()
-	employee = employee or own
+	employee = employee or get_active_employee_name()
+	own = {e.name for e in get_my_employees()}
 	if not employee:
 		frappe.throw(_("No employee record to compute accountability for."))
 
 	# A reporting manager may look at a direct/indirect report's load too.
-	if employee != own and not _is_in_reporting_chain(employee, own):
+	if employee not in own and not any(_is_in_reporting_chain(employee, name) for name in own):
 		if not _is_hr_user(frappe.session.user):
 			frappe.throw(_("You can only view your own accountability."), frappe.PermissionError)
 		_assert_hr_company(frappe._dict(employee=employee))

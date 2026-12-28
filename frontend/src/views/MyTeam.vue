@@ -2,6 +2,16 @@
 	<BaseLayout :pageTitle="__('My Team')" back>
 		<template #body>
 			<div class="flex flex-col gap-5 px-4 pt-4 pb-24">
+				<!-- their place in each company, a virtual one as well -->
+				<select
+					v-if="places.length > 1"
+					:value="placeShown"
+					:aria-label="__('Company')"
+					class="company-filter w-full truncate rounded-lg border border-gray-200 bg-white py-2.5 text-sm text-gray-900"
+					@change="router.push({ name: 'MyTeam', query: { employee: $event.target.value } })"
+				>
+					<option v-for="place in places" :key="place.id" :value="place.id">{{ place.company }}</option>
+				</select>
 				<div v-if="loading && !data" class="flex flex-col gap-3" aria-busy="true">
 					<div class="h-24 animate-pulse rounded-2xl bg-gray-100"></div>
 					<div class="h-16 animate-pulse rounded-xl bg-gray-100"></div>
@@ -278,6 +288,10 @@ const ACTION =
 	"flex flex-col items-center gap-1 rounded-xl bg-gray-50 py-3 text-xs font-medium text-gray-800 active:bg-gray-100"
 
 const data = ref(null)
+const places = ref([])
+const placeShown = computed(
+	() => places.value.find((place) => place.company === data.value?.center.company)?.id || ""
+)
 const loading = ref(false)
 const error = ref(null)
 let ticket = 0
@@ -295,7 +309,10 @@ async function load() {
 			method: "GET",
 			params: route.query.employee ? { employee: route.query.employee } : {},
 		})
-		if (mine === ticket) data.value = result
+		if (mine === ticket) {
+			data.value = result
+			places.value = result.places || []
+		}
 	} catch (e) {
 		if (mine === ticket) error.value = e
 	} finally {

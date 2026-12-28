@@ -15,6 +15,7 @@
 
 		<ion-content>
 			<div class="w-full sm:max-w-3xl sm:mx-auto p-4 flex flex-col gap-4 pb-32">
+				<EmployeeSwitcher />
 				<!-- Intro -->
 				<div class="bg-indigo-50 border border-indigo-100 rounded-xl p-4 text-sm text-indigo-900">
 					<div class="font-semibold mb-1">{{ __("How this works") }}</div>
@@ -164,6 +165,7 @@
 </template>
 
 <script setup>
+import EmployeeSwitcher from "@/components/EmployeeSwitcher.vue"
 import { computed, inject, reactive, ref, onMounted } from "vue"
 import { useRouter } from "vue-router"
 import { IonPage, IonHeader, IonContent } from "@ionic/vue"
