@@ -1,0 +1,158 @@
+{
+ "actions": [],
+ "autoname": "field:company",
+ "creation": "2026-12-29 03:30:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "company",
+  "connection",
+  "column_break_a",
+  "erp_company",
+  "section_salary",
+  "which_books",
+  "send_salary",
+  "salary_from",
+  "column_break_s",
+  "small_run",
+  "split_cost_centers",
+  "section_payrolls",
+  "payrolls",
+  "section_names",
+  "names_check",
+  "names"
+ ],
+ "fields": [
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "connection",
+   "fieldtype": "Link",
+   "label": "ERP",
+   "options": "ERP Connection",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "column_break_a",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "erp_company",
+   "fieldtype": "Autocomplete",
+   "label": "Company Name in the ERP",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "section_salary",
+   "fieldtype": "Section Break",
+   "label": "Salary"
+  },
+  {
+   "fieldname": "which_books",
+   "fieldtype": "HTML",
+   "options": "<div class=\"alert alert-warning\"><b>The books of this company are those in its ERP.</b> The HRMS goes on booking salary in its own ledger as well, so the same payroll stands in both. Never add the two together. The table below shows for every payroll whether they agree.</div>"
+  },
+  {
+   "fieldname": "send_salary",
+   "fieldtype": "Check",
+   "label": "Send Salary Entries",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_list_view": 1,
+   "description": "One entry for each Payroll Entry, totals only. Switched on with the button above, once every name below has a match"
+  },
+  {
+   "fieldname": "salary_from",
+   "fieldtype": "Date",
+   "label": "From Payrolls That Start On",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "column_break_s",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "small_run",
+   "fieldtype": "Int",
+   "label": "Ask Before Sending Fewer Slips Than",
+   "default": "3",
+   "description": "The totals of one or two people tell what they earn"
+  },
+  {
+   "fieldname": "split_cost_centers",
+   "fieldtype": "Check",
+   "label": "Split by Cost Centre",
+   "description": "Off: all lines on the main cost centre. A cost centre with one or two people shows their pay"
+  },
+  {
+   "fieldname": "section_payrolls",
+   "fieldtype": "Section Break",
+   "label": "Payrolls on Both Sides"
+  },
+  {
+   "fieldname": "payrolls",
+   "fieldtype": "HTML",
+   "label": "Payrolls"
+  },
+  {
+   "fieldname": "section_names",
+   "fieldtype": "Section Break",
+   "label": "Names in Use"
+  },
+  {
+   "fieldname": "names_check",
+   "fieldtype": "HTML",
+   "label": "Names in Use"
+  },
+  {
+   "fieldname": "names",
+   "fieldtype": "Table",
+   "label": "Confirmed Names",
+   "options": "ERP Name Map",
+   "description": "Only pairs that are called differently. Same names match by themselves"
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "links": [],
+ "modified": "2026-12-29 03:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "ERP Sync",
+ "name": "ERP Company Link",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "share": 1,
+   "email": 1
+  },
+  {
+   "role": "HR Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
